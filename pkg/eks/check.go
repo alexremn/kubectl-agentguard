@@ -34,15 +34,26 @@ const (
 var dangerousActions = []string{"eks:CreatePodIdentityAssociation", "iam:PassRole"}
 
 // Check returns the statements of inv that allow iam:PassRole or eks:CreatePodIdentityAssociation without
-// conditions on the EKS cluster and namespace session tags, sorted by position.
+// conditions on the EKS cluster and namespace session tags, sorted by position. It leaves out the policies that only users
+// and groups have: no pod gets their permissions.
 func Check(inv *Inventory) []Violation {
 	var violations []Violation
-	for _, role := range inv.Roles {
-		if trust, accepted := classifyTrust(role.Trust); !accepted {
-			violations = append(violations, checkPolicies(role.Policies, role, trust)...)
+	for _, r := range reachedRoles(inv.Roles, unpinned) {
+		trust, _ := classifyTrust(r.role.Trust)
+		policies := r.role.Policies
+		if r.previous != nil { // else they are audited on their own, from Unattached
+			policies = slices.Concat(policies, r.role.Attached)
 		}
+		found := checkPolicies(policies, r.role, trust)
+		for i := range found {
+			found[i].Via = r.via()
+		}
+		violations = append(violations, found...)
 	}
 	for _, document := range inv.Unattached {
+		if document.ForPeople {
+			continue
+		}
 		violations = append(violations, checkPolicies([]*Document{document}, nil, trustNone)...)
 	}
 	slices.SortStableFunc(violations, func(a, b Violation) int {

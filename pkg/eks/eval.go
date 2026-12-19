@@ -1,6 +1,9 @@
 package eks
 
 import (
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -13,33 +16,70 @@ import (
 // without being computed, so the cost stays linear in the size of the file: nested for expressions alone could
 // take forever. A template keeps its literal text around the Unknown parts, because that text can matter by
 // itself: "${local.oidc}:sub", "arn:aws:iam::${var.account}:role/$${aws:PrincipalTag/kubernetes-namespace}".
-func evaluate(expr hclsyntax.Expression) any {
+func evaluate(expr hclsyntax.Expression) any { return withoutRoleReferences(evaluateWithRoles(expr)) }
+
+// roleReference follows the Unknown of a reference to an IAM role, for evaluateWithRoles only.
+var roleReference = regexp.MustCompile(Unknown + `<(aws_iam_role\.[^<>]*)>`)
+
+// withoutRoleReferences returns v as if the references to roles were like any other.
+func withoutRoleReferences(v any) any {
+	switch v := v.(type) {
+	case string:
+		return roleReference.ReplaceAllString(v, Unknown)
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			out = append(out, roleReference.ReplaceAllString(item, Unknown))
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			out = append(out, withoutRoleReferences(item))
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for _, key := range slices.Sorted(maps.Keys(v)) { // two keys can become one
+			out[roleReference.ReplaceAllString(key, Unknown)] = withoutRoleReferences(v[key])
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// evaluateWithRoles is evaluate, but says which role a reference is to.
+func evaluateWithRoles(expr hclsyntax.Expression) any {
 	switch e := expr.(type) {
 	case *hclsyntax.ParenthesesExpr:
-		return evaluate(e.Expression)
+		return evaluateWithRoles(e.Expression)
 	case *hclsyntax.TemplateWrapExpr:
-		return evaluate(e.Wrapped)
+		return evaluateWithRoles(e.Wrapped)
 	case *hclsyntax.TemplateExpr:
 		var text strings.Builder
 		for _, part := range e.Parts {
-			text.WriteString(scalar(evaluate(part)))
+			text.WriteString(scalar(evaluateWithRoles(part)))
 		}
 		return text.String()
 	case *hclsyntax.TupleConsExpr:
 		list := make([]any, 0, len(e.Exprs))
 		for _, item := range e.Exprs {
-			list = append(list, evaluate(item))
+			list = append(list, evaluateWithRoles(item))
 		}
 		return list
 	case *hclsyntax.ObjectConsExpr:
 		object := make(map[string]any, len(e.Items))
 		for _, item := range e.Items {
-			object[objectKey(item.KeyExpr)] = evaluate(item.ValueExpr)
+			object[objectKey(item.KeyExpr)] = evaluateWithRoles(item.ValueExpr)
 		}
 		return object
 	case *hclsyntax.LiteralValueExpr:
 		return literal(e.Val)
 	default:
+		if address := resourceReference(expr, "aws_iam_role"); address != "" {
+			return Unknown + "<" + address + ">"
+		}
 		return Unknown
 	}
 }
@@ -51,7 +91,7 @@ func objectKey(expr hclsyntax.Expression) string {
 		}
 		expr = key.Wrapped
 	}
-	return scalar(evaluate(expr))
+	return scalar(evaluateWithRoles(expr))
 }
 
 func literal(value cty.Value) any {

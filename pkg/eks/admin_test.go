@@ -306,7 +306,7 @@ resource "aws_iam_role_policy" "p" {
 }
 
 // The administrators among the people of an account are no agents: no pod gets the permissions of a user or a group.
-func TestCheckAdmin_LeavesOutPoliciesThatOnlyUsersAndGroupsHave(t *testing.T) {
+func TestChecks_LeaveOutPoliciesThatOnlyUsersAndGroupsHave(t *testing.T) {
 	const (
 		arn       = "arn:aws:iam::123456789012:policy/power"
 		document  = `{"Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}`
@@ -365,6 +365,9 @@ func TestCheckAdmin_LeavesOutPoliciesThatOnlyUsersAndGroupsHave(t *testing.T) {
 			inv := mustLoad(t, writeFiles(t, map[string]string{tt.file: tt.content}))
 			if got := CheckAdmin(inv); len(got) != tt.want {
 				t.Errorf("%d violations %q, want %d", len(got), actionsByPolicy(got), tt.want)
+			}
+			if got := Check(inv); len(got) != tt.want { // the policy allows iam:PassRole too
+				t.Errorf("AG007: %d violations %q, want %d", len(got), actionsByPolicy(got), tt.want)
 			}
 		})
 	}

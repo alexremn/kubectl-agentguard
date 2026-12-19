@@ -31,6 +31,7 @@ func Load(dir string) (*Inventory, error) {
 		}
 		inv.Roles = append(inv.Roles, s.roles...)
 	}
+	inv.warnUnfollowed()
 	slices.Sort(inv.Warnings)
 	inv.Warnings = slices.Compact(inv.Warnings)
 	return inv, nil
@@ -194,7 +195,7 @@ func (s *scope) mergeRoles() {
 		}
 		for _, role := range candidates {
 			s.roles = append(s.roles, &Role{
-				Name: role.Name, Address: role.Address, Trust: role.Trust, Policies: part.Policies, Source: part.Source,
+				Name: role.Name, Path: role.Path, Address: role.Address, Trust: role.Trust, Policies: part.Policies, Source: part.Source,
 			})
 		}
 	}

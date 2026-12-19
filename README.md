@@ -289,9 +289,11 @@ Custom resources named `databases` or `database`, `clusters` in `postgresql.cnpg
 - On the trust policy of a Pod Identity role: the same tags as `aws:RequestTag/...`.
 - On the trust policy of an IRSA role: a `:sub` condition that names its namespaces. IRSA sessions have no session tags.
 
-Only `StringEquals`, `StringEqualsIgnoreCase` and `StringLike` count for tags, also with `ForAnyValue:`. For `:sub` it is `StringEquals` and `StringLike`. A role is left out when its trust policy was read completely and either every `Allow` statement in it is pinned like this, or none lets a pod in (a role for Lambda, or for a CI service such as GitHub Actions or GitLab, for example). A pinned statement next to one for another service is therefore reported. A role that trusts EC2 is reported: it can be the role of a node, which pods can get from the instance metadata service unless access to it is blocked. Roles with a missing or partly read trust policy are reported, and so are policies that are attached to no role, or to a user or group.
+Only `StringEquals`, `StringEqualsIgnoreCase` and `StringLike` count for tags, also with `ForAnyValue:`. For `:sub` it is `StringEquals` and `StringLike`. A role is left out when its trust policy was read completely and either every `Allow` statement in it is pinned like this, or none lets a pod in (a role for Lambda, or for a CI service such as GitHub Actions or GitLab, for example). A pinned statement next to one for another service is therefore reported. A role that trusts EC2 is reported: it can be the role of a node, which pods can get from the instance metadata service unless access to it is blocked. Roles with a missing or partly read trust policy are reported, and so are policies that are attached to nobody. A policy that only users or groups have, by the files, is not reported.
 
 The managed policies of AWS are known by their content, as of the date in `pkg/eks/managed_policies.json`, and audited like your own: `AmazonEKSWorkerNodePolicy` gives no finding, `AmazonEKSComputePolicy` gives one because it allows `iam:PassRole`. A policy of your own that is attached by an ARN and is not in the directory is a warning, and so is an AWS policy that is newer than the list or was retired before it.
+
+Roles that a pod gets in further steps, with `sts:AssumeRole`, are audited too, and the finding names the way: `can assume IAM role deployer, through agent`. A step counts when the trust policy of the next role names the role before it, or when it names the account and a policy of the role before it allows `sts:AssumeRole` on the next one. The session tags of Pod Identity stay with the session, so `aws:PrincipalTag/...` conditions as above, in the policy or in the trust policy of the next role, stop it. A role that a pod may assume and that is not in the directory is a warning. AG009 follows the same steps, but no tag condition stops it.
 
 A `policy_arn` that is just `each.key` or `each.value` is resolved when `for_each` is a literal map or `toset` of a literal list. Anything else with `each` in it is a warning.
 
@@ -479,7 +481,8 @@ AG007 and AG009:
 - If an address is defined more than once, for example in an override file, all definitions are audited together without their `Deny` statements, with a warning. Terraform would merge them.
 - Permission boundaries and service control policies are not taken into account.
 - AWS managed policies are a snapshot from the release. AWS can change one afterwards.
-- A role that the role of a pod can assume in a second step, with `sts:AssumeRole`, is not followed.
+- `sts:AssumeRole` is followed to the roles in `--iam-dir`. It is not known which account a role is in, so a role that trusts a whole account is taken to trust the account of the caller. Conditions other than the session tags, such as `sts:ExternalId`, do not stop it.
+- A trust policy whose AWS principal Terraform computes is followed only from a role that a policy allows to assume it.
 - AWS managed policies attached to users and groups in JSON input are not read.
 - In JSON input, AG007 audits customer managed policies on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. AG009 follows the attachment to the role, except in a plan that also creates the policy, whose ARN is not known yet. Findings from JSON have no useful line number.
 

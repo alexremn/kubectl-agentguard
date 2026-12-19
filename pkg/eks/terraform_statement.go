@@ -66,7 +66,7 @@ func policyStrings(body *hclsyntax.Body, attribute string) []string {
 	if !ok {
 		return nil
 	}
-	values := stringList(evaluate(attr.Expr))
+	values := stringList(evaluateWithRoles(attr.Expr))
 	for i := range values {
 		values[i] = strings.ReplaceAll(values[i], "&{", "${")
 	}

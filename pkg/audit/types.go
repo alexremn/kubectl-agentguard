@@ -247,6 +247,7 @@ type Evidence struct {
 // IAMEvidence is the IAM statement behind an AG007 or AG009 finding. Missing is about AG007 only.
 type IAMEvidence struct {
 	Role    string   `json:"role,omitempty"`
+	Via     []string `json:"via,omitempty"` // the roles that lead to Role with sts:AssumeRole, the one of the pod first
 	Policy  string   `json:"policy"`
 	Sid     string   `json:"sid,omitempty"`
 	Actions []string `json:"actions"`

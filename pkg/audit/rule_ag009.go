@@ -15,35 +15,21 @@ const maxNamedActions = 3
 // adminViolations groups what eks.CheckAdmin finds in iam, which may be nil, by the subject that reports it, as
 // iamViolations does for AG007. A role without a ServiceAccount counts only if a pod could get it.
 func (r *resolver) adminViolations(iam *eks.Inventory) map[Subject][]eks.Violation {
-	out := map[Subject][]eks.Violation{}
 	if iam == nil {
-		return out
+		return nil
 	}
-	violations := eks.CheckAdmin(iam)
-	for i := range violations {
-		v := &violations[i]
-		for _, owner := range r.iamOwners(iam, v) {
-			if owner.Kind != KindIAMRole || v.Role.AdmitsPods() {
-				out[owner] = append(out[owner], *v)
-			}
-		}
-	}
-	return out
+	return r.byOwner(iam, eks.CheckAdmin(iam))
 }
 
 func adminFinding(subject Subject, violations []eks.Violation) Finding {
 	f := newFinding("AG009", subject, "")
-	sorted := slices.SortedFunc(slices.Values(violations), compareViolations)
+	sorted := sortViolations(violations)
 	for i := range sorted {
 		e := iamEvidence(&sorted[i])
 		e.Summary = adminSummary(&sorted[i])
 		f.Evidence = append(f.Evidence, e)
 	}
-	first := &f.Evidence[0]
-	f.Message = first.Summary + andMore(len(f.Evidence)-1, "statement")
-	if subject.Kind == KindServiceAccount {
-		f.Message = "can assume IAM role " + first.IAM.Role + ": " + f.Message
-	}
+	f.Message = iamMessage(&f)
 	return f
 }
 

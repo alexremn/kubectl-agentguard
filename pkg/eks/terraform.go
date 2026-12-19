@@ -320,7 +320,10 @@ func partialText(expr hclsyntax.Expression) string {
 }
 
 func (t *terraform) addRole(b terraformBlock) {
-	role := &Role{Name: b.text("name"), Address: b.address, Source: b.source}
+	role := &Role{Name: b.text("name"), Path: "/", Address: b.address, Source: b.source}
+	if path := b.expression("path"); path != nil {
+		role.Path = b.text("path")
+	}
 	role.Trust = t.policyOf(b, b.definitions, trustAttribute)
 	if role.Trust == nil {
 		role.Trust = &Document{Name: b.address, Source: b.source, Incomplete: true}
@@ -555,13 +558,13 @@ func embeddedPolicy(expr hclsyntax.Expression) (map[string]any, error) {
 		if call.Name != "jsonencode" || len(call.Args) != 1 || call.ExpandFinal {
 			return nil, fmt.Errorf("function %s is not evaluated", call.Name)
 		}
-		if raw, ok := asPolicy(evaluate(call.Args[0])); ok {
+		if raw, ok := asPolicy(evaluateWithRoles(call.Args[0])); ok {
 			return raw, nil
 		}
 		return nil, errors.New("the argument of jsonencode is not a statically known policy document")
 	}
-	text, ok := evaluate(expr).(string)
-	if !ok || text == Unknown {
+	text, ok := evaluateWithRoles(expr).(string)
+	if !ok || withoutRoleReferences(text) == Unknown {
 		return nil, errors.New("value is only known at plan time")
 	}
 	// Interpolated values stay in the text as Unknown, which JSON needs escaped.

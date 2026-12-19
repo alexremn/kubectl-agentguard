@@ -32,6 +32,9 @@ type Statement struct {
 	Principals map[string][]string // principal type ("Service", "Federated", "AWS", "*") -> identifiers; nil for identity policies
 	Conditions []Condition
 	Source     Source
+
+	// The addresses of the Terraform roles that the entries of Resources and Principals["AWS"] refer to, by their index.
+	resourceRoles, principalRoles []string
 }
 
 // Document is one IAM policy document.
@@ -46,6 +49,7 @@ type Document struct {
 // Role is an IAM role with the policies linked to it.
 type Role struct {
 	Name     string      // IAM role name when statically known, else ""
+	Path     string      // "/team/", or "" when not known
 	Address  string      // Terraform address or "" for JSON
 	Trust    *Document   // assume-role policy; nil when not found
 	Policies []*Document // identity policies linked to the role
@@ -73,6 +77,7 @@ type Inventory struct {
 // Check: CheckAdmin has its own Actions, no Missing, and reports pinned roles too.
 type Violation struct {
 	Role    *Role    // nil for an unattached policy
+	Via     []*Role  // the roles from which, one after the other, a pod gets to Role with sts:AssumeRole; nil when it gets Role itself
 	Policy  string   // Document.Name
 	Sid     string   // the statement's Sid, if any
 	Actions []string // which of "iam:PassRole", "eks:CreatePodIdentityAssociation" the statement allows (canonical spelling, sorted)

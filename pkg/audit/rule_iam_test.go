@@ -2,6 +2,7 @@ package audit
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -90,6 +91,53 @@ func TestAG007_EvidenceCarriesTheStatement(t *testing.T) {
 	}
 	if e.Source == nil || *e.Source != (kube.Source{File: "iam.tf", Line: 4}) || e.Role != nil || e.Workload != nil {
 		t.Errorf("evidence = %+v", e)
+	}
+}
+
+// trusting is a trust policy that lets in one other role.
+func trusting(roleARN string) *eks.Document {
+	return &eks.Document{Name: "trust", Statements: []eks.Statement{{
+		Effect: "Allow", Actions: []string{"sts:AssumeRole"}, Principals: map[string][]string{"AWS": {roleARN}},
+	}}}
+}
+
+func TestAG007_IsReportedOnTheServiceAccountThatReachesTheRoleWithAssumeRole(t *testing.T) {
+	power := &eks.Role{Name: "power", Trust: trusting("arn:aws:iam::123456789012:role/middle"), Policies: []*eks.Document{passRole("p")}}
+	middle := &eks.Role{Name: "middle", Trust: trusting("arn:aws:iam::123456789012:role/agent")}
+	iam := &eks.Inventory{Roles: []*eks.Role{{Name: "agent", Trust: anyNamespace()}, middle, power}}
+	const way = "power, through agent, middle: policy p (statement Pass) allows iam:PassRole without a condition on " +
+		"eks-cluster-name, kubernetes-namespace (role trust policy: other)"
+
+	report := auditIAM(t, snapshot(serviceAccount(agent, irsa("arn:aws:iam::123456789012:role/agent"))), iam, Options{})
+	f := findingOf(report.Findings, "AG007", agent)
+	if f == nil || len(report.Findings) != 1 || len(f.Evidence) != 1 {
+		t.Fatalf("findings = %+v, want one on %s", report.Findings, agent)
+	}
+	if want := "can assume IAM role " + way; f.Message != want {
+		t.Errorf("message =\n  %s\nwant\n  %s", f.Message, want)
+	}
+	if e := f.Evidence[0].IAM; e.Role != "power" || !slices.Equal(e.Via, []string{"agent", "middle"}) {
+		t.Errorf("evidence = %+v", e)
+	}
+
+	// Without a ServiceAccount it belongs to the role that the way starts with.
+	report = auditIAM(t, snapshot(), iam, Options{})
+	f = findingOf(report.Findings, "AG007", Subject{Kind: KindIAMRole, Name: "agent"})
+	if f == nil || len(report.Findings) != 1 || f.Message != "can assume IAM role "+way {
+		t.Errorf("findings = %+v", report.Findings)
+	}
+}
+
+func TestAG007_ShowsTheOwnStatementsOfTheRoleFirstAndEachWayOnce(t *testing.T) {
+	const agentARN = "arn:aws:iam::123456789012:role/agent"
+	own := &eks.Role{Name: "agent", Trust: anyNamespace(), Policies: []*eks.Document{passRole("z")}}
+	twin := &eks.Role{Name: "agent", Trust: anyNamespace()} // the same role read from another file
+	iam := &eks.Inventory{Roles: []*eks.Role{own, twin, {Name: "a", Trust: trusting(agentARN), Policies: []*eks.Document{passRole("p")}}}}
+
+	report := auditIAM(t, snapshot(serviceAccount(agent, irsa(agentARN))), iam, Options{})
+	f := findingOf(report.Findings, "AG007", agent)
+	if f == nil || len(f.Evidence) != 2 || f.Evidence[0].IAM.Role != "agent" || f.Evidence[1].IAM.Role != "a" {
+		t.Errorf("finding = %+v, want the statement of agent, then the one of a", f)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,7 +76,8 @@ func decodePolicy(document map[string]any, source Source) policyDocument {
 // add decodes one statement, and records which part of it cannot be audited.
 func (p *policyDocument) add(raw any, source Source) {
 	p.added++
-	fields, ok := raw.(map[string]any)
+	withRoles, _ := raw.(map[string]any)
+	fields, ok := withoutRoleReferences(raw).(map[string]any)
 	if !ok {
 		p.lost = append(p.lost, fmt.Sprintf("statement %d: not statically known; statement not audited", p.added))
 		return
@@ -103,8 +105,33 @@ func (p *policyDocument) add(raw any, source Source) {
 		p.notes = append(p.notes, fmt.Sprintf("statement %s: %s is allowed with a Resource or Condition that is not statically known; it is audited as limited to specific targets",
 			label, action))
 	}
+	statement.resourceRoles = referencedRoles(withRoles["Resource"])
+	if byType, ok := withRoles["Principal"].(map[string]any); ok {
+		statement.principalRoles = referencedRoles(byType["AWS"])
+	}
 	statement.Source = source
 	p.statements = append(p.statements, statement)
+}
+
+// roleEntry matches an ARN that is a reference to a role, or ends in one: "arn:aws:iam::123456789012:role/team/${name}",
+// "arn:aws:sts::123456789012:assumed-role/${name}/session".
+var roleEntry = regexp.MustCompile(`^(?:.*:(?:role|assumed-role)/(?:.*/)?)?` + roleReference.String() + `(?:/[^/]*)?$`)
+
+// referencedRoles returns, for every entry of a list, the address of the Terraform role that it names, or "". It returns
+// nil when there is none.
+func referencedRoles(v any) []string {
+	entries := stringList(v)
+	addresses := make([]string, len(entries))
+	isAny := false
+	for i, entry := range entries {
+		if match := roleEntry.FindStringSubmatch(entry); match != nil {
+			addresses[i], isAny = match[1], true
+		}
+	}
+	if !isAny {
+		return nil
+	}
+	return addresses
 }
 
 // decodeStatement decodes one statement. NotResource and NotPrincipal have no field of their own, but a

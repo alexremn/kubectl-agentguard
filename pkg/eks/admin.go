@@ -53,9 +53,9 @@ var administrativePolicies = []string{
 var partitions = []string{"aws", "aws-cn", "aws-us-gov"}
 
 // CheckAdmin returns the statements of inv that make their holder an administrator of AWS or of a cluster, or let it
-// become one. Unlike Check it does not ask who can get the role: whoever does can be hijacked. It leaves out the
-// policies that only users and groups have, such as those of the administrators of the account. The Actions of a
-// Violation are the entries of the statement, or the actions that its NotAction leaves in.
+// become one. Unlike Check it does not ask who can get the role, or the next one with sts:AssumeRole: whoever does can be
+// hijacked. It leaves out the policies that only users and groups have, such as those of the administrators of the account.
+// The Actions of a Violation are the entries of the statement, or the actions that its NotAction leaves in.
 func CheckAdmin(inv *Inventory) []Violation {
 	var violations []Violation
 	attached := map[*Document]bool{}
@@ -64,6 +64,19 @@ func CheckAdmin(inv *Inventory) []Violation {
 		for _, document := range slices.Concat(role.Policies, role.Attached) {
 			attached[document] = true
 			violations = append(violations, adminStatements(document, role, trust, inv.Managed)...)
+		}
+	}
+	for _, r := range reachedRoles(inv.Roles, everySession) {
+		if r.previous == nil {
+			continue
+		}
+		trust, _ := classifyTrust(r.role.Trust)
+		for _, document := range slices.Concat(r.role.Policies, r.role.Attached) {
+			found := adminStatements(document, r.role, trust, inv.Managed)
+			for i := range found {
+				found[i].Via = r.via()
+			}
+			violations = append(violations, found...)
 		}
 	}
 	for _, document := range inv.Unattached {

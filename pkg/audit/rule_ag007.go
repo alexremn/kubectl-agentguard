@@ -11,48 +11,75 @@ import (
 )
 
 // iamViolations groups the violations of iam, which may be nil, by the subject that reports them: every ServiceAccount linked to the IAM role,
-// else the role or the unattached policy itself.
+// else the role or the unattached policy itself. For a role that is reached through others, the first of them counts.
 func (r *resolver) iamViolations(iam *eks.Inventory) map[Subject][]eks.Violation {
-	out := map[Subject][]eks.Violation{}
 	if iam == nil {
-		return out
+		return nil
 	}
-	violations := eks.Check(iam)
+	return r.byOwner(iam, eks.Check(iam))
+}
+
+// byOwner groups violations by the subject that reports them. It leaves out roles that no ServiceAccount is linked to and
+// no pod could get.
+func (r *resolver) byOwner(iam *eks.Inventory, violations []eks.Violation) map[Subject][]eks.Violation {
+	out := map[Subject][]eks.Violation{}
+	owners := map[*eks.Role][]Subject{}
 	for i := range violations {
-		for _, owner := range r.iamOwners(iam, &violations[i]) {
-			out[owner] = append(out[owner], violations[i])
+		v := &violations[i]
+		if v.Role == nil {
+			policy := Subject{Kind: KindIAMPolicy, Name: v.Policy}
+			out[policy] = append(out[policy], *v)
+			continue
+		}
+		start := v.Role
+		if len(v.Via) > 0 {
+			start = v.Via[0]
+		}
+		if owners[start] == nil {
+			owners[start] = r.iamOwners(iam, start)
+		}
+		for _, owner := range owners[start] {
+			if owner.Kind != KindIAMRole || start.AdmitsPods() {
+				out[owner] = append(out[owner], *v)
+			}
 		}
 	}
 	return out
 }
 
-func (r *resolver) iamOwners(iam *eks.Inventory, v *eks.Violation) []Subject {
-	if v.Role == nil {
-		return []Subject{{Kind: KindIAMPolicy, Name: v.Policy}}
-	}
+// iamOwners returns the ServiceAccounts that are linked to the role, else the role itself. There is always one.
+func (r *resolver) iamOwners(iam *eks.Inventory, role *eks.Role) []Subject {
 	var owners []Subject
 	for i := range iam.Associations {
 		a := &iam.Associations[i]
-		sameRole := a.Role == v.Role || a.Role != nil && a.Role.Name != "" && a.Role.Name == v.Role.Name
+		sameRole := a.Role == role || a.Role != nil && a.Role.Name != "" && a.Role.Name == role.Name
 		if subject, ok := associatedAccount(a); ok && sameRole {
 			owners = append(owners, subject)
 		}
 	}
 	for _, subject := range r.subjects {
 		for _, arn := range r.roleARNs(subject) {
-			if v.Role.Name != "" && eks.RoleNameFromARN(arn) == v.Role.Name {
+			if role.Name != "" && eks.RoleNameFromARN(arn) == role.Name {
 				owners = append(owners, subject)
 			}
 		}
 	}
 	if len(owners) == 0 {
-		return []Subject{{Kind: KindIAMRole, Name: iamRoleName(v.Role)}}
+		return []Subject{{Kind: KindIAMRole, Name: iamRoleName(role)}}
 	}
 	slices.SortFunc(owners, compareSubjects)
 	return slices.Compact(owners)
 }
 
 func iamRoleName(role *eks.Role) string { return cmp.Or(role.Name, role.Address) }
+
+func iamRoleNames(roles []*eks.Role) []string {
+	names := make([]string, 0, len(roles))
+	for _, role := range roles {
+		names = append(names, iamRoleName(role))
+	}
+	return names
+}
 
 // associatedAccount returns the ServiceAccount of a Pod Identity association, unless Terraform computes it.
 func associatedAccount(a *eks.Association) (Subject, bool) {
@@ -73,18 +100,34 @@ func (r *resolver) roleARNs(subject Subject) []string {
 	return sortedUnique(arns)
 }
 
-func iamFinding(subject Subject, violations []eks.Violation) Finding {
+// sortViolations sorts, and drops repetitions: a role that was read from several files starts the same way several times.
+func sortViolations(violations []eks.Violation) []eks.Violation {
 	sorted := slices.SortedFunc(slices.Values(violations), compareViolations)
+	return slices.CompactFunc(sorted, func(a, b eks.Violation) bool { return len(a.Via) > 0 && compareViolations(a, b) == 0 })
+}
+
+func iamFinding(subject Subject, violations []eks.Violation) Finding {
+	sorted := sortViolations(violations)
 	f := newFinding("AG007", subject, "")
 	for i := range sorted {
 		f.Evidence = append(f.Evidence, iamEvidence(&sorted[i]))
 	}
-	first := &f.Evidence[0]
-	f.Message = first.Summary + andMore(len(f.Evidence)-1, "statement")
-	if subject.Kind == KindServiceAccount {
-		f.Message = "can assume IAM role " + first.IAM.Role + ": " + f.Message
-	}
+	f.Message = iamMessage(&f)
 	return f
+}
+
+// iamMessage is the first evidence of an AG007 or AG009 finding, and how the subject gets the role.
+func iamMessage(f *Finding) string {
+	first := &f.Evidence[0]
+	message := first.Summary + andMore(len(f.Evidence)-1, "statement")
+	switch {
+	case len(first.IAM.Via) > 0:
+		return "can assume IAM role " + first.IAM.Role + ", through " + strings.Join(first.IAM.Via, ", ") + ": " + message
+	case f.Subject.Kind == KindServiceAccount:
+		return "can assume IAM role " + first.IAM.Role + ": " + message
+	default:
+		return message
+	}
 }
 
 func compareViolations(a, b eks.Violation) int {
@@ -95,6 +138,7 @@ func compareViolations(a, b eks.Violation) int {
 		return iamRoleName(v.Role)
 	}
 	return cmp.Or(
+		cmp.Compare(len(a.Via), len(b.Via)), slices.Compare(iamRoleNames(a.Via), iamRoleNames(b.Via)),
 		cmp.Compare(address(&a), address(&b)), cmp.Compare(a.Policy, b.Policy), cmp.Compare(a.Source.File, b.Source.File),
 		cmp.Compare(a.Source.Line, b.Source.Line), cmp.Compare(a.Sid, b.Sid), slices.Compare(a.Actions, b.Actions),
 	)
@@ -104,7 +148,7 @@ func iamEvidence(v *eks.Violation) Evidence {
 	iam := &IAMEvidence{Policy: v.Policy, Sid: v.Sid, Actions: append([]string{}, v.Actions...), Missing: append([]string{}, v.Missing...), Trust: v.Trust}
 	trust := "not linked to a role"
 	if v.Role != nil {
-		iam.Role = iamRoleName(v.Role)
+		iam.Role, iam.Via = iamRoleName(v.Role), iamRoleNames(v.Via)
 		trust = "role trust policy: " + v.Trust
 	}
 	statement := ""

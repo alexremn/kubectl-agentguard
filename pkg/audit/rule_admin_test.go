@@ -52,6 +52,26 @@ func TestAG009_ReportsAnAdministratorRoleBehindAPinnedTrustPolicy(t *testing.T) 
 	}
 }
 
+func TestAG009_IsReportedOnTheServiceAccountThatReachesTheAdministratorWithAssumeRole(t *testing.T) {
+	iam := &eks.Inventory{Roles: []*eks.Role{
+		{Name: "agent", Trust: onlyAgent()},
+		{Name: "admin", Trust: trusting("arn:aws:iam::123456789012:role/agent"), Policies: []*eks.Document{adminPolicy("p")}},
+	}}
+
+	report := auditIAM(t, snapshot(serviceAccount(agent, irsa("arn:aws:iam::123456789012:role/agent"))), iam, Options{})
+
+	f := findingOf(report.Findings, "AG009", agent)
+	if f == nil || len(report.Findings) != 1 {
+		t.Fatalf("findings = %+v, want AG009 on %s only", report.Findings, agent)
+	}
+	if want := "can assume IAM role admin, through agent: policy p (statement All) allows *, which is or leads to administrator access (role trust policy: other)"; f.Message != want {
+		t.Errorf("message =\n  %s\nwant\n  %s", f.Message, want)
+	}
+	if got := f.Evidence[0].IAM.Via; !slices.Equal(got, []string{"agent"}) {
+		t.Errorf("via = %q", got)
+	}
+}
+
 func TestAG009_SelectsTheServiceAccountWhateverItsName(t *testing.T) {
 	web := account("shop", "web")
 	role := &eks.Role{Name: "web", Trust: onlyAgent(), Policies: []*eks.Document{adminPolicy("admin")}}

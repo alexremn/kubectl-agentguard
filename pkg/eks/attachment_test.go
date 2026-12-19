@@ -326,23 +326,6 @@ func TestLoad_DoesNotWarnAboutAnAttachedPolicyThatTheInputContains(t *testing.T)
 	}
 }
 
-func TestLoad_AuditsThePoliciesOfUsersAndGroups(t *testing.T) {
-	inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": `
-resource "aws_iam_user_policy" "u" {
-  user   = "agent"
-  policy = jsonencode({ Statement = { Effect = "Allow", Action = "iam:PassRole", Resource = "*" } })
-}
-resource "aws_iam_group_policy" "g" {
-  group  = "agents"
-  policy = jsonencode({ Statement = { Effect = "Allow", Action = "iam:*", Resource = "*" } })
-}`}))
-
-	want := []string{"aws_iam_user_policy.u: iam:PassRole (-)", "aws_iam_group_policy.g: iam:PassRole (-)"}
-	if got := actionsByPolicy(Check(inv)); !reflect.DeepEqual(got, want) || len(inv.Warnings) != 0 {
-		t.Errorf("violations = %q, want %q; warnings = %q", got, want, inv.Warnings)
-	}
-}
-
 func TestLoad_WarnsAboutTheIAMResourcesOfTheCloudControlProvider(t *testing.T) {
 	for file, content := range map[string]string{
 		"main.tf": `resource "awscc_iam_role" "agent" {}` + "\n" + `resource "awscc_iam_oidc_provider" "p" {}`,
