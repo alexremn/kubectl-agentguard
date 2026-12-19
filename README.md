@@ -288,7 +288,7 @@ Only `StringEquals`, `StringEqualsIgnoreCase` and `StringLike` count for tags, a
 
 The managed policies of AWS are known by their content, as of the date in `pkg/eks/managed_policies.json`, and audited like your own: `AmazonEKSWorkerNodePolicy` gives no finding, `AmazonEKSComputePolicy` gives one because it allows `iam:PassRole`. A policy of your own that is attached by an ARN and is not in the directory is a warning, and so is an AWS policy that is newer than the list or was retired before it.
 
-In an attachment, `each.key` and `each.value` are resolved when `for_each` is a literal map or `toset` of a literal list.
+A `policy_arn` that is just `each.key` or `each.value` is resolved when `for_each` is a literal map or `toset` of a literal list. Anything else with `each` in it is a warning.
 
 A `Deny` without conditions, on all resources, clears only what the same policy document allows. A `Deny` in another policy of the role does not count, because the files do not prove that the role has it. To clear a finding with a `Deny`, put it into the document that has the `Allow`.
 
