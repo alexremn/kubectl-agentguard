@@ -2,7 +2,7 @@
 
 A tag starts the `release` workflow.
 
-1. `make check test-integration e2e vuln release-dry-run`, and CI is green on `main`.
+1. `make check test-integration e2e vuln release-dry-run`, and CI is green on `main`. `CHANGELOG.md` has the entries of "Unreleased" under the new version and its date.
 2. Tag a commit of `main` and push the tag:
 
    ```sh

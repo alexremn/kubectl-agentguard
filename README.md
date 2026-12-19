@@ -6,7 +6,7 @@ Audit Kubernetes RBAC and EKS IAM for what a prompt-injected or buggy AI agent c
 
 What it is:
 
-- A static audit of declared permissions, with eight rules (AG001-AG008).
+- A static audit of declared permissions, with nine rules (AG001-AG009).
 - Read-only. Against a cluster it sends `list` requests and nothing else, and it never reads Secrets.
 - One binary that runs as a `kubectl` plugin, on its own, or as a GitHub Action.
 
@@ -14,7 +14,7 @@ What it is not:
 
 - It does not watch a cluster, and it does not know which permissions a workload really uses.
 - It does not block or change anything. `suggest` prints a proposal; you decide whether to apply it.
-- It does not find every dangerous permission. Read [Limits](#limits) before you rely on a clean result.
+- It does not find every dangerous permission, and of IAM it knows only what makes an administrator or hands out roles. Access to data, such as S3, Secrets Manager or RDS, is not assessed. Read [Limits](#limits) before you rely on a clean result.
 
 Status: v0.1.0 is the first release.
 
@@ -63,6 +63,7 @@ The output, with some rows left out (all of it is in [examples/expected/audit.tx
 
 ```
 SEVERITY  RULE   SUBJECT                                         SCOPE   FINDING
+CRITICAL  AG009  ServiceAccount/agents/ag009-aws-admin-agent     -       can assume IAM role ag009-aws-admin-agent: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)
 CRITICAL  AG002  ServiceAccount/agents/ai-agent                  agents  can use pods/exec and read Secrets: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods
 [...]
 HIGH      AG007  ServiceAccount/agents/ag007-pod-identity-agent  -       can assume IAM role ag007-pod-identity-agent: policy aws_iam_role_policy.ag007_pod_identity (statement ProvisionAgents) allows eks:CreatePodIdentityAssociation, iam:PassRole without a condition on eks-cluster-name, kubernetes-namespace (role trust policy: pod-identity)
@@ -70,7 +71,7 @@ HIGH      AG005  ServiceAccount/agents/ai-agent                  agents  can rea
 [...]
 MEDIUM    AG008  ServiceAccount/agents/ai-agent                  -       its token is mounted into Deployment/agents/ag008-mounts-the-token, which gives it the permissions behind AG002, AG005; whether a workload uses the token cannot be determined statically
 
-9 findings (4 critical, 4 high, 1 medium, 0 low) in 7 of 7 audited subjects; 0 subjects skipped
+10 findings (5 critical, 4 high, 1 medium, 0 low) in 8 of 8 audited subjects; 0 subjects skipped
 ```
 
 The exit code is 2, because there are findings. The same agent with only what it needs passes with exit code 0:
@@ -86,8 +87,11 @@ No findings in 1 audited subject; 0 subjects skipped
 Against the cluster of your current kubeconfig context:
 
 ```sh
-kubectl agentguard audit -A
+kubectl agentguard audit -A                  # only the subjects that look like an agent or automation
+kubectl agentguard audit -A --all-subjects   # everything
 ```
+
+Without `--all-subjects` a ServiceAccount called `web` is skipped, also when it is bound to `cluster-admin`. The last line of the output says how many subjects were skipped for their name. See [Which subjects are audited](#which-subjects-are-audited).
 
 ## Commands
 
@@ -100,10 +104,10 @@ Reports every finding for the selected subjects.
 | `-f`, `--filename` | Manifest file or directory to read instead of a cluster. Repeatable; `-` is standard input. |
 | `-n`, `--namespace` | Audit one namespace. See [Which subjects are audited](#which-subjects-are-audited). |
 | `-A`, `--all-namespaces` | Audit every namespace. Wins over `-n`; the default with `-f`. |
-| `--all-subjects` | Audit every subject, not only those that look like an agent or automation. Against a cluster, the identities of Kubernetes' own components are skipped. |
+| `--all-subjects` | Audit every subject, not only those that look like an agent or automation. Against a cluster, most identities of Kubernetes' own components are skipped; those that an installer such as kubeadm binds itself are reported. |
 | `--agent-label` | Audit the ServiceAccounts that match a label selector, or whose workloads do. |
 | `--subject` | Audit only this subject. Repeatable. |
-| `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007. |
+| `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007 and AG009. |
 | `--fail-on` | Lowest severity that makes the exit code 2: `low` (default), `medium`, `high`, `critical`. Findings below it are still printed. |
 | `--strict` | Exit with 1 when there is a warning, which means that some input could not be audited. |
 | `-o`, `--output` | `table` (default), `json`, `yaml`, `sarif`. |
@@ -139,7 +143,9 @@ Escalation paths:
     reaches ServiceAccount/agents/ops-agent (CRITICAL)
 ```
 
-The blast radius is the highest of three things: the severity of the subject's findings, MEDIUM if it has any escalation path, and the highest AG001-AG007 finding, from HIGH up, of the ServiceAccounts that those paths reach in one step. It is LOW otherwise.
+The blast radius is the highest of three things: the severity of the subject's findings, MEDIUM if it has any escalation path, and the highest finding, from HIGH up and other than AG008, of the ServiceAccounts that those paths reach in one step.
+
+A subject without any of these gets no level but the line `no rule matched, which is not proof of safety`. In JSON and YAML its `blastRadius` is `LOW`, which means the same: nothing matched, not that the subject is harmless. For a ServiceAccount with an IAM role there is a line `IAM role:` that says whether the role was checked for AG007 and AG009, or why not; in JSON and YAML that is `iamRoles`.
 
 Flags: `-f`, `--iam-dir`, `-o table|json|yaml`.
 
@@ -196,7 +202,7 @@ A warning means that the tool could not resolve something: a role that is not in
 
 - `table`: for people. Warnings go to standard error.
 - `json`, `yaml`: the whole report, with the evidence behind every finding, the subjects and the warnings in the document. `schemaVersion` is `v1`.
-- `sarif`: SARIF 2.1.0. AG001-AG006 point at the file and line of the role, or of the binding when the role is a built-in one, AG007 at the IAM policy and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
+- `sarif`: SARIF 2.1.0. AG001-AG006 point at the file and line of the role, or of the binding when the role is a built-in one, AG007 and AG009 at the IAM policy, and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
 
 ## Live and offline mode
 
@@ -263,15 +269,14 @@ The rules look at what the subject is granted directly and through the groups th
 | AG006 | HIGH | `delete` or `deletecollection` on statefulsets, persistentvolumeclaims, namespaces or customresourcedefinitions, or on a custom resource that looks like a database by its name. |
 | AG007 | HIGH | Needs `--iam-dir`. An IAM statement that allows `iam:PassRole` or `eks:CreatePodIdentityAssociation` without conditions on both the EKS cluster and the Kubernetes namespace. |
 | AG008 | MEDIUM | A workload that gets the token of a ServiceAccount with its own AG001-AG006 finding: the pod sets `automountServiceAccountToken: true`, or leaves it unset and the ServiceAccount does not set it to `false`, or it mounts a token for the API server through a projected volume. The tool cannot tell whether the workload uses the token. |
+| AG009 | CRITICAL | Needs `--iam-dir`. An IAM statement that makes the holder of a role an administrator of AWS or of an EKS cluster, or lets it become one, whatever the trust policy of the role says. See [below](#ag009-what-counts-as-administrator-access). |
 
 A grant of all verbs on all resources in all API groups is reported by AG003 only, not by every rule it would match.
 
 Some details that are easy to miss:
 
-- AG001 also covers `pods/ephemeralcontainers`, because it is the same capability.
-- AG003 exempts only the default binding of `cluster-admin` to `system:masters`.
 - AG004 flags every `bind`, also one limited by `resourceNames`. The named role can be as powerful as `cluster-admin`; the evidence names it.
-- AG007 leaves out roles that a pod cannot get by their trust policy, and roles whose trust policy is pinned.
+- AG007 leaves out roles that a pod cannot get by their trust policy, and roles whose trust policy is pinned. Such a role can still have AG009: the trust policy limits who gets the role, not what a hijacked agent does with it.
 - AG008 also covers the `default` ServiceAccount.
 
 ### AG006: names that look like a database
@@ -299,6 +304,27 @@ The finding is reported on the ServiceAccounts linked to the role, by a Pod Iden
 - `*.tf.json` is not supported and gives a warning.
 - A `*.json` file that is not valid JSON, such as a `tsconfig.json` with comments, is an error. Point `--iam-dir` at a directory that holds only Terraform and policies.
 
+### AG009: what counts as administrator access
+
+A statement that allows one of these actions, by name, with a wildcard or through `NotAction`:
+
+- every action (`*`), or every IAM action (`iam:*`);
+- on roles: `iam:AttachRolePolicy`, `iam:PutRolePolicy`, `iam:UpdateAssumeRolePolicy`;
+- on policies: `iam:CreatePolicyVersion`, `iam:SetDefaultPolicyVersion`;
+- on users and groups: `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `iam:UpdateLoginProfile`, `iam:AttachUserPolicy`, `iam:PutUserPolicy`, `iam:AddUserToGroup`, `iam:AttachGroupPolicy`, `iam:PutGroupPolicy`;
+- on EKS: `eks:CreateAccessEntry`, `eks:UpdateAccessEntry`, `eks:AssociateAccessPolicy`.
+
+The IAM actions count when `Resource` covers every object of the type, such as `*` or `arn:aws:iam::123456789012:role/*`, and the two that add a policy to a role also when it covers the role itself. The EKS actions count on any cluster, because the agent runs in one. A `Deny` counts as it does for AG007.
+
+A condition clears a statement only if it limits what can be changed or handed out, and only with an operator that is false when the key is absent, so not with `...IfExists` or `ForAllValues:`:
+
+- `iam:PolicyARN`, `iam:PermissionsBoundary` and `eks:policyArn`, if no value can match an administrative policy. An AWS managed policy that is named in full is judged by its content. A value with a wildcard is compared with `AdministratorAccess`, `IAMFullAccess`, `PowerUserAccess`, `AmazonEKSClusterAdminPolicy` and `AmazonEKSAdminPolicy`: `arn:aws:iam::aws:policy/*` matches them, `arn:aws:iam::aws:policy/ReadOnly*` does not.
+- for the IAM actions also a resource tag with a fixed value. `*` is none, and neither is `${aws:PrincipalTag/team}`, because the role itself can have that tag.
+
+Session tags, addresses, regions and `eks:kubernetesGroups` clear nothing.
+
+The finding is reported on the ServiceAccounts linked to the role, whatever its trust policy says. A role without such a link is reported only if its trust policy could let a pod in, and a policy that no role has is reported on `IAMPolicy/...`, because what it is for is not known. A policy that only users or groups have, by the files, is not reported: no pod gets their permissions. A role with AG009 can have AG007 too.
+
 ### Terraform in a gate
 
 HCL is read statically. The tool does not run Terraform, so variables, locals, modules and functions other than `jsonencode` stay unresolved, and what depends on them is a warning, not a finding. A gate should therefore also read a plan, in which Terraform has resolved them:
@@ -319,13 +345,13 @@ By default `audit` selects subjects that look like an AI agent or automation. Th
 - Whole words: ai, rag, bot, bots, ci, cd, cicd, argo, flux, n8n, aider, devin.
 - Anywhere in the text: agent, llm, gpt, mcp, codex, cursor, openhands, ollama, copilot, assistant, openai, anthropic, claude, gemini, bedrock, langchain, langgraph, crewai, autogen, genai, automation, runner, pipeline, deployer, jenkins, tekton, atlantis, terraform, argocd, gitlab, github, airflow, workflow.
 
-The summary line says how many subjects were skipped. To choose otherwise:
+The summary line says how many subjects were skipped, and how many of them only because of this heuristic. To choose otherwise:
 
-- `--all-subjects` audits everything. Against a cluster it skips the identities of Kubernetes' own components; offline it skips nothing.
+- `--all-subjects` audits everything. Against a cluster it skips the identities of Kubernetes' own components that it recognizes by their names and default bindings. Some remain, such as `kubeadm:cluster-admins` and `kube-apiserver-kubelet-client` in a cluster made by kubeadm. Offline it skips nothing.
 - `--agent-label app.kubernetes.io/component=agent` audits the ServiceAccounts whose labels, or whose workloads' labels, match the selector. It selects no users or groups.
 - `--subject agents/ai-agent` audits only what you name.
 
-Except with `--subject`, these are always audited too, if any binding names them: `system:anonymous`, the groups `system:authenticated`, `system:unauthenticated`, `system:serviceaccounts`, `system:serviceaccounts:<namespace>` and `system:masters`. So are subjects with an AG007 finding. A finding that many ServiceAccounts have only through one of these groups is reported once, on the group.
+Except with `--subject`, these are always audited too, if any binding names them: `system:anonymous`, the groups `system:authenticated`, `system:unauthenticated`, `system:serviceaccounts`, `system:serviceaccounts:<namespace>` and `system:masters`. So are subjects with an AG007 or AG009 finding. A finding that many ServiceAccounts have only through one of these groups is reported once, on the group.
 
 `-n NAMESPACE` limits the ServiceAccounts to those of the namespace and those that a RoleBinding in it names. A ServiceAccount of another namespace that gets its power from a ClusterRoleBinding is then not audited. The groups `system:serviceaccounts:<namespace>` are limited in the same way; users and other groups are not.
 
@@ -415,8 +441,13 @@ General:
 
 - There is no runtime data. The tool cannot tell which permissions a workload uses, whether it uses its token, or whether a cluster is production.
 - **Creating pods is not a finding.** Whoever can create pods, or create or change Deployments, Jobs and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. No rule flags that on its own, because most automation needs it. `explain` shows it as the escalation path `run-as`, and `suggest` mentions it.
-- Also not covered by any rule: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), creating, changing or deleting Secrets, deleting Deployments and DaemonSets, `pods/proxy`, `nodes/proxy`, reading Secrets limited by `resourceNames` (unless it comes with AG002's pod access), workloads that AG008 does not know (ReplicationControllers and pod templates in custom resources), writes to ValidatingAdmissionPolicy and MutatingAdmissionPolicy, certificate signing, and deletion of PersistentVolumes.
-- Not read: `aws-auth`, EKS access entries, webhook authorizers, ABAC and the Node authorizer.
+- Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe.
+  - Ways to more permissions: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), `pods/proxy`, `nodes/proxy`, certificate signing, writing ConfigMaps (in EKS clusters that use it, `aws-auth` maps IAM roles to groups such as `system:masters`), creating PersistentVolumes (a `hostPath` volume reaches the files of a node), changing nodes and namespaces (their labels steer scheduling and Pod Security admission), APIServices, and writes to ValidatingAdmissionPolicy and MutatingAdmissionPolicy.
+  - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
+  - Secrets: creating, changing or deleting them, and reading those named in `resourceNames` (unless it comes with AG002's pod access).
+  - Deletion of Pods, Deployments, DaemonSets, Services, ConfigMaps and PersistentVolumes.
+  - Workloads that AG008 does not know: ReplicationControllers and pod templates in custom resources.
+- Not read: the content of `aws-auth`, EKS access entries, webhook authorizers, ABAC and the Node authorizer.
 - The authenticator decides who is in a group, so it is not visible in RBAC. A user or a group is audited with its own bindings and those of `system:authenticated`. Who is in `system:masters` is unknown.
 - Exec, attach or port-forward in a single namespace without access to Secrets is not a finding. `explain` shows exec and attach as an escalation path.
 - What cannot be resolved is a warning, and a warning changes the exit code only with `--strict`.
@@ -434,8 +465,15 @@ Live:
 
 - With `-n`, ServiceAccounts and workloads are listed in that namespace only. A ServiceAccount of another namespace that a RoleBinding names is audited for its grants, but without AG008, its IAM role annotation and its labels.
 
-AG007:
+AG007 and AG009:
 
+- **Only administrative IAM permissions are assessed**: the actions that AG007 and AG009 name, and nothing else. A role with `s3:*`, `secretsmanager:*`, `ssm:*`, `rds:*`, `dynamodb:*`, `kms:*`, `lambda:*` or `ec2:*` on everything has no finding, although a hijacked agent could read or delete all of that data. Review those policies yourself.
+- Less known ways to administrator access are not assessed either, such as `iam:DeleteRolePermissionsBoundary`, `ssm:SendCommand` to an instance with a stronger role, or changing the code of a Lambda function that has one.
+- A role with a pinned trust policy that has only `iam:PassRole` or `eks:CreatePodIdentityAssociation` has no finding, also if it can pass every role.
+- AG009 knows what a customer managed policy allows that a condition names (`iam:PolicyARN`, `iam:PermissionsBoundary`) only if a JSON file in `--iam-dir` has the policy with its ARN. Otherwise the condition counts as a limit, also if the policy allows everything. A wildcard that matches only other administrative policies of AWS, such as `AdministratorAccess-*`, counts as a limit too.
+- Nor does AG009 know whether the one role, user or policy that a `Resource` or a tag names is powerful, or is a policy of the role itself.
+- If a `Resource` or the value of a condition is known only to Terraform, AG009 takes it as a limit, with a warning.
+- A Pod Identity association is known only from `--iam-dir`. Without it, neither `audit` nor `explain` can tell that a ServiceAccount has a role through one.
 - Terraform is read statically; see [Terraform in a gate](#terraform-in-a-gate). Values known only after apply are missing from a plan.
 - A tag condition whose value Terraform computes counts as a condition.
 - If an address is defined more than once, for example in an override file, all definitions are audited together without their `Deny` statements, with a warning. Terraform would merge them.
@@ -443,7 +481,7 @@ AG007:
 - AWS managed policies are a snapshot from the release. AWS can change one afterwards.
 - A role that the role of a pod can assume in a second step, with `sts:AssumeRole`, is not followed.
 - AWS managed policies attached to users and groups in JSON input are not read.
-- In JSON input, managed policies are audited on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. Findings from JSON have no useful line number.
+- In JSON input, AG007 audits customer managed policies on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. AG009 follows the attachment to the role, except in a plan that also creates the policy, whose ARN is not known yet. Findings from JSON have no useful line number.
 
 Output:
 

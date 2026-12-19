@@ -9,12 +9,12 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
        \               /                      |
         kube.Snapshot                   eks.Inventory
                \                          /      \
-                \                        /     eks.Check (session tags)
+                \                        /     eks.Check, eks.CheckAdmin
                  +-----> resolver <-----+---------+
                             |
         grants, workloads and IAM violations of each subject
                             |
-             rules AG001-AG008, escalation paths
+             rules AG001-AG009, escalation paths
               /             |              \
         audit.Report  audit.Explanation  audit.Suggestion
               \             |              /
@@ -30,7 +30,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
 | `cmd/kubectl-agentguard` | `main`: runs the command, prints the error, maps it to the exit code. Turns a panic into exit code 1, because Go would use 2, the code for findings. |
 | `pkg/cmd` | The cobra commands, their flags, the choice between files and a cluster, and the verdict of `audit`. |
 | `pkg/kube` | Loads manifests or lists from a cluster into a `Snapshot`. |
-| `pkg/eks` | Loads Terraform and JSON IAM files into an `Inventory` and checks the session-tag conditions for AG007. Knows nothing about Kubernetes objects. |
+| `pkg/eks` | Loads Terraform and JSON IAM files into an `Inventory` and checks the session-tag conditions for AG007 and the administrative actions for AG009. Knows nothing about Kubernetes objects. |
 | `pkg/audit` | The resolver, the rules, subject selection, escalation paths, blast radius, `explain` and `suggest`. Does no input or output. |
 | `pkg/render` | Writes the results, and holds the one definition of an unsafe character. |
 | `internal/buildinfo` | Version, commit and date, set at build time. |
@@ -62,11 +62,11 @@ The resolver turns a `Snapshot` into grants: one rule of one role, held by one s
 
 ## Rules, findings and blast radius
 
-AG001-AG006 are functions over the grants of a subject (`rule_ag00*.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 takes the violations that `eks.Check` found and assigns them to the ServiceAccounts linked to the role. AG008 looks at the workloads of a subject that has an AG001-AG006 finding of its own.
+AG001-AG006 are functions over the grants of a subject (`rule_ag00*.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has an AG001-AG006 finding of its own.
 
 A subject has at most one finding per rule, with all the evidence in it. A finding that rests on one broad group alone is reported on the group, if the group is audited too.
 
-Escalation paths answer what the subject could do next: take full control, run a pod as another ServiceAccount, run commands in its pods, mint its token, impersonate, get around the RBAC escalation check, or change admission webhooks. The first four list the ServiceAccounts they reach whose blast radius is HIGH or above. The blast radius of a subject is the highest of its findings, MEDIUM if it has a path, and the highest AG001-AG007 finding, from HIGH up, of the reached accounts, one step deep. It is information: the exit code depends on findings only.
+Escalation paths answer what the subject could do next: take full control, run a pod as another ServiceAccount, run commands in its pods, mint its token, impersonate, get around the RBAC escalation check, or change admission webhooks. The first four list the ServiceAccounts they reach whose blast radius is HIGH or above. The blast radius of a subject is the highest of its findings, MEDIUM if it has a path, and the highest finding, from HIGH up and other than AG008, of the reached accounts, one step deep. It is information: the exit code depends on findings only.
 
 ## suggest
 
