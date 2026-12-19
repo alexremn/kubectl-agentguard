@@ -328,6 +328,92 @@ func TestCheck_FollowsAssumeRoleInALargeAccount(t *testing.T) {
 	}
 }
 
+// Terraform merges conditions with the same operator and key, so the unknown one could add a namespace.
+func TestCheck_DoesNotTrustAPinNextToAnUnknownCondition(t *testing.T) {
+	trust := `
+data "aws_iam_policy_document" "trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = [aws_iam_role.agent.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:PrincipalTag/kubernetes-namespace"
+      values   = ["a"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:PrincipalTag/eks-cluster-name"
+      values   = ["c"]
+    }
+    DYNAMIC
+  }
+}
+resource "aws_iam_role" "power" {
+  name               = "power"
+  assume_role_policy = data.aws_iam_policy_document.trust.json
+  inline_policy {
+    policy = jsonencode({ Statement = { Effect = "Allow", Action = "iam:PassRole", Resource = "*" } })
+  }
+}
+`
+	for dynamic, want := range map[string]int{
+		"": 0,
+		`dynamic "condition" {
+      for_each = var.conditions
+      content {
+        test     = condition.value.test
+        variable = condition.value.variable
+        values   = condition.value.values
+      }
+    }`: 1,
+	} {
+		inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": agentRoleHCL + strings.Replace(trust, "DYNAMIC", dynamic, 1)}))
+		got := 0
+		for _, v := range Check(inv) {
+			if len(v.Via) > 0 {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("with %q: %d violations through agent, want %d", dynamic, got, want)
+		}
+	}
+}
+
+func TestLoad_WarnsAboutAPowerfulRoleThatTrustsAnUnknownPrincipal(t *testing.T) {
+	const want = `role "power" trusts an AWS principal that is only known at plan time; which roles lead to it is not known`
+	harmless := strings.Replace(powerfulHCL("{ AWS = var.trusted }", "{}"), "iam:PassRole", "s3:GetObject", 1)
+	for name, tt := range map[string]struct {
+		terraform string
+		isWarned  bool
+	}{
+		"reference":                {agentRoleHCL + powerfulHCL("{ AWS = module.agent.role_arn }", "{}"), true},
+		"part of the name":         {agentRoleHCL + powerfulHCL(`{ AWS = "arn:aws:iam::123456789012:role/${var.name}" }`, "{}"), true},
+		"administrator":            {agentRoleHCL + strings.Replace(powerfulHCL("{ AWS = var.trusted }", "{}"), "iam:PassRole", "iam:PutRolePolicy", 1), true},
+		"leads to other roles":     {agentRoleHCL + strings.Replace(powerfulHCL("{ AWS = var.trusted }", "{}"), "iam:PassRole", "sts:AssumeRole", 1), true},
+		"account of unknown id":    {agentRoleHCL + powerfulHCL(`{ AWS = "arn:aws:iam::${var.account}:root" }`, "{}"), false},
+		"reference to a role here": {agentRoleHCL + powerfulHCL("{ AWS = aws_iam_role.agent.arn }", "{}"), false},
+		"followed from a policy":   {assumeHCL(anyResource) + powerfulHCL("{ AWS = var.trusted }", "{}"), false},
+		"role without power":       {agentRoleHCL + harmless, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": tt.terraform}))
+			if !tt.isWarned {
+				if len(inv.Warnings) != 0 {
+					t.Errorf("warnings = %q, want none", inv.Warnings)
+				}
+				return
+			}
+			if len(inv.Warnings) != 1 || !strings.HasSuffix(inv.Warnings[0], want) {
+				t.Errorf("warnings = %q, want one that ends in %q", inv.Warnings, want)
+			}
+		})
+	}
+}
+
 func TestCheck_FollowsAssumeRoleInJSON(t *testing.T) {
 	inv := mustLoad(t, writeFiles(t, map[string]string{"details.json": `{"RoleDetailList": [
 		{"RoleName": "agent", "Path": "/", "AssumeRolePolicyDocument": {"Statement": [` + openStatementJSON + `]},

@@ -156,7 +156,7 @@ func pinsTag(s *Statement, tag string) bool {
 	if allHaveVariable(s.Resources) {
 		return true
 	}
-	if slices.ContainsFunc(s.Conditions, func(c Condition) bool { return c.Operator == Unknown && c.Key == Unknown }) {
+	if hasUnknownCondition(s) {
 		return false
 	}
 	if requiresKey(s, principalTagPrefix+tag) {
@@ -165,6 +165,11 @@ func pinsTag(s *Statement, tag string) bool {
 	return slices.ContainsFunc(s.Conditions, func(c Condition) bool {
 		return isPositive(c.Operator) && !isChosenByCaller(c.Key) && allHaveVariable(c.Values)
 	})
+}
+
+// hasUnknownCondition reports whether the statement has a condition of which nothing is known.
+func hasUnknownCondition(s *Statement) bool {
+	return slices.ContainsFunc(s.Conditions, func(c Condition) bool { return c.Operator == Unknown && c.Key == Unknown })
 }
 
 // limitedByVariable reports whether value contains the policy variable of the tag, and nowhere with a wildcard

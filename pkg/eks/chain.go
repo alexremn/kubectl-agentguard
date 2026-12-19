@@ -76,12 +76,13 @@ type roleGraph struct {
 	trustsAnyone  []*Role
 	trustsAccount map[*Role]bool    // or something that is not statically known: a policy of the caller must allow it too
 	trustsCaller  map[*Role][]*Role // by the caller that it names, which is enough
+	trustsUnknown map[*Role]Source  // where it names something that is not statically known; it is in trustsAccount too
 }
 
 func newRoleGraph(roles []*Role, which sessions) *roleGraph {
 	g := &roleGraph{
 		which: which, roles: roles, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
-		trustsAccount: map[*Role]bool{}, trustsCaller: map[*Role][]*Role{},
+		trustsAccount: map[*Role]bool{}, trustsCaller: map[*Role][]*Role{}, trustsUnknown: map[*Role]Source{},
 	}
 	for _, role := range roles {
 		g.byName[role.Name] = append(g.byName[role.Name], role)
@@ -120,7 +121,9 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 			g.trustsAnyone = append(g.trustsAnyone, role)
 		case target.address != "":
 			callers = g.named(target)
-		case !isKnown(resourceOf(principal)) || isAccount(principal):
+		case !isKnown(resourceOf(principal)):
+			g.trustsAccount[role], g.trustsUnknown[role] = true, s.Source
+		case isAccount(principal):
 			g.trustsAccount[role] = true
 		case isSession: // has the name of the role without its path
 			name, _, _ := strings.Cut(session, "/")
@@ -180,9 +183,10 @@ func (r *Role) isNamed(pattern string) bool {
 func lastSegment(name string) string { return name[strings.LastIndex(name, "/")+1:] }
 
 // pinsPrincipalTags reports whether a trust statement names the cluster and the namespace of the calling session. The
-// session tags of EKS Pod Identity are transitive: a session of the next role still has them.
+// session tags of EKS Pod Identity are transitive: a session of the next role still has them. As for pinsTag, nothing does
+// next to a condition of which nothing is known.
 func pinsPrincipalTags(s *Statement) bool {
-	return requiresKey(s, principalTagPrefix+namespaceTag) &&
+	return !hasUnknownCondition(s) && requiresKey(s, principalTagPrefix+namespaceTag) &&
 		(requiresKey(s, principalTagPrefix+clusterTag) || requiresKey(s, principalTagPrefix+clusterARNTag))
 }
 
@@ -261,7 +265,8 @@ func (t roleTarget) pattern() string {
 	}
 }
 
-// warnUnfollowed names the roles that a pod may go on to and that are not in the files.
+// warnUnfollowed names the roles that a pod may go on to and that are not in the files, and the roles with power of which
+// it is not known who goes on to them.
 func (inv *Inventory) warnUnfollowed() {
 	graph := newRoleGraph(inv.Roles, everySession)
 	warned := map[*Role]bool{}
@@ -282,6 +287,19 @@ func (inv *Inventory) warnUnfollowed() {
 			inv.warnf("%s:%d: role %q may assume %s; not followed", target.source.File, target.source.Line, cmp.Or(r.role.Name, r.role.Address), what)
 		}
 	}
+	for role, source := range graph.trustsUnknown {
+		if isReached := warned[role]; !isReached && inv.isWorthReaching(graph, role) {
+			inv.warnf("%s:%d: role %q trusts an AWS principal that is only known at plan time; which roles lead to it is not known",
+				source.File, source.Line, cmp.Or(role.Name, role.Address))
+		}
+	}
+}
+
+// isWorthReaching reports whether AG007 or AG009 would report the role if a pod got it, or a role after it might be.
+func (inv *Inventory) isWorthReaching(graph *roleGraph, role *Role) bool {
+	policies := slices.Concat(role.Policies, role.Attached)
+	return len(graph.targets(role)) > 0 || len(checkPolicies(policies, role, trustOther)) > 0 ||
+		slices.ContainsFunc(policies, func(d *Document) bool { return len(adminStatements(d, role, trustOther, inv.Managed)) > 0 })
 }
 
 // at returns list[i], or "" when the list is shorter.

@@ -177,7 +177,7 @@ func splitARN(resource string) (service, object string, ok bool) {
 // isLimited reports whether a condition keeps the escalation from leading to administrator access. Next to a condition
 // of which nothing is known none does, for the reason that pinsTag gives.
 func isLimited(s *Statement, e escalation, managed map[string][]*Document) bool {
-	return !slices.ContainsFunc(s.Conditions, func(c Condition) bool { return c.Operator == Unknown && c.Key == Unknown }) &&
+	return !hasUnknownCondition(s) &&
 		slices.ContainsFunc(s.Conditions, func(c Condition) bool { return limits(c, e, managed) })
 }
 

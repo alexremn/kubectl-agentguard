@@ -482,7 +482,7 @@ AG007 and AG009:
 - Permission boundaries and service control policies are not taken into account.
 - AWS managed policies are a snapshot from the release. AWS can change one afterwards.
 - `sts:AssumeRole` is followed to the roles in `--iam-dir`. It is not known which account a role is in, so a role that trusts a whole account is taken to trust the account of the caller. Conditions other than the session tags, such as `sts:ExternalId`, do not stop it.
-- A trust policy whose AWS principal Terraform computes is followed only from a role that a policy allows to assume it.
+- A trust policy whose AWS principal Terraform computes is followed only from a role that a policy allows to assume it. If there is none and the role has permissions that AG007 or AG009 would report, that is a warning.
 - AWS managed policies attached to users and groups in JSON input are not read.
 - In JSON input, AG007 audits customer managed policies on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. AG009 follows the attachment to the role, except in a plan that also creates the policy, whose ARN is not known yet. Findings from JSON have no useful line number.
 
