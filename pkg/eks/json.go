@@ -60,7 +60,7 @@ func (s *scope) loadJSON(path string) error {
 	if strings.HasSuffix(name, ".tf.json") || strings.HasSuffix(name, ".tofu.json") {
 		s.inv.warnf("%s: Terraform JSON syntax is not supported: only complete policy documents in it are audited", name)
 	}
-	// ponytail: encoding/json gives no positions, so everything is on line 1; a token scanner would replace it.
+	// encoding/json gives no positions, so everything is on line 1; a token scanner would replace it.
 	f := &jsonFile{scope: s, source: Source{File: name, Line: 1}, roles: map[string]*Role{}}
 	if plan, ok := root.(map[string]any); ok && plan["planned_values"] != nil {
 		// The rest of a plan repeats these resources as they were before the change.

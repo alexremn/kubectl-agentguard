@@ -97,7 +97,7 @@ func isBroadIdentity(s Subject) bool {
 
 // isBootstrapIdentity recognizes the identities of Kubernetes' own components, as long as they hold only what
 // Kubernetes gave them. Offline there are none: the label that marks their bindings is part of the files under audit.
-// ponytail: a heuristic on names and labels, which whoever can write bindings in the cluster controls; an exact list of
+// This is a heuristic on names and labels, which whoever can write bindings in the cluster controls; an exact list of
 // the upstream default bindings would replace it.
 func (r *resolver) isBootstrapIdentity(s Subject) bool {
 	if r.offline {

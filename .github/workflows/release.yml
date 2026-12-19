@@ -12,8 +12,8 @@ jobs:
 
   release:
     needs: ci
-    # A tag on the private repository publishes nothing: no release, no cask in
-    # the public tap. It starts working by itself once the repository is public.
+    # A private copy of the repository publishes nothing: no release, no cask in
+    # the public tap.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 40

@@ -37,7 +37,7 @@ func checkDestruction(grants []grant) (string, []item) {
 }
 
 // databaseProbes returns a probe for every custom resource that the rule of g names and that looks like a database.
-// ponytail: a name heuristic; looking up the categories of the CRDs in the cluster would replace it.
+// This is a name heuristic; looking up the categories of the CRDs in the cluster would replace it.
 func databaseProbes(g *grant) []probe {
 	var probes []probe
 	for _, group := range g.rule.APIGroups {

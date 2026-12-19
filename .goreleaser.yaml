@@ -77,7 +77,7 @@ homebrew_casks:
       email: goreleaser@users.noreply.github.com
     # Strip the macOS quarantine xattr so the unsigned binary runs without a
     # right-click-open prompt.
-    # ponytail: custom_block, not hooks.post.install — hooks emit Homebrew's deprecated
+    # custom_block and not hooks.post.install: hooks emit Homebrew's deprecated
     # `postflight`; switch back once goreleaser ships postflight_steps (goreleaser#6873).
     custom_block: |
       postflight_steps do
@@ -107,7 +107,7 @@ release:
     ```sh
     # Homebrew
     brew install alexremn/tap/kubectl-agentguard
-    # krew
+    # krew, once the plugin is accepted into krew-index
     kubectl krew install agentguard
     ```
     Or take a static binary from the assets below and put it on `PATH`. In GitHub Actions: `uses: alexremn/kubectl-agentguard/action@{{ .Tag }}`.

@@ -6,8 +6,8 @@ permissions:
   contents: read
 jobs:
   krew:
-    # krew-index takes only plugins with public releases, so nothing is
-    # submitted while the repository is private.
+    # krew-index takes only plugins with public releases, so a private copy of
+    # the repository submits nothing.
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

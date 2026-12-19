@@ -1,6 +1,6 @@
 # Releasing
 
-A tag starts the `release` workflow. While the repository is private the workflow runs CI and publishes nothing.
+A tag starts the `release` workflow.
 
 1. `make check test-integration e2e vuln release-dry-run`, and CI is green on `main`.
 2. Tag a commit of `main` and push the tag:
