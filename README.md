@@ -16,13 +16,11 @@ What it is not:
 - It does not block or change anything. `suggest` prints a proposal; you decide whether to apply it.
 - It does not find every dangerous permission. Read [Limits](#limits) before you rely on a clean result.
 
-Status: before its first release, v0.1.0.
+Status: v0.1.0 is the first release.
 
 ![audit, explain and suggest on the examples](docs/demo.gif)
 
 ## Install
-
-From v0.1.0 on:
 
 ```sh
 # Homebrew
