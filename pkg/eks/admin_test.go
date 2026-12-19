@@ -1,10 +1,12 @@
 package eks
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // adminActions returns the actions that CheckAdmin reports for a role named agent with one policy of the statements.
@@ -156,6 +158,14 @@ func TestCheckAdmin_AcceptsOnlyConditionsThatLimitTheTarget(t *testing.T) {
 		{associate, one("StringEquals", "aws:ResourceTag/team", "agents"), true},                // one cluster is enough
 		{"eks:CreateAccessEntry", one("StringEquals", "eks:kubernetesGroups", "viewers"), true}, // what the group may do is not known
 
+		// Only an AWS service can use a service-linked role. Any other principal could be one that the agent gets.
+		{"eks:CreateAccessEntry", one("ArnLike", "eks:principalArn", "arn:aws:iam::*:role/aws-service-role/batch.amazonaws.com/AWSServiceRoleForBatch"), false},
+		{"eks:CreateAccessEntry", one("ArnLike", "eks:principalArn", "arn:aws:iam::*:role/aws-service-role/*", "arn:aws:iam::*:role/app"), true},
+		{"eks:CreateAccessEntry", one("ArnLikeIfExists", "eks:principalArn", "arn:aws:iam::*:role/aws-service-role/*"), true},
+		{"eks:CreateAccessEntry", one("ArnEquals", "eks:principalArn", "arn:aws:iam::123456789012:role/app"), true},
+		{"eks:CreateAccessEntry", one("ArnLike", "eks:principalArn", "arn:aws:iam::*:role/*/aws-service-role/x"), true},
+		{"eks:CreateAccessEntry", one("StringLike", "eks:principalArn", "*aws-service-role/*"), true},
+
 		// Who, when and where, but not what.
 		{put, one("StringEquals", "aws:PrincipalTag/kubernetes-namespace", "agents"), true},
 		{put, one("StringEquals", "aws:RequestedRegion", "eu-west-1"), true},
@@ -272,6 +282,44 @@ func TestCheckAdmin_FollowsCustomerManagedPoliciesOfJSONToTheRole(t *testing.T) 
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("violations = %q, want one of the role and one of the policy that no role has: %q", got, want)
+	}
+}
+
+func TestCheckAdmin_ReportsAPolicyThatIsAttachedTwiceOnce(t *testing.T) {
+	const attached = `{"PolicyName": "power", "PolicyArn": "arn:aws:iam::123456789012:policy/power"}`
+	inv := mustLoad(t, writeFiles(t, map[string]string{"details.json": `{"RoleDetailList": [{"RoleName": "agent", "AssumeRolePolicyDocument": {"Statement": [` + pinnedStatementJSON + `]},
+		"AttachedManagedPolicies": [` + attached + `, ` + attached + `]}], "Policies": [{"PolicyName": "power", "Arn": "arn:aws:iam::123456789012:policy/power",
+		"PolicyVersionList": [{"IsDefaultVersion": true, "Document": {"Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}}]}]}`}))
+
+	if got := CheckAdmin(inv); len(got) != 1 {
+		t.Errorf("violations = %q, want one", actionsByPolicy(got))
+	}
+}
+
+// Roles of one account often share the policy that limits what they may attach.
+func TestCheckAdmin_IsFastInALargeAccount(t *testing.T) {
+	const policies, roles = 1000, 300
+	inv := &Inventory{Managed: map[string][]*Document{}}
+	for i := range policies {
+		document := &Document{}
+		for range 10 {
+			document.Statements = append(document.Statements, allow("s3:GetObject"))
+		}
+		inv.Managed[fmt.Sprintf("arn:aws:iam::123456789012:policy/p%d", i)] = []*Document{document}
+	}
+	shared := &Document{Statements: []Statement{with(allow("iam:*"), func(s *Statement) {
+		s.Conditions = []Condition{{"StringLike", "iam:PolicyARN", []string{"arn:aws:iam::123456789012:policy/p*"}}}
+	})}}
+	for range roles {
+		inv.Roles = append(inv.Roles, &Role{Name: "agent", Policies: []*Document{shared}})
+	}
+
+	start := time.Now()
+	if got := CheckAdmin(inv); len(got) != 0 { // all the policies that the condition names are harmless
+		t.Errorf("%d violations, want none", len(got))
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %s", took)
 	}
 }
 

@@ -321,6 +321,7 @@ The IAM actions count when `Resource` covers every object of the type, such as `
 A condition clears a statement only if it limits what can be changed or handed out, and only with an operator that is false when the key is absent, so not with `...IfExists` or `ForAllValues:`:
 
 - `iam:PolicyARN`, `iam:PermissionsBoundary` and `eks:policyArn`, if no value can match an administrative policy. An AWS managed policy that is named in full is judged by its content. A value with a wildcard is compared with `AdministratorAccess`, `IAMFullAccess`, `PowerUserAccess`, `AmazonEKSClusterAdminPolicy` and `AmazonEKSAdminPolicy`: `arn:aws:iam::aws:policy/*` matches them, `arn:aws:iam::aws:policy/ReadOnly*` does not.
+- `eks:principalArn`, if every value is a service-linked role (`role/aws-service-role/...`), which only an AWS service can use. With `StringLike` it clears nothing.
 - for the IAM actions also a resource tag with a fixed value. `*` is none, and neither is `${aws:PrincipalTag/team}`, because the role itself can have that tag.
 
 Session tags, addresses, regions and `eks:kubernetesGroups` clear nothing.

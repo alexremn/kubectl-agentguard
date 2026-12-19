@@ -269,6 +269,7 @@ func (t roleTarget) pattern() string {
 // it is not known who goes on to them.
 func (inv *Inventory) warnUnfollowed() {
 	graph := newRoleGraph(inv.Roles, everySession)
+	check := newAdminCheck(inv.Managed)
 	warned := map[*Role]bool{}
 	for _, r := range reachedRoles(inv.Roles, everySession) {
 		if warned[r.role] {
@@ -288,7 +289,7 @@ func (inv *Inventory) warnUnfollowed() {
 		}
 	}
 	for role, source := range graph.trustsUnknown {
-		if isReached := warned[role]; !isReached && inv.isWorthReaching(graph, role) {
+		if isReached := warned[role]; !isReached && isWorthReaching(graph, check, role) {
 			inv.warnf("%s:%d: role %q trusts an AWS principal that is only known at plan time; which roles lead to it is not known",
 				source.File, source.Line, cmp.Or(role.Name, role.Address))
 		}
@@ -296,10 +297,10 @@ func (inv *Inventory) warnUnfollowed() {
 }
 
 // isWorthReaching reports whether AG007 or AG009 would report the role if a pod got it, or a role after it might be.
-func (inv *Inventory) isWorthReaching(graph *roleGraph, role *Role) bool {
+func isWorthReaching(graph *roleGraph, check *adminCheck, role *Role) bool {
 	policies := slices.Concat(role.Policies, role.Attached)
 	return len(graph.targets(role)) > 0 || len(checkPolicies(policies, role, trustOther)) > 0 ||
-		slices.ContainsFunc(policies, func(d *Document) bool { return len(adminStatements(d, role, trustOther, inv.Managed)) > 0 })
+		slices.ContainsFunc(policies, func(d *Document) bool { return len(check.statements(d, role, trustOther)) > 0 })
 }
 
 // at returns list[i], or "" when the list is shorter.

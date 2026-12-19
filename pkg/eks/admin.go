@@ -40,6 +40,13 @@ var (
 	tagKeys    = []string{"aws:resourcetag/", "iam:resourcetag/"}
 )
 
+// principalKey names who gets an EKS access entry. Only a service-linked role is harmless: nothing but the AWS service can
+// use it, while any other role could be one that the agent gets.
+const (
+	principalKey      = "eks:principalarn"
+	serviceLinkedRole = "role/aws-service-role/"
+)
+
 // administrativePolicies are the AWS policies that a wildcard in a condition must not match. In a condition that names
 // one policy, whatever managedPolicy knows is judged too.
 var administrativePolicies = []string{
@@ -58,12 +65,13 @@ var partitions = []string{"aws", "aws-cn", "aws-us-gov"}
 // The Actions of a Violation are the entries of the statement, or the actions that its NotAction leaves in.
 func CheckAdmin(inv *Inventory) []Violation {
 	var violations []Violation
+	check := newAdminCheck(inv.Managed)
 	attached := map[*Document]bool{}
 	for _, role := range inv.Roles {
 		trust, _ := classifyTrust(role.Trust)
 		for _, document := range slices.Concat(role.Policies, role.Attached) {
 			attached[document] = true
-			violations = append(violations, adminStatements(document, role, trust, inv.Managed)...)
+			violations = append(violations, check.statements(document, role, trust)...)
 		}
 	}
 	for _, r := range reachedRoles(inv.Roles, everySession) {
@@ -72,7 +80,7 @@ func CheckAdmin(inv *Inventory) []Violation {
 		}
 		trust, _ := classifyTrust(r.role.Trust)
 		for _, document := range slices.Concat(r.role.Policies, r.role.Attached) {
-			found := adminStatements(document, r.role, trust, inv.Managed)
+			found := check.statements(document, r.role, trust)
 			for i := range found {
 				found[i].Via = r.via()
 			}
@@ -81,14 +89,26 @@ func CheckAdmin(inv *Inventory) []Violation {
 	}
 	for _, document := range inv.Unattached {
 		if !attached[document] && !document.ForPeople {
-			violations = append(violations, adminStatements(document, nil, trustNone, inv.Managed)...)
+			violations = append(violations, check.statements(document, nil, trustNone)...)
 		}
 	}
 	return violations
 }
 
-// adminStatements checks one document. managed has the customer managed policies that a condition may name.
-func adminStatements(document *Document, role *Role, trust string, managed map[string][]*Document) []Violation {
+// adminCheck judges documents, and remembers what it found out about the policies that conditions name: many statements of
+// an account name the same ones.
+type adminCheck struct {
+	managed   map[string][]*Document // the customer managed policies that a condition may name
+	values    map[string]bool        // cache of mayBeAdministrative
+	documents map[*Document]bool     // cache of isAdministrative
+}
+
+func newAdminCheck(managed map[string][]*Document) *adminCheck {
+	return &adminCheck{managed: managed, values: map[string]bool{}, documents: map[*Document]bool{}}
+}
+
+// statements returns the violations of one document.
+func (a *adminCheck) statements(document *Document, role *Role, trust string) []Violation {
 	var violations []Violation
 	possible := slices.DeleteFunc(slices.Clone(escalations), func(e escalation) bool { return denies(document, e.action) })
 	for i := range document.Statements {
@@ -97,7 +117,7 @@ func adminStatements(document *Document, role *Role, trust string, managed map[s
 			continue
 		}
 		allowed := slices.DeleteFunc(slices.Clone(possible), func(e escalation) bool {
-			return !covers(s, e.action) || !reaches(s.Resources, e, role) || isLimited(s, e, managed)
+			return !covers(s, e.action) || !reaches(s.Resources, e, role) || a.isLimited(s, e)
 		})
 		if len(allowed) > 0 {
 			violations = append(violations, Violation{
@@ -176,14 +196,13 @@ func splitARN(resource string) (service, object string, ok bool) {
 
 // isLimited reports whether a condition keeps the escalation from leading to administrator access. Next to a condition
 // of which nothing is known none does, for the reason that pinsTag gives.
-func isLimited(s *Statement, e escalation, managed map[string][]*Document) bool {
-	return !hasUnknownCondition(s) &&
-		slices.ContainsFunc(s.Conditions, func(c Condition) bool { return limits(c, e, managed) })
+func (a *adminCheck) isLimited(s *Statement, e escalation) bool {
+	return !hasUnknownCondition(s) && slices.ContainsFunc(s.Conditions, func(c Condition) bool { return a.limits(c, e) })
 }
 
 // limits reports whether the condition holds only for harmless targets of the escalation. It must be false for a request
 // without the key, and one value that lets in more is enough to spoil it.
-func limits(c Condition, e escalation, managed map[string][]*Document) bool {
+func (a *adminCheck) limits(c Condition, e escalation) bool {
 	operator := strings.TrimPrefix(strings.ToLower(c.Operator), "foranyvalue:")
 	if !isPositive(operator) && operator != "arnequals" && operator != "arnlike" || len(c.Values) == 0 {
 		return false
@@ -192,7 +211,9 @@ func limits(c Condition, e escalation, managed map[string][]*Document) bool {
 	isTag := slices.ContainsFunc(tagKeys, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
 	switch {
 	case slices.Contains(policyKeys, key):
-		return !slices.ContainsFunc(c.Values, func(v string) bool { return mayBeAdministrative(v, managed) })
+		return !slices.ContainsFunc(c.Values, a.mayBeAdministrative)
+	case key == principalKey && e.target == "" && operator != "stringlike": // whose * also matches a "/" or ":"
+		return !slices.ContainsFunc(c.Values, func(v string) bool { return !strings.HasPrefix(resourceOf(v), serviceLinkedRole) })
 	case isTag && e.target != "": // a tag of a cluster or an access entry leaves that one open
 		// The value of a policy variable can be the one that the role itself is tagged with.
 		return !slices.ContainsFunc(c.Values, func(v string) bool { return matchesAnything(v) || strings.Contains(v, "${") })
@@ -204,7 +225,16 @@ func limits(c Condition, e escalation, managed map[string][]*Document) bool {
 // mayBeAdministrative reports whether the value of a condition can match a policy that gives administrative power. A
 // customer managed policy that is not in managed counts as harmless if the value has at least the start of its name. So
 // does a policy whose name is not statically known, for which unknownTarget warns.
-func mayBeAdministrative(value string, managed map[string][]*Document) bool {
+func (a *adminCheck) mayBeAdministrative(value string) bool {
+	result, known := a.values[value]
+	if !known {
+		result = a.matchesAdministrative(value)
+		a.values[value] = result
+	}
+	return result
+}
+
+func (a *adminCheck) matchesAdministrative(value string) bool {
 	if matchesAnything(value) || strings.Contains(value, "${") {
 		return true
 	}
@@ -219,15 +249,24 @@ func mayBeAdministrative(value string, managed map[string][]*Document) bool {
 			return true
 		}
 	}
-	// Without managed: a policy may name itself, as the boundary of whom it creates.
-	isAdministrative := func(document *Document) bool { return len(adminStatements(document, nil, trustNone, nil)) > 0 }
-	for arn, documents := range managed {
-		if matchWildcard(pattern, strings.ToLower(arn)) && slices.ContainsFunc(documents, isAdministrative) {
+	for arn, documents := range a.managed {
+		if matchWildcard(pattern, strings.ToLower(arn)) && slices.ContainsFunc(documents, a.isAdministrative) {
 			return true
 		}
 	}
 	document := managedPolicy(value, Source{})
-	return document != nil && isAdministrative(document)
+	return document != nil && a.isAdministrative(document)
+}
+
+// isAdministrative reports whether a policy that a condition names gives administrative power. It is judged without
+// managed: a policy may name itself, as the boundary of whom it creates.
+func (a *adminCheck) isAdministrative(document *Document) bool {
+	result, known := a.documents[document]
+	if !known {
+		result = len(newAdminCheck(nil).statements(document, nil, trustNone)) > 0
+		a.documents[document] = result
+	}
+	return result
 }
 
 // unknownTarget returns the first escalation that an identity policy would leave open if what is not known of its
@@ -249,7 +288,8 @@ func unknownTarget(s *Statement) string {
 	for i := range widest.Conditions {
 		widest.Conditions[i].Values = widen(s.Conditions[i].Values)
 	}
-	isOpen := func(s *Statement, e escalation) bool { return reaches(s.Resources, e, nil) && !isLimited(s, e, nil) }
+	check := newAdminCheck(nil)
+	isOpen := func(s *Statement, e escalation) bool { return reaches(s.Resources, e, nil) && !check.isLimited(s, e) }
 	for _, e := range escalations {
 		if covers(s, e.action) && !isOpen(s, e) && isOpen(&widest, e) {
 			return e.action
@@ -271,7 +311,11 @@ func (r *Role) AdmitsPods() bool {
 func (s *scope) linkCustomerPolicies() {
 	for _, a := range s.attachments {
 		for _, role := range rolesNamed(s.roles, a.role) {
-			role.Attached = append(role.Attached, s.policyARNs[a.arn]...)
+			for _, document := range s.policyARNs[a.arn] {
+				if !slices.Contains(role.Attached, document) {
+					role.Attached = append(role.Attached, document)
+				}
+			}
 		}
 	}
 	for arn, documents := range s.policyARNs {
