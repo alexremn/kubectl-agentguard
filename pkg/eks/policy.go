@@ -99,6 +99,10 @@ func (p *policyDocument) add(raw any, source Source) {
 		p.notes = append(p.notes, fmt.Sprintf("statement %s: the StringLike value of %s is not statically known and could be a wildcard; it is accepted as a pin",
 			label, strings.ReplaceAll(key, Unknown, "(unknown)")))
 	}
+	if action := unknownTarget(&statement); action != "" {
+		p.notes = append(p.notes, fmt.Sprintf("statement %s: %s is allowed with a Resource or Condition that is not statically known; it is audited as limited to specific targets",
+			label, action))
+	}
 	statement.Source = source
 	p.statements = append(p.statements, statement)
 }

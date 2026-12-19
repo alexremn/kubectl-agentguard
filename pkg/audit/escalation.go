@@ -153,7 +153,7 @@ func (r *resolver) highestIn(scope string) Severity {
 	return highest
 }
 
-// severityOf is the highest severity of subject's AG001 to AG007 findings, inherited ones included.
+// severityOf is the highest severity of subject's AG001 to AG007 and AG009 findings, inherited ones included.
 func (r *resolver) severityOf(subject Subject) Severity {
 	severity, known := r.severities[subject]
 	if !known {
@@ -163,6 +163,9 @@ func (r *resolver) severityOf(subject Subject) Severity {
 		}
 		if violations := r.iam[subject]; len(violations) > 0 {
 			severity = maxSeverity(severity, iamFinding(subject, violations).Severity)
+		}
+		if violations := r.admin[subject]; len(violations) > 0 {
+			severity = maxSeverity(severity, adminFinding(subject, violations).Severity)
 		}
 		r.severities[subject] = severity
 	}

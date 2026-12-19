@@ -119,7 +119,7 @@ func TestSubjectString_IncludesTheNamespaceOnlyWhenThereIsOne(t *testing.T) {
 	}
 }
 
-func TestRules_AreTheEightDocumentedRulesInOrder(t *testing.T) {
+func TestRules_AreTheDocumentedRulesInOrder(t *testing.T) {
 	want := []struct {
 		id       string
 		severity Severity
@@ -133,6 +133,7 @@ func TestRules_AreTheEightDocumentedRulesInOrder(t *testing.T) {
 		{"AG006", SeverityHigh, "Destructive access to stateful workloads or namespaces"},
 		{"AG007", SeverityHigh, "EKS IAM role can pass roles or create Pod Identity associations without session-tag conditions"},
 		{"AG008", SeverityMedium, "Privileged ServiceAccount token is automounted into workloads"},
+		{"AG009", SeverityCritical, "IAM permissions that are or lead to administrator access"},
 	}
 	got := Rules()
 	if len(got) != len(want) {

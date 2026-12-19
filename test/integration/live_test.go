@@ -207,7 +207,7 @@ func TestExplain_ShowsALiveSubject(t *testing.T) {
 	if r := runAs(t, listers, "explain", "agents/nobody"); r.code != 1 || !strings.Contains(fmt.Sprint(r.err), "subject not found") {
 		t.Errorf("unknown subject: exit code %d, error %v", r.code, r.err)
 	}
-	if r := runAs(t, listers, "explain", "group:agentguard-listers"); r.code != 0 || !strings.Contains(r.stdout, "Blast radius:  LOW") {
+	if r := runAs(t, listers, "explain", "group:agentguard-listers"); r.code != 0 || !strings.Contains(r.stdout, "Blast radius:  no rule matched") {
 		t.Errorf("group: exit code %d, error %v\n%s", r.code, r.err, r.stdout)
 	}
 }

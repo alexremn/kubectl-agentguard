@@ -39,6 +39,7 @@ type resolver struct {
 	workloads  map[Subject][]*kube.Workload
 	sources    map[kube.ObjectRef]kube.Source
 	iam        map[Subject][]eks.Violation // what AG007 reports on whom
+	admin      map[Subject][]eks.Violation // what AG009 reports on whom
 	severities map[Subject]Severity        // cache of severityOf
 	highest    map[string]Severity         // cache of highestIn
 	byScope    map[string][]Subject        // the ServiceAccounts of a namespace, and all of them under clusterScope
@@ -106,7 +107,7 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory) (*resolver, error) {
 		}
 	}
 	r.warnings = append(r.warnings, roles.warnings...)
-	r.iam = r.iamViolations(iam)
+	r.iam, r.admin = r.iamViolations(iam), r.adminViolations(iam)
 	return r, nil
 }
 

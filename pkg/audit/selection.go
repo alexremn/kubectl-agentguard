@@ -23,7 +23,7 @@ var (
 )
 
 // selectSubjects returns the subjects to audit, sorted, and a warning when it found no agent. hasIAMViolation tells
-// which subjects AG007 reports.
+// which subjects AG007 or AG009 reports.
 func (r *resolver) selectSubjects(opts Options, hasIAMViolation func(Subject) bool) ([]Subject, []string, error) {
 	if len(opts.Subjects) > 0 {
 		for _, s := range opts.Subjects {
@@ -53,6 +53,20 @@ func (r *resolver) selectSubjects(opts Options, hasIAMViolation func(Subject) bo
 	}
 	return selected, []string{fmt.Sprintf(
 		"no subject matched the AI/automation heuristics (%d skipped): use --all-subjects, --agent-label or --subject", skipped)}, nil
+}
+
+// skippedByName counts the subjects that the keyword heuristic left out and AllSubjects would not.
+func (r *resolver) skippedByName(opts Options, selected []Subject) int {
+	if len(opts.Subjects) > 0 || opts.AgentSelector != nil || opts.AllSubjects {
+		return 0
+	}
+	n := 0
+	for _, s := range r.inNamespace(opts.Namespace) {
+		if _, found := slices.BinarySearchFunc(selected, s, compareSubjects); !found && !r.isBootstrapIdentity(s) {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *resolver) isWanted(s Subject, opts Options) bool {

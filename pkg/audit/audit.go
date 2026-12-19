@@ -26,17 +26,17 @@ func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options) (*Report, erro
 	if err != nil {
 		return nil, err
 	}
-	selected, warnings, err := r.selectSubjects(opts, func(s Subject) bool { return len(r.iam[s]) > 0 })
+	selected, warnings, err := r.selectSubjects(opts, func(s Subject) bool { return len(r.iam[s])+len(r.admin[s]) > 0 })
 	if err != nil {
 		return nil, err
 	}
-	report := &Report{Findings: []Finding{}, Subjects: []SubjectResult{}, Skipped: len(r.subjects) - len(selected)}
+	report := &Report{Findings: []Finding{}, Subjects: []SubjectResult{}, Skipped: len(r.subjects) - len(selected), SkippedByName: r.skippedByName(opts, selected)}
 	byName := len(opts.Subjects) > 0
 	audited := selected
 	var groups []Subject // the ones that report what others inherit; a subject asked for by name shows that itself
 	if !byName {
 		groups = slices.DeleteFunc(slices.Clone(selected), func(s Subject) bool { return s.Kind != KindGroup })
-		audited = slices.Concat(selected, unlinkedIAM(r.iam))
+		audited = slices.Concat(selected, r.unlinkedIAM())
 	}
 	for _, s := range audited {
 		a := r.assess(s)
@@ -50,13 +50,14 @@ func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options) (*Report, erro
 }
 
 // unlinkedIAM returns the IAM roles and policies that stand for themselves, because no ServiceAccount is linked to them.
-func unlinkedIAM(iamBySubject map[Subject][]eks.Violation) []Subject {
-	subjects := slices.SortedFunc(maps.Keys(iamBySubject), compareSubjects)
-	return slices.DeleteFunc(subjects, func(s Subject) bool { return s.Kind == KindServiceAccount })
+func (r *resolver) unlinkedIAM() []Subject {
+	subjects := slices.Concat(slices.Collect(maps.Keys(r.iam)), slices.Collect(maps.Keys(r.admin)))
+	slices.SortFunc(subjects, compareSubjects)
+	return slices.DeleteFunc(slices.Compact(subjects), func(s Subject) bool { return s.Kind == KindServiceAccount })
 }
 
 // iamCandidates are the subjects that iamWarnings is about. Without an inventory nobody could be selected for an AG007
-// finding, so the warning counts everyone who might have been.
+// or AG009 finding, so the warning counts everyone who might have been.
 func (r *resolver) iamCandidates(iam *eks.Inventory, opts Options, selected []Subject) []Subject {
 	if iam == nil && len(opts.Subjects) == 0 {
 		return r.inNamespace(opts.Namespace)
@@ -68,7 +69,7 @@ func (r *resolver) iamCandidates(iam *eks.Inventory, opts Options, selected []Su
 type assessment struct {
 	subject     Subject
 	rbac        []Finding // AG001 to AG006
-	iam         []Finding // AG007, at most one
+	iam         []Finding // AG007 and AG009
 	paths       []EscalationPath
 	blastRadius Severity
 }
@@ -81,7 +82,10 @@ func (r *resolver) assess(subject Subject) assessment {
 		a.rbac = append(a.rbac, rbac[i].Finding)
 	}
 	if violations := r.iam[subject]; len(violations) > 0 {
-		a.iam = []Finding{iamFinding(subject, violations)}
+		a.iam = append(a.iam, iamFinding(subject, violations))
+	}
+	if violations := r.admin[subject]; len(violations) > 0 {
+		a.iam = append(a.iam, adminFinding(subject, violations))
 	}
 	a.blastRadius = r.blastRadius(slices.Concat(a.rbac, a.iam), a.paths)
 	return a
@@ -112,7 +116,7 @@ func maxSeverity(a, b Severity) Severity {
 	return b
 }
 
-// findings returns AG001 to AG008. A finding that rests on a single group is left to that group when it is in groups.
+// findings returns AG001 to AG009. A finding that rests on a single group is left to that group when it is in groups.
 func (r *resolver) findings(a *assessment, groups []Subject) []Finding {
 	rbac := slices.DeleteFunc(slices.Clone(a.rbac), func(f Finding) bool {
 		return slices.ContainsFunc(groups, func(g Subject) bool { return restsOnGroup(f.Evidence, g) })

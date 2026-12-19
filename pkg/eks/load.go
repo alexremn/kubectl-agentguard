@@ -16,7 +16,7 @@ const maxFileSize = 20 << 20
 // under dir. Nothing is executed and nothing outside dir is read; what cannot be resolved statically is named in
 // Inventory.Warnings. Every directory is a scope of its own: names and addresses resolve only within it.
 func Load(dir string) (*Inventory, error) {
-	inv := &Inventory{}
+	inv := &Inventory{Managed: map[string][]*Document{}}
 	scopes, err := findFiles(dir, inv)
 	if err != nil {
 		return nil, err
@@ -25,7 +25,7 @@ func Load(dir string) (*Inventory, error) {
 		return nil, fmt.Errorf("no *.tf, *.tofu or *.json files found in %s", dir)
 	}
 	for _, files := range scopes {
-		s := &scope{inv: inv, links: map[link]bool{}, policyARNs: map[string]bool{}}
+		s := &scope{inv: inv, links: map[link]bool{}, policyARNs: map[string][]*Document{}, peoplesARNs: map[string]bool{}}
 		if err := s.load(files); err != nil {
 			return nil, err
 		}
@@ -126,8 +126,9 @@ type scope struct {
 	roles        []*Role
 	associations []namedAssociation
 	links        map[link]bool
-	attachments  []attachment    // in JSON files, of policies that may be anywhere in the directory
-	policyARNs   map[string]bool // of the managed policies in JSON files
+	attachments  []attachment           // in JSON files, of policies that may be anywhere in the directory
+	policyARNs   map[string][]*Document // the managed policies in JSON files
+	peoplesARNs  map[string]bool        // the managed policies that users and groups have in JSON files
 }
 
 // attachment is a managed policy of a role, by its ARN.
@@ -155,11 +156,12 @@ func (s *scope) load(files []string) error {
 		}
 	}
 	for _, a := range s.attachments {
-		if !s.policyARNs[a.arn] {
+		if _, found := s.policyARNs[a.arn]; !found {
 			s.inv.warnf("%s: role %q: policy_arn (%s) does not name a policy of this directory; not audited", a.file, a.role, a.arn)
 		}
 	}
 	s.mergeRoles()
+	s.linkCustomerPolicies()
 	s.linkAssociations()
 	return nil
 }

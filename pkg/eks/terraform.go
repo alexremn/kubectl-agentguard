@@ -71,6 +71,10 @@ func (s *scope) loadTerraform(files []string) error {
 		{"aws_iam_role_policy_attachment", t.addAttachment},
 		{"aws_iam_policy_attachment", t.addAttachment},
 		{"aws_iam_role_policy_attachments_exclusive", t.addAttachment},
+		// After those of the roles.
+		{"aws_iam_user_policy_attachment", t.addOtherAttachment},
+		{"aws_iam_group_policy_attachment", t.addOtherAttachment},
+		{"aws_iam_policy_attachment", t.addOtherAttachment},
 		{"aws_eks_pod_identity_association", t.addAssociation},
 	} {
 		for _, b := range blocks {
@@ -356,7 +360,16 @@ func (t *terraform) addRolePolicy(b terraformBlock) {
 func (t *terraform) addOtherPolicy(b terraformBlock) {
 	t.warnAll(b, b.redefinitions(auditedTogether))
 	if document := t.policyOf(b, b.definitions, "policy"); document != nil {
+		document.ForPeople = true
 		t.inv.Unattached = append(t.inv.Unattached, document)
+	}
+}
+
+// addOtherAttachment marks the policy of users or groups, unless a role may have it too.
+func (t *terraform) addOtherAttachment(b terraformBlock) {
+	address := resourceReference(b.expression("policy_arn"), "aws_iam_policy")
+	if document := t.policies[address]; document != nil && !t.used[address] {
+		document.ForPeople = true
 	}
 }
 

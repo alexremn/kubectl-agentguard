@@ -14,11 +14,14 @@ const sectionIndent = "  " // of the lines of a section
 // It does not write the warnings: they belong on stderr.
 func ExplainTable(w io.Writer, e *audit.Explanation, color bool) error {
 	var b strings.Builder
-	radius := string(e.BlastRadius)
-	if color {
-		radius = paint(radius)
+	fmt.Fprintf(&b, "Subject:       %s\nBlast radius:  %s\n", Sanitize(e.Subject.String()), blastRadius(e.BlastRadius, color))
+	for _, role := range e.IAMRoles {
+		state := "checked for AG007 and AG009 only"
+		if !role.Assessed {
+			state = "NOT assessed: " + role.Reason
+		}
+		fmt.Fprintf(&b, "IAM role:      %s (%s)\n", Sanitize(role.Name), Sanitize(state))
 	}
-	fmt.Fprintf(&b, "Subject:       %s\nBlast radius:  %s\n", Sanitize(e.Subject.String()), radius)
 
 	workloads := make([]string, 0, len(e.Workloads))
 	for _, ref := range e.Workloads {
@@ -34,6 +37,18 @@ func ExplainTable(w io.Writer, e *audit.Explanation, color bool) error {
 		return err
 	}
 	return flush(w, &b)
+}
+
+// blastRadius is the text of a blast radius. LOW is what is left when nothing matched, and must not read as a verdict.
+func blastRadius(severity audit.Severity, color bool) string {
+	switch {
+	case severity == audit.SeverityLow:
+		return "no rule matched, which is not proof of safety: the rules do not cover every permission"
+	case color:
+		return paint(string(severity))
+	default:
+		return string(severity)
+	}
 }
 
 // bindingChains returns each distinct way from the subject to a role, in the order of the permissions.

@@ -120,8 +120,8 @@ func iamEvidence(v *eks.Violation) Evidence {
 	return e
 }
 
-// iamWarnings says which IRSA bindings AG007 could not judge. Without an inventory that is every annotated account of
-// subjects; with one, the accounts whose role it does not contain.
+// iamWarnings says which IRSA bindings AG007 and AG009 could not judge. Without an inventory that is every annotated
+// account of subjects; with one, the accounts whose role it does not contain.
 func (r *resolver) iamWarnings(iam *eks.Inventory, subjects []Subject) []string {
 	if iam == nil {
 		annotated := slices.DeleteFunc(slices.Clone(subjects), func(s Subject) bool { return len(r.roleARNs(s)) == 0 })
@@ -129,21 +129,27 @@ func (r *resolver) iamWarnings(iam *eks.Inventory, subjects []Subject) []string 
 			return nil
 		}
 		if len(annotated) == 1 {
-			return []string{fmt.Sprintf("1 ServiceAccount is bound to an IAM role (%s) but --iam-dir was not given: AG007 not evaluated (%s/%s)",
+			return []string{fmt.Sprintf("1 ServiceAccount is bound to an IAM role (%s) but --iam-dir was not given: AG007 and AG009 not evaluated (%s/%s)",
 				eks.RoleARNAnnotation, annotated[0].Namespace, annotated[0].Name)}
 		}
-		return []string{fmt.Sprintf("%d ServiceAccounts are bound to IAM roles (%s) but --iam-dir was not given: AG007 not evaluated (first: %s/%s)",
+		return []string{fmt.Sprintf("%d ServiceAccounts are bound to IAM roles (%s) but --iam-dir was not given: AG007 and AG009 not evaluated (first: %s/%s)",
 			len(annotated), eks.RoleARNAnnotation, annotated[0].Namespace, annotated[0].Name)}
 	}
 	var warnings []string
 	for _, s := range subjects {
 		for _, arn := range r.roleARNs(s) {
-			name := cmp.Or(eks.RoleNameFromARN(arn), arn)
-			if !slices.ContainsFunc(iam.Roles, func(role *eks.Role) bool { return role.Name == name }) {
-				warnings = append(warnings, fmt.Sprintf("ServiceAccount %s/%s is bound to IAM role %s, which --iam-dir does not contain: AG007 not evaluated for it",
+			if name := annotatedRole(arn); !hasRole(iam, name) {
+				warnings = append(warnings, fmt.Sprintf("ServiceAccount %s/%s is bound to IAM role %s, which --iam-dir does not contain: AG007 and AG009 not evaluated for it",
 					s.Namespace, s.Name, name))
 			}
 		}
 	}
 	return warnings
+}
+
+// annotatedRole is the name in a role ARN of an annotation, or the annotation itself when it is not a role ARN.
+func annotatedRole(arn string) string { return cmp.Or(eks.RoleNameFromARN(arn), arn) }
+
+func hasRole(iam *eks.Inventory, name string) bool {
+	return slices.ContainsFunc(iam.Roles, func(role *eks.Role) bool { return role.Name == name })
 }

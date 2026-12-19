@@ -244,3 +244,11 @@ kind: ServiceAccount
 metadata:
   name: ag007-pod-identity-agent
   namespace: agents
+---
+# AG009: iam/main.tf associates the account with a role that has AdministratorAccess. The trust policy of the role names
+# this namespace, so AG007 has nothing to report, but an agent that is hijacked here still is an AWS administrator.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ag009-aws-admin-agent
+  namespace: agents

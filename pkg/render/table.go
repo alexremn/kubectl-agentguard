@@ -16,7 +16,7 @@ const columnGap = 2 // spaces between two columns
 func AuditTable(w io.Writer, r *audit.Report, color bool) error {
 	var b strings.Builder
 	if len(r.Findings) == 0 {
-		fmt.Fprintf(&b, "No findings in %s; %s skipped\n", count(len(r.Subjects), "audited subject"), count(r.Skipped, "subject"))
+		fmt.Fprintf(&b, "No findings in %s; %s\n", count(len(r.Subjects), "audited subject"), skipped(r))
 		return flush(w, &b)
 	}
 	rows := [][]string{{"SEVERITY", "RULE", "SUBJECT", "SCOPE", "FINDING"}}
@@ -30,10 +30,19 @@ func AuditTable(w io.Writer, r *audit.Report, color bool) error {
 		return err
 	}
 	n := countBySeverity(r.Findings)
-	fmt.Fprintf(&b, "\n%s (%d critical, %d high, %d medium, %d low) in %d of %s; %s skipped\n",
+	fmt.Fprintf(&b, "\n%s (%d critical, %d high, %d medium, %d low) in %d of %s; %s\n",
 		count(len(r.Findings), "finding"), n.Critical, n.High, n.Medium, n.Low,
-		len(subjects), count(len(r.Subjects), "audited subject"), count(r.Skipped, "subject"))
+		len(subjects), count(len(r.Subjects), "audited subject"), skipped(r))
 	return flush(w, &b)
+}
+
+// skipped says how many subjects were not audited, and how to audit those that only the keyword heuristic left out.
+func skipped(r *audit.Report) string {
+	text := count(r.Skipped, "subject") + " skipped"
+	if r.SkippedByName > 0 {
+		text += fmt.Sprintf(", %d of them because they do not look like an agent (--all-subjects audits them)", r.SkippedByName)
+	}
+	return text
 }
 
 // count returns "1 finding", "2 findings" and so on.
@@ -44,7 +53,7 @@ func count(n int, noun string) string {
 	return fmt.Sprintf("%d %s", n, noun)
 }
 
-// scopes joins the distinct scopes of the evidence. AG007 and AG008 evidence has none.
+// scopes joins the distinct scopes of the evidence. AG007, AG008 and AG009 evidence has none.
 func scopes(evidence []audit.Evidence) string {
 	var all []string
 	for i := range evidence {

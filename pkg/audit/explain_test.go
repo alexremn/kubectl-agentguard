@@ -35,7 +35,7 @@ func TestExplain_ASubjectWithoutPermissionsHasEmptyListsNotNull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"subject":{"kind":"ServiceAccount","namespace":"agents","name":"ai-agent"},"blastRadius":"LOW","permissions":[],"escalationPaths":[],"findings":[],"workloads":[],"warnings":[]}`
+	want := `{"subject":{"kind":"ServiceAccount","namespace":"agents","name":"ai-agent"},"blastRadius":"LOW","permissions":[],"escalationPaths":[],"findings":[],"workloads":[],"iamRoles":[],"warnings":[]}`
 	if string(got) != want {
 		t.Errorf("explanation = %s\nwant %s", got, want)
 	}

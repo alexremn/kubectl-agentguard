@@ -62,7 +62,25 @@ resource "aws_iam_role_policy" "pinned" {
   policy = data.aws_iam_policy_document.provision.json
 }
 
-# The policy of both roles.
+# AG009: an AWS administrator. The trust policy is the pinned one: it limits who gets the role, not what they can do.
+resource "aws_iam_role" "ag009_aws_admin" {
+  name               = "ag009-aws-admin-agent"
+  assume_role_policy = data.aws_iam_policy_document.pinned_pod_identity.json
+}
+
+resource "aws_iam_role_policy_attachment" "ag009_aws_admin" {
+  role       = aws_iam_role.ag009_aws_admin.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+resource "aws_eks_pod_identity_association" "ag009_aws_admin" {
+  cluster_name    = "production"
+  namespace       = "agents"
+  service_account = "ag009-aws-admin-agent"
+  role_arn        = aws_iam_role.ag009_aws_admin.arn
+}
+
+# The policy of the roles ag007_pod_identity and pinned.
 data "aws_iam_policy_document" "provision" {
   statement {
     sid       = "ProvisionAgents"

@@ -18,6 +18,7 @@ type jsonFile struct {
 	roles  map[string]*Role // by role name
 	order  []*Role
 
+	ofPeople    bool     // the value being walked belongs to a user or a group
 	path        []string // the way from the root to the value being walked: ".key", "[0]"
 	oldVersions int      // versions of managed policies that are not in force
 }
@@ -100,8 +101,16 @@ func (f *jsonFile) walk(v any, role *Role) {
 				return
 			}
 		}
-		if arn, ok := v["PolicyArn"].(string); ok && role != nil { // in AttachedManagedPolicies
-			f.attach(role, arn)
+		if isText(v["UserName"]) || isText(v["GroupName"]) {
+			defer func(before bool) { f.ofPeople = before }(f.ofPeople)
+			f.ofPeople = true
+		}
+		if arn, ok := v["PolicyArn"].(string); ok { // in AttachedManagedPolicies
+			if role != nil {
+				f.attach(role, arn)
+			} else if f.ofPeople {
+				f.peoplesARNs[arn] = true
+			}
 		}
 		// "aws iam list-attached-role-policies" does not print whose policies they are.
 		if attached, ok := v["AttachedPolicies"].([]any); ok && role == nil {
@@ -113,7 +122,8 @@ func (f *jsonFile) walk(v any, role *Role) {
 			}
 		}
 		if arn, ok := v["Arn"].(string); ok && v["PolicyVersionList"] != nil {
-			f.policyARNs[arn] = true
+			before := len(f.inv.Unattached)
+			defer func() { f.policyARNs[arn] = f.inv.Unattached[before:] }()
 		}
 		trust := ""
 		if name, ok := v["RoleName"].(string); ok && name != "" {
@@ -158,8 +168,11 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		}
 		f.within(".policy", func() {
 			if raw, ok := asPolicy(values["policy"]); ok {
+				before := len(f.inv.Unattached)
+				f.ofPeople = resourceType == "aws_iam_user_policy" || resourceType == "aws_iam_group_policy"
 				f.addPolicy(raw, role)
-				f.policyARNs[text("arn")] = true
+				f.ofPeople = false
+				f.policyARNs[text("arn")] = f.inv.Unattached[before:]
 			} else {
 				f.warnUnresolved(address, "")
 			}
@@ -168,7 +181,10 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		f.attachAll([]string{text("role")}, stringList(values["policy_arn"]))
 	case "aws_iam_role_policy_attachments_exclusive":
 		f.attachAll([]string{text("role_name")}, stringList(values["policy_arns"]))
+	case "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment":
+		f.peoplesARNs[text("policy_arn")] = true
 	case "aws_iam_policy_attachment":
+		f.peoplesARNs[text("policy_arn")] = true // unless it has roles too, which linkCustomerPolicies looks at
 		names := stringList(values["roles"])
 		if _, isKnown := values["roles"]; !isKnown {
 			names = []string{""}
@@ -260,11 +276,14 @@ func (f *jsonFile) addPolicy(raw map[string]any, role *Role) {
 	}
 	document := f.document(raw, false)
 	if role == nil {
+		document.ForPeople = f.ofPeople
 		f.inv.Unattached = append(f.inv.Unattached, document)
 		return
 	}
 	role.Policies = append(role.Policies, document)
 }
+
+func isText(v any) bool { text, ok := v.(string); return ok && text != "" }
 
 func (f *jsonFile) document(raw map[string]any, isTrust bool) *Document {
 	policy := decodePolicy(raw, f.source)

@@ -88,7 +88,7 @@ func addOutputFlag(cmd *cobra.Command, output *string, formats ...string) {
 }
 
 func addIAMDirFlag(cmd *cobra.Command, dir *string) {
-	cmd.Flags().StringVar(dir, iamDirFlag, "", "Directory with Terraform or JSON IAM policies, to check for AG007")
+	cmd.Flags().StringVar(dir, iamDirFlag, "", "Directory with Terraform or JSON IAM policies, to check for AG007 and AG009")
 }
 
 // loadIAM returns nil when the flag is not given. An empty value is an error, not a check that is silently left out.

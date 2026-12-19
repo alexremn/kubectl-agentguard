@@ -39,6 +39,7 @@ type Document struct {
 	Name       string // Terraform address ("aws_iam_policy.agent", "data.aws_iam_policy_document.x") or "<file>#<json path>"
 	Statements []Statement
 	Incomplete bool // a part of the document is not in Statements, because it is not statically known or not readable
+	ForPeople  bool // the input shows that users or groups have it, and no role
 	Source     Source
 }
 
@@ -48,6 +49,7 @@ type Role struct {
 	Address  string      // Terraform address or "" for JSON
 	Trust    *Document   // assume-role policy; nil when not found
 	Policies []*Document // identity policies linked to the role
+	Attached []*Document // customer managed policies of JSON files that the role has; Check audits them on their own, from Unattached
 	Source   Source
 }
 
@@ -61,13 +63,14 @@ type Association struct {
 // Inventory is everything Load found.
 type Inventory struct {
 	Roles        []*Role
-	Unattached   []*Document // identity policies not linked to any role
+	Unattached   []*Document            // identity policies not linked to any role
+	Managed      map[string][]*Document // the customer managed policies of JSON files, by ARN
 	Associations []Association
 	Warnings     []string
 }
 
-// Violation is one Allow statement that grants iam:PassRole or eks:CreatePodIdentityAssociation without the
-// required tag conditions.
+// Violation is one Allow statement that Check or CheckAdmin reports. The comments on Actions, Missing and Trust are about
+// Check: CheckAdmin has its own Actions, no Missing, and reports pinned roles too.
 type Violation struct {
 	Role    *Role    // nil for an unattached policy
 	Policy  string   // Document.Name

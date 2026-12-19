@@ -192,11 +192,69 @@
                   "kubernetes"
                 ]
               }
+            },
+            {
+              "id": "AG009",
+              "name": "IAMPermissionsThatAreOrLeadToAdministratorAccess",
+              "shortDescription": {
+                "text": "IAM permissions that are or lead to administrator access"
+              },
+              "fullDescription": {
+                "text": "An IAM policy allows every action, or actions with which the holder can give itself any permission in AWS or in an EKS cluster, such as iam:AttachRolePolicy or eks:AssociateAccessPolicy. A trust policy that names one ServiceAccount does not help: it limits who gets the role, not what a prompt-injected or buggy agent does with it."
+              },
+              "help": {
+                "text": "Replace the policy with one that lists the actions and resources the agent needs. If it must manage IAM, name the roles, users or policies in Resource, and never its own role, or require a permissions boundary with a condition on iam:PermissionsBoundary."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes"
+                ]
+              }
             }
           ]
         }
       },
       "results": [
+        {
+          "ruleId": "AG009",
+          "ruleIndex": 8,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/ag009-aws-admin-agent: can assume IAM role ag009-aws-admin-agent: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/iam/main.tf",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 71
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/ag009-aws-admin-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v2": "49b1f42286d5a5f27050640632241b843218fade158e7142addc2ec7835bcfe0",
+            "primaryLocationLineHash": "49b1f42286d5a5f27050640632241b843218fade158e7142addc2ec7835bcfe0:1"
+          },
+          "properties": {
+            "severity": "CRITICAL",
+            "subject": "ServiceAccount/agents/ag009-aws-admin-agent"
+          }
+        },
         {
           "ruleId": "AG002",
           "ruleIndex": 1,
@@ -448,7 +506,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 67
+                  "startLine": 85
                 }
               },
               "logicalLocations": [

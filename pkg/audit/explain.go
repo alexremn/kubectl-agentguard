@@ -22,7 +22,7 @@ func Explain(snap *kube.Snapshot, iam *eks.Inventory, subject Subject) (*Explana
 	r.addTargets(subject, a.paths)
 	e := &Explanation{
 		Subject: subject, BlastRadius: a.blastRadius, Permissions: []Permission{}, EscalationPaths: a.paths,
-		Findings: r.findings(&a, nil), Workloads: []kube.ObjectRef{},
+		Findings: r.findings(&a, nil), Workloads: []kube.ObjectRef{}, IAMRoles: r.iamRoles(iam, subject),
 		Warnings: r.collectWarnings(snap, iam, r.iamWarnings(iam, []Subject{subject})),
 	}
 	grants := r.grants(subject)

@@ -57,7 +57,7 @@ for format in table json yaml sarif; do
   # SARIF carries the version of the binary, which the checked-in file has as "dev".
   [[ "$format" == sarif ]] || same "audit -o $format prints the expected output" "examples/expected/$file" "$file"
 done
-for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008; do
+for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008 AG009; do
   has "SARIF reports $rule" audit.sarif "\"ruleId\": \"$rule\""
 done
 

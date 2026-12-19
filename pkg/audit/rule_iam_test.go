@@ -138,9 +138,9 @@ func TestAG007_WarnsWhenIAMWasNotGivenOrDoesNotContainTheRole(t *testing.T) {
 		serviceAccount(account("shop", "api"), irsa("")),
 		serviceAccount(account("agents", "other-agent"), irsa("bogus")))
 	one := func(name string) []string {
-		return []string{"1 ServiceAccount is bound to an IAM role (eks.amazonaws.com/role-arn) but --iam-dir was not given: AG007 not evaluated (" + name + ")"}
+		return []string{"1 ServiceAccount is bound to an IAM role (eks.amazonaws.com/role-arn) but --iam-dir was not given: AG007 and AG009 not evaluated (" + name + ")"}
 	}
-	const suffix = " are bound to IAM roles (eks.amazonaws.com/role-arn) but --iam-dir was not given: AG007 not evaluated (first: "
+	const suffix = " are bound to IAM roles (eks.amazonaws.com/role-arn) but --iam-dir was not given: AG007 and AG009 not evaluated (first: "
 
 	assertLines(t, mustAudit(t, snap, Options{}).Warnings, []string{"3 ServiceAccounts" + suffix + "agents/ai-agent)"})
 	assertLines(t, mustAudit(t, snap, Options{Namespace: "shop", AllSubjects: true}).Warnings, one("shop/web"))
@@ -150,11 +150,11 @@ func TestAG007_WarnsWhenIAMWasNotGivenOrDoesNotContainTheRole(t *testing.T) {
 
 	report := auditIAM(t, snap, &eks.Inventory{Roles: []*eks.Role{{Name: "agent"}}}, Options{})
 	assertLines(t, report.Warnings, []string{
-		"ServiceAccount agents/other-agent is bound to IAM role bogus, which --iam-dir does not contain: AG007 not evaluated for it",
+		"ServiceAccount agents/other-agent is bound to IAM role bogus, which --iam-dir does not contain: AG007 and AG009 not evaluated for it",
 	})
 	report = auditIAM(t, snap, &eks.Inventory{}, Options{Subjects: []Subject{account("shop", "web")}})
 	assertLines(t, report.Warnings, []string{
-		"ServiceAccount shop/web is bound to IAM role web, which --iam-dir does not contain: AG007 not evaluated for it",
+		"ServiceAccount shop/web is bound to IAM role web, which --iam-dir does not contain: AG007 and AG009 not evaluated for it",
 	})
 }
 

@@ -1,4 +1,4 @@
-// Package audit resolves RBAC grants, evaluates the AG001-AG008 rules against them, and explains or narrows
+// Package audit resolves RBAC grants, evaluates the AG001-AG009 rules against them, and explains or narrows
 // the permissions of one subject.
 package audit
 
@@ -134,7 +134,7 @@ type Rule struct {
 	Title, Rationale, Remediation string
 }
 
-// Rules returns the detection rules, AG001 to AG008 in order.
+// Rules returns the detection rules, AG001 to AG009 in order.
 func Rules() []Rule {
 	return []Rule{
 		{
@@ -201,6 +201,14 @@ func Rules() []Rule {
 			Remediation: "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. " +
 				"If it does, reduce the ServiceAccount's permissions as the other findings describe.",
 		},
+		{
+			ID: "AG009", Severity: SeverityCritical,
+			Title: "IAM permissions that are or lead to administrator access",
+			Rationale: "An IAM policy allows every action, or actions with which the holder can give itself any permission in AWS or in an EKS cluster, such as iam:AttachRolePolicy or eks:AssociateAccessPolicy. " +
+				"A trust policy that names one ServiceAccount does not help: it limits who gets the role, not what a prompt-injected or buggy agent does with it.",
+			Remediation: "Replace the policy with one that lists the actions and resources the agent needs. " +
+				"If it must manage IAM, name the roles, users or policies in Resource, and never its own role, or require a permissions boundary with a condition on iam:PermissionsBoundary.",
+		},
 	}
 }
 
@@ -230,13 +238,13 @@ type Evidence struct {
 	Context       bool            `json:"context,omitempty"`       // supporting fact (AG002: the secrets grant), not the grant to remove
 
 	Workload *kube.ObjectRef `json:"workload,omitempty"` // AG008
-	IAM      *IAMEvidence    `json:"iam,omitempty"`      // AG007
+	IAM      *IAMEvidence    `json:"iam,omitempty"`      // AG007, AG009
 
 	Source        *kube.Source `json:"source,omitempty"`        // where the role, workload or IAM statement is defined
 	BindingSource *kube.Source `json:"bindingSource,omitempty"` // where the binding is defined
 }
 
-// IAMEvidence is the IAM statement behind an AG007 finding.
+// IAMEvidence is the IAM statement behind an AG007 or AG009 finding. Missing is about AG007 only.
 type IAMEvidence struct {
 	Role    string   `json:"role,omitempty"`
 	Policy  string   `json:"policy"`
@@ -271,6 +279,8 @@ type Report struct {
 	Subjects []SubjectResult `json:"subjects"` // every audited subject, same subject order
 	Skipped  int             `json:"skipped"`  // subjects seen but not selected
 	Warnings []string        `json:"warnings"`
+
+	SkippedByName int `json:"-"` // those of Skipped that AllSubjects would select
 }
 
 // Permission is one rule of one role, reached through one binding.
@@ -302,7 +312,16 @@ type EscalationPath struct {
 	Targets     []Target       `json:"targets,omitempty"`
 }
 
-// Explanation is the result of Explain.
+// IAMRole is an IAM role that a ServiceAccount is linked to. Assessed means that AG007 and AG009 looked at it, not that
+// anything else did.
+type IAMRole struct {
+	Name     string `json:"name"`
+	Assessed bool   `json:"assessed"`
+	Reason   string `json:"reason,omitempty"` // why it was not assessed
+}
+
+// Explanation is the result of Explain. A BlastRadius of LOW says that no rule and no escalation path matched, not that
+// the subject is harmless.
 type Explanation struct {
 	Subject         Subject          `json:"subject"`
 	BlastRadius     Severity         `json:"blastRadius"`
@@ -310,6 +329,7 @@ type Explanation struct {
 	EscalationPaths []EscalationPath `json:"escalationPaths"`
 	Findings        []Finding        `json:"findings"`
 	Workloads       []kube.ObjectRef `json:"workloads"`
+	IAMRoles        []IAMRole        `json:"iamRoles"`
 	Warnings        []string         `json:"warnings"`
 }
 

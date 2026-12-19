@@ -5,10 +5,10 @@
   "failOn": "LOW",
   "failed": true,
   "summary": {
-    "subjects": 7,
+    "subjects": 8,
     "skipped": 0,
     "findings": {
-      "critical": 4,
+      "critical": 5,
       "high": 4,
       "medium": 1,
       "low": 0
@@ -31,6 +31,15 @@
         "name": "ag007-pod-identity-agent"
       },
       "blastRadius": "HIGH",
+      "findings": 1
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "namespace": "agents",
+        "name": "ag009-aws-admin-agent"
+      },
+      "blastRadius": "CRITICAL",
       "findings": 1
     },
     {
@@ -80,6 +89,37 @@
     }
   ],
   "findings": [
+    {
+      "ruleId": "AG009",
+      "severity": "CRITICAL",
+      "title": "IAM permissions that are or lead to administrator access",
+      "subject": {
+        "kind": "ServiceAccount",
+        "namespace": "agents",
+        "name": "ag009-aws-admin-agent"
+      },
+      "message": "can assume IAM role ag009-aws-admin-agent: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)",
+      "rationale": "An IAM policy allows every action, or actions with which the holder can give itself any permission in AWS or in an EKS cluster, such as iam:AttachRolePolicy or eks:AssociateAccessPolicy. A trust policy that names one ServiceAccount does not help: it limits who gets the role, not what a prompt-injected or buggy agent does with it.",
+      "remediation": "Replace the policy with one that lists the actions and resources the agent needs. If it must manage IAM, name the roles, users or policies in Resource, and never its own role, or require a permissions boundary with a condition on iam:PermissionsBoundary.",
+      "evidence": [
+        {
+          "summary": "policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)",
+          "iam": {
+            "role": "ag009-aws-admin-agent",
+            "policy": "arn:aws:iam::aws:policy/AdministratorAccess",
+            "actions": [
+              "*"
+            ],
+            "missing": [],
+            "trust": "pod-identity"
+          },
+          "source": {
+            "file": "examples/iam/main.tf",
+            "line": 71
+          }
+        }
+      ]
+    },
     {
       "ruleId": "AG002",
       "severity": "CRITICAL",
@@ -448,7 +488,7 @@
           },
           "source": {
             "file": "examples/iam/main.tf",
-            "line": 67
+            "line": 85
           }
         }
       ]

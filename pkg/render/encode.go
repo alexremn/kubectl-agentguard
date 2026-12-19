@@ -95,6 +95,7 @@ func newExplainEnvelope(e *audit.Explanation) explainEnvelope {
 		out.Permissions[i].Verbs = orEmpty(out.Permissions[i].Verbs)
 	}
 	out.EscalationPaths, out.Workloads = orEmpty(e.EscalationPaths), orEmpty(e.Workloads)
+	out.IAMRoles = orEmpty(e.IAMRoles)
 	out.Findings, out.Warnings = completeFindings(e.Findings), orEmpty(e.Warnings)
 	return explainEnvelope{SchemaVersion: SchemaVersion, Command: "explain", Explanation: out}
 }
