@@ -65,7 +65,7 @@ endif
 
 .PHONY: check build build-linux test cover vet fmt fmt-check lint lint-integration \
 	test-integration lint-ci vuln tidy-check release-check release-dry-run e2e sarif-check tidy \
-	third-party-licenses clean
+	third-party-licenses managed-policies clean
 
 # The gate for every commit.
 check: fmt-check vet lint lint-integration test lint-ci
@@ -176,6 +176,15 @@ tidy:
 
 tidy-check:
 	$(GO_RUN) go mod tidy -diff
+
+# The AWS managed policies that the audit knows, from github.com/iann0036/iam-dataset. Review the diff.
+managed-policies:
+	rm -rf bin/iam-dataset
+	git clone -q --depth 1 --filter=blob:none --sparse https://github.com/iann0036/iam-dataset.git bin/iam-dataset
+	git -C bin/iam-dataset sparse-checkout set aws/managedpolicies
+	docker run --rm -v "$(CURDIR)":/src -w /src $(PYTHON_IMAGE) python hack/managed-policies.py bin/iam-dataset \
+		"$$(git -C bin/iam-dataset log -1 --format='iann0036/iam-dataset %h %cs')" pkg/eks/managed_policies.json
+	rm -rf bin/iam-dataset
 
 third-party-licenses:
 	$(GO_RUN) sh -c 'go run $(GO_LICENSES) report ./cmd/$(BINARY) > THIRD_PARTY_LICENSES'

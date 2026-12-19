@@ -1,25 +1,37 @@
 package eks
 
-import "strings"
+import (
+	_ "embed" // for managedPolicyData
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+)
 
-// managedPolicies has, for the AWS managed policies that give broad administrative access, the statement that
-// allows the dangerous actions. Other policies of AWS are not known here.
-var managedPolicies = map[string]Statement{
-	"AdministratorAccess": {Effect: "Allow", Actions: []string{"*"}, Resources: []string{"*"}},
-	"IAMFullAccess":       {Effect: "Allow", Actions: []string{"iam:*"}, Resources: []string{"*"}},
-	"PowerUserAccess":     {Effect: "Allow", NotActions: []string{"iam:*", "organizations:*", "account:*"}, Resources: []string{"*"}},
-}
+// managedPolicyData has, by the path and name of every AWS managed policy, the statements about iam, sts and eks
+// actions, which are all that the rules look at. "make managed-policies" writes it.
+//
+//go:embed managed_policies.json
+var managedPolicyData []byte
+
+var managedPolicies = sync.OnceValue(func() map[string][]any {
+	var data struct{ Policies map[string][]any }
+	if err := json.Unmarshal(managedPolicyData, &data); err != nil {
+		panic(fmt.Sprintf("managed_policies.json: %v", err)) // a defect of the build
+	}
+	return data.Policies
+})
 
 // managedPolicy returns the AWS managed policy with that ARN, in any partition, or nil when it is not one of
 // managedPolicies. source is where it is attached.
 func managedPolicy(arn string, source Source) *Document {
 	_, name, _ := strings.Cut(arn, ":iam::aws:policy/")
-	statement, ok := managedPolicies[name]
+	statements, ok := managedPolicies()[name]
 	if !ok {
 		return nil
 	}
-	statement.Source = source
-	return &Document{Name: strings.ReplaceAll(arn, Unknown, "*"), Statements: []Statement{statement}, Source: source}
+	policy := decodePolicy(map[string]any{"Statement": statements}, source)
+	return policy.document(strings.ReplaceAll(arn, Unknown, "*"), source)
 }
 
 // link is a policy that a role has, or that is attached to no known role at source.

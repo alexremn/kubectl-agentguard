@@ -22,7 +22,7 @@ resource "aws_iam_role_policy" "pass" {
 `
 	denyAllHCL = `jsonencode({ Statement = { Effect = "Deny", Action = "*", Resource = "*" } })`
 	adminARN   = "arn:aws:iam::aws:policy/AdministratorAccess"
-	otherARN   = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+	otherARN   = "arn:aws:iam::aws:policy/NotAPolicyOfAWS"
 )
 
 // actionsByPolicy is "policy: actions (role)" for every violation.
@@ -164,6 +164,77 @@ func TestLoad_AuditsAWSManagedPoliciesHoweverTheyAreAttached(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestLoad_JudgesAnAWSManagedPolicyByItsContent(t *testing.T) {
+	tests := []struct {
+		policy string
+		want   string // actions, or "" when the policy gives none of the dangerous ones
+	}{
+		{"AmazonEKSClusterPolicy", ""},
+		{"AmazonEKSWorkerNodePolicy", ""},
+		{"AmazonEKS_CNI_Policy", ""},
+		{"AmazonEC2ContainerRegistryReadOnly", ""},
+		{"AmazonSSMManagedInstanceCore", ""},
+		{"service-role/AmazonEBSCSIDriverPolicy", ""},
+		{"ReadOnlyAccess", ""},
+		{"AmazonEKSComputePolicy", passRole},
+		{"AmazonCloudWatchRUMFullAccess", passRole},
+	}
+	for _, tt := range tests {
+		t.Run(tt.policy, func(t *testing.T) {
+			arn := "arn:aws:iam::aws:policy/" + tt.policy
+			inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": strings.Replace(agentRoleHCL, "{\n", "{\nmanaged_policy_arns = [\""+arn+"\"]\n", 1)}))
+
+			want := []string{}
+			if tt.want != "" {
+				want = []string{arn + ": " + tt.want + " (agent)"}
+			}
+			if got := actionsByPolicy(Check(inv)); !reflect.DeepEqual(got, want) {
+				t.Errorf("violations = %q, want %q", got, want)
+			}
+			if len(inv.Warnings) != 0 {
+				t.Errorf("warnings = %q, want none", inv.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoad_ResolvesAnAttachmentForEachLiteralPolicy(t *testing.T) {
+	const worker, iamFull = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy", "arn:aws:iam::aws:policy/IAMFullAccess"
+	tests := []struct {
+		name, forEach, policyARN string
+		wantWarning              bool
+	}{
+		{"set, value", `toset(["` + worker + `", "` + iamFull + `"])`, "each.value", false},
+		{"set, key", `toset(["` + worker + `", "` + iamFull + `"])`, "each.key", false},
+		{"map, value", `{ worker = "` + worker + `", iam = "` + iamFull + `" }`, "each.value", false},
+		{"map, key", `{ "` + worker + `" = 1, "` + iamFull + `" = 2 }`, "each.key", false},
+		{"one entry is computed", `toset([var.arn, "` + iamFull + `"])`, "each.value", true},
+		{"attribute of the value", `{ iam = { arn = "` + iamFull + `" } }`, "each.value.arn", true},
+		{"computed", "var.arns", "each.value", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": agentRoleHCL + `
+resource "aws_iam_role_policy_attachment" "a" {
+  for_each   = ` + tt.forEach + `
+  role       = aws_iam_role.agent.name
+  policy_arn = ` + tt.policyARN + `
+}`}))
+
+			want := []string{iamFull + ": iam:PassRole (agent)"}
+			if tt.name == "computed" || tt.name == "attribute of the value" {
+				want = []string{}
+			}
+			if got := actionsByPolicy(Check(inv)); !reflect.DeepEqual(got, want) {
+				t.Errorf("violations = %q, want %q", got, want)
+			}
+			if (len(inv.Warnings) != 0) != tt.wantWarning {
+				t.Errorf("warnings = %q, want some: %t", inv.Warnings, tt.wantWarning)
+			}
+		})
 	}
 }
 

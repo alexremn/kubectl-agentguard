@@ -271,6 +271,34 @@ func (b terraformBlock) elements(attribute string) []hclsyntax.Expression {
 	return []hclsyntax.Expression{nil}
 }
 
+// forEachValues returns what expr is in each instance of the block, when it is each.key or each.value and for_each is a
+// literal set or map; else nil.
+func (b terraformBlock) forEachValues(expr hclsyntax.Expression) []hclsyntax.Expression {
+	ref := strings.Join(reference(expr), ".")
+	if ref != "each.key" && ref != "each.value" {
+		return nil
+	}
+	forEach := unwrap(b.expression("for_each"))
+	if call, ok := forEach.(*hclsyntax.FunctionCallExpr); ok && call.Name == "toset" && len(call.Args) == 1 {
+		if list, ok := unwrap(call.Args[0]).(*hclsyntax.TupleConsExpr); ok {
+			return list.Exprs
+		}
+	}
+	object, ok := forEach.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return nil
+	}
+	var values []hclsyntax.Expression
+	for _, item := range object.Items {
+		value := item.ValueExpr
+		if key, ok := item.KeyExpr.(*hclsyntax.ObjectConsKeyExpr); ok && ref == "each.key" {
+			value = key.Wrapped
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
 // text returns the value of an attribute when it is a statically known string, else "".
 func (b terraformBlock) text(attribute string) string { return staticText(b.expression(attribute)) }
 
@@ -354,6 +382,9 @@ func (t *terraform) addAttachment(b terraformBlock) {
 	}
 	if len(roles) == 0 {
 		return
+	}
+	if literal := b.forEachValues(arns[0]); len(arns) == 1 && literal != nil {
+		arns = literal
 	}
 	for _, arn := range arns {
 		document := t.policyNamed(b, attribute, arn)

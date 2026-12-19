@@ -286,7 +286,9 @@ Custom resources named `databases` or `database`, `clusters` in `postgresql.cnpg
 
 Only `StringEquals`, `StringEqualsIgnoreCase` and `StringLike` count for tags, also with `ForAnyValue:`. For `:sub` it is `StringEquals` and `StringLike`. A role is left out when its trust policy was read completely and either every `Allow` statement in it is pinned like this, or none lets a pod in (a role for Lambda, or for a CI service such as GitHub Actions or GitLab, for example). A pinned statement next to one for another service is therefore reported. A role that trusts EC2 is reported: it can be the role of a node, which pods can get from the instance metadata service unless access to it is blocked. Roles with a missing or partly read trust policy are reported, and so are policies that are attached to no role, or to a user or group.
 
-Of the managed policies of AWS, `AdministratorAccess`, `IAMFullAccess` and `PowerUserAccess` are known. Any other policy that is attached by an ARN and is not in the directory is a warning.
+The managed policies of AWS are known by their content, as of the date in `pkg/eks/managed_policies.json`, and audited like your own: `AmazonEKSWorkerNodePolicy` gives no finding, `AmazonEKSComputePolicy` gives one because it allows `iam:PassRole`. A policy of your own that is attached by an ARN and is not in the directory is a warning, and so is an AWS policy that is newer than the list or was retired before it.
+
+In an attachment, `each.key` and `each.value` are resolved when `for_each` is a literal map or `toset` of a literal list.
 
 A `Deny` without conditions, on all resources, clears only what the same policy document allows. A `Deny` in another policy of the role does not count, because the files do not prove that the role has it. To clear a finding with a `Deny`, put it into the document that has the `Allow`.
 
@@ -438,7 +440,7 @@ AG007:
 - A tag condition whose value Terraform computes counts as a condition.
 - If an address is defined more than once, for example in an override file, all definitions are audited together without their `Deny` statements, with a warning. Terraform would merge them.
 - Permission boundaries and service control policies are not taken into account.
-- Only three AWS managed policies are known, so the usual ones of EKS nodes and clusters give a warning each, and `--strict` fails on them.
+- AWS managed policies are a snapshot from the release. AWS can change one afterwards.
 - A role that the role of a pod can assume in a second step, with `sts:AssumeRole`, is not followed.
 - AWS managed policies attached to users and groups in JSON input are not read.
 - In JSON input, managed policies are audited on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. Findings from JSON have no useful line number.
