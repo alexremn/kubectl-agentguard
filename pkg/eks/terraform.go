@@ -321,6 +321,11 @@ func partialText(expr hclsyntax.Expression) string {
 
 func (t *terraform) addRole(b terraformBlock) {
 	role := &Role{Name: b.text("name"), Path: "/", Address: b.address, Source: b.source}
+	if name := b.expression("name"); name != nil {
+		role.namePattern = strings.ReplaceAll(partialText(name), Unknown, "*")
+	} else if prefix := b.expression("name_prefix"); prefix != nil {
+		role.namePattern = strings.ReplaceAll(partialText(prefix), Unknown, "*") + "*"
+	}
 	if path := b.expression("path"); path != nil {
 		role.Path = b.text("path")
 	}

@@ -3,6 +3,7 @@ package eks
 import (
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -203,7 +204,7 @@ func TestCheck_FollowsAnARNToARoleOfAnotherDirectory(t *testing.T) {
 func TestLoad_WarnsAboutARoleThatCannotBeFollowed(t *testing.T) {
 	tests := []struct{ name, resource, want string }{
 		{"not in the files", `"arn:aws:iam::210987654321:role/deployer"`,
-			`role "agent" may assume arn:aws:iam::210987654321:role/deployer, which --iam-dir does not contain; not followed`},
+			`role "agent" may assume arn:aws:iam::210987654321:role/deployer, which --iam-dir does not contain by that name; not followed`},
 		{"computed", "var.target", `role "agent" may assume a role that is only known at plan time; not followed`},
 		{"any role", anyResource, ""},
 		{"in the files", "aws_iam_role.power.arn", ""},
@@ -411,6 +412,115 @@ func TestLoad_WarnsAboutAPowerfulRoleThatTrustsAnUnknownPrincipal(t *testing.T) 
 				t.Errorf("warnings = %q, want one that ends in %q", inv.Warnings, want)
 			}
 		})
+	}
+}
+
+// Which role a name means is not always known. Then a role with power must not pass in silence.
+func TestLoad_WarnsWhenAnotherRoleCouldBeMeant(t *testing.T) {
+	const (
+		toAdmin   = `"arn:aws:iam::222222222222:role/team/power"`
+		byAgent   = `{ AWS = "arn:aws:iam::123456789012:role/agent" }`
+		byDev     = `{ AWS = "arn:aws:iam::123456789012:role/dev-agent" }`
+		ofSession = `{ AWS = "arn:aws:sts::123456789012:assumed-role/dev-agent/eks" }`
+		other     = `could be role "agent" of another directory`
+	)
+	power := powerfulHCL(accountRoot, "{}")
+	harmless := strings.Replace(power, "iam:PassRole", "s3:GetObject", 1)
+	noPod := strings.Replace(agentRoleHCL, "pods.eks", "lambda", 1)
+	named := func(name string) string {
+		return strings.Replace(agentRoleHCL, `"agent"
+`, name+"\n", 1)
+	}
+	for name, tt := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"target of another account": {map[string]string{"a/main.tf": assumeHCL(toAdmin) + harmless, "b/main.tf": power}, `could be role "power" of another directory`},
+		"caller of another account": {map[string]string{"a/main.tf": agentRoleHCL, "b/main.tf": noPod + powerfulHCL(byAgent, "{}")}, other},
+		"caller with a computed name": {map[string]string{"main.tf": named(`"${var.env}-agent"`) + powerfulHCL(byDev, "{}")},
+			`could be role "aws_iam_role.agent", whose name is only known at plan time`},
+		"session of a computed name": {map[string]string{"main.tf": named(`"${var.env}-agent"`) + powerfulHCL(ofSession, "{}")},
+			`could be role "aws_iam_role.agent", whose name is only known at plan time`},
+		"caller with a name prefix": {map[string]string{"main.tf": strings.Replace(named(`"dev-"`), "name  ", "name_prefix  ", 1) + powerfulHCL(byDev, "{}")},
+			`could be role "aws_iam_role.agent", whose name is only known at plan time`},
+		"target with a computed name next to a match": {map[string]string{"main.tf": assumeHCL(`"arn:aws:iam::123456789012:role/team/po*"`) + harmless +
+			strings.NewReplacer(`"aws_iam_role" "power"`, `"aws_iam_role" "second"`, `"aws_iam_role_policy" "power"`, `"aws_iam_role_policy" "second"`,
+				"aws_iam_role.power", "aws_iam_role.second", `= "power"`, `= "${var.env}-power"`).Replace(power)},
+			`could be role "aws_iam_role.second", whose name is only known at plan time`},
+
+		"computed name that does not fit": {map[string]string{"main.tf": named(`"${var.env}-web"`) + powerfulHCL(byDev, "{}")}, ""},
+		"the other target is harmless":    {map[string]string{"a/main.tf": assumeHCL(toAdmin) + harmless, "b/main.tf": harmless}, ""},
+		"the same in every environment":   {map[string]string{"a/main.tf": assumeHCL(toAdmin) + power, "b/main.tf": assumeHCL(toAdmin) + power}, ""},
+		"account is the own one":          {map[string]string{"a/main.tf": assumeHCL(`"arn:aws:iam::${var.account}:role/team/power"`) + harmless, "b/main.tf": power}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, tt.files))
+			if tt.want == "" {
+				if len(inv.Warnings) != 0 {
+					t.Errorf("warnings = %q, want none", inv.Warnings)
+				}
+				return
+			}
+			if len(inv.Warnings) != 1 || !strings.Contains(inv.Warnings[0], tt.want) {
+				t.Errorf("warnings = %q, want one with %q", inv.Warnings, tt.want)
+			}
+		})
+	}
+}
+
+// The output of "aws iam" says which account a role is in.
+func TestCheck_FollowsARNsToTheRoleOfTheirAccount(t *testing.T) {
+	account := func(id, policy string) string {
+		return `{"RoleDetailList": [
+		{"RoleName": "agent", "Path": "/", "Arn": "arn:aws:iam::` + id + `:role/agent", "AssumeRolePolicyDocument": {"Statement": [` + openStatementJSON + `]},
+		 "RolePolicyList": [{"PolicyName": "a", "PolicyDocument": {"Statement": {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": "arn:aws:iam::222222222222:role/power"}}}]},
+		{"RoleName": "power", "Path": "/", "Arn": "arn:aws:iam::` + id + `:role/power", "AssumeRolePolicyDocument": {"Statement": {"Effect": "Allow", "Action": "sts:AssumeRole",
+		 "Principal": {"AWS": "arn:aws:iam::111111111111:root"}}}, "RolePolicyList": [{"PolicyName": "p", "PolicyDocument": ` + policy + `}]}]}`
+	}
+	const harmless = `{"Statement": {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}}`
+	for name, tt := range map[string]struct {
+		first, second string
+		want          int
+	}{
+		"power in the account of the ARN": {harmless, passRoleJSON, 2}, // through the agent of either account: the trust of a root is not compared
+		"power in another account":        {passRoleJSON, harmless, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, map[string]string{"a/a.json": account("111111111111", tt.first), "b/b.json": account("222222222222", tt.second)}))
+			if got := Check(inv); len(got) != tt.want || len(inv.Warnings) != 0 {
+				t.Errorf("violations = %q, warnings = %q, want %d and none", chainSummaries(got), inv.Warnings, tt.want)
+			}
+		})
+	}
+}
+
+// Work for every pair of an agent and a role must stay small. The memory measures it: unlike the time, it does not
+// depend on what else the computer does.
+func TestChecks_DoLittleForEveryPairOfAgentAndRole(t *testing.T) {
+	const agents, others, maxBytesPerPair = 300, 3000, 800
+	source := Source{File: "account.json", Line: 1}
+	inv := &Inventory{}
+	add := func(name, principalType, principal, action string) {
+		trust := Statement{Effect: "Allow", Actions: []string{assumeRole}, Principals: map[string][]string{principalType: {principal}}, Source: source}
+		inv.Roles = append(inv.Roles, &Role{Name: name, Path: "/", Source: source, Trust: &Document{Statements: []Statement{trust}},
+			Policies: []*Document{{Statements: []Statement{{Effect: "Allow", Actions: []string{action}, Resources: []string{"*"}, Source: source}}}}})
+	}
+	for i := range agents {
+		add(fmt.Sprintf("agent-%d", i), "Service", podIdentityPrincipal, assumeRole)
+	}
+	for i := range others {
+		add(fmt.Sprintf("other-%d", i), "AWS", "arn:aws:iam::123456789012:root", "s3:GetObject")
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if got := len(Check(inv)) + len(CheckAdmin(inv)); got != 0 {
+		t.Errorf("%d violations, want none", got)
+	}
+	inv.warnUnfollowed()
+	runtime.ReadMemStats(&after)
+	if got := (after.TotalAlloc - before.TotalAlloc) / (agents * others); got > maxBytesPerPair {
+		t.Errorf("%d bytes for every pair, want at most %d", got, maxBytesPerPair)
 	}
 }
 

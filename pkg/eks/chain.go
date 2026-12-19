@@ -2,6 +2,7 @@ package eks
 
 import (
 	"cmp"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -9,22 +10,6 @@ import (
 )
 
 const assumeRole = "sts:AssumeRole"
-
-// reachedRole is a role whose credentials a pod may get: directly, or with sts:AssumeRole from the role before it.
-type reachedRole struct {
-	role     *Role
-	previous *reachedRole
-}
-
-// via returns the roles on the way to r, the one that the pod has first.
-func (r *reachedRole) via() []*Role {
-	var roles []*Role
-	for p := r.previous; p != nil; p = p.previous {
-		roles = append(roles, p.role)
-	}
-	slices.Reverse(roles)
-	return roles
-}
 
 // sessions says from which sessions of a role to go on.
 type sessions int
@@ -35,35 +20,6 @@ const (
 	// everySession: also what only the pods get that a policy names.
 	everySession
 )
-
-// reachedRoles returns, for every role that pods can get, the role itself and the ones it leads to, each by a shortest
-// way.
-func reachedRoles(roles []*Role, which sessions) []*reachedRole {
-	graph := newRoleGraph(roles, which)
-	next := map[*Role][]*Role{}
-	var reached []*reachedRole
-	for _, origin := range roles {
-		if _, accepted := classifyTrust(origin.Trust); !origin.AdmitsPods() || accepted && which == unpinned {
-			continue
-		}
-		seen := map[*Role]bool{origin: true}
-		queue := []*reachedRole{{role: origin}}
-		for i := 0; i < len(queue); i++ {
-			current := queue[i]
-			if _, ok := next[current.role]; !ok {
-				next[current.role] = graph.assumableBy(current.role)
-			}
-			for _, role := range next[current.role] {
-				if !seen[role] {
-					seen[role] = true
-					queue = append(queue, &reachedRole{role: role, previous: current})
-				}
-			}
-		}
-		reached = append(reached, queue...)
-	}
-	return reached
-}
 
 // roleGraph answers which roles a role can assume without looking at every pair of them.
 type roleGraph struct {
@@ -77,14 +33,30 @@ type roleGraph struct {
 	trustsAccount map[*Role]bool    // or something that is not statically known: a policy of the caller must allow it too
 	trustsCaller  map[*Role][]*Role // by the caller that it names, which is enough
 	trustsUnknown map[*Role]Source  // where it names something that is not statically known; it is in trustsAccount too
+	doubts        []doubt
+
+	// For walk: the place of every role in roles, what assumableBy returned for it, and the last walk that came by.
+	index map[*Role]int
+	next  [][]*Role
+	seen  []int
+	walks int
+}
+
+// doubt is a name in the trust policy of role that may mean other callers than the ones it was taken for.
+type doubt struct {
+	role            *Role
+	target          roleTarget
+	taken, possible []*Role
 }
 
 func newRoleGraph(roles []*Role, which sessions) *roleGraph {
 	g := &roleGraph{
 		which: which, roles: roles, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
 		trustsAccount: map[*Role]bool{}, trustsCaller: map[*Role][]*Role{}, trustsUnknown: map[*Role]Source{},
+		index: map[*Role]int{}, next: make([][]*Role, len(roles)), seen: make([]int, len(roles)),
 	}
-	for _, role := range roles {
+	for i, role := range roles {
+		g.index[role] = i
 		g.byName[role.Name] = append(g.byName[role.Name], role)
 		key := addressKey(role.Source, role.Address)
 		g.byAddress[key] = append(g.byAddress[key], role)
@@ -115,21 +87,25 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 	for i, principal := range s.Principals["AWS"] {
 		target := roleTarget{text: principal, address: at(s.principalRoles, i), source: s.Source}
 		_, session, isSession := strings.Cut(principal, ":assumed-role/")
-		var callers []*Role
+		var callers, possible []*Role
 		switch {
 		case principal == "*":
 			g.trustsAnyone = append(g.trustsAnyone, role)
 		case target.address != "":
-			callers = g.named(target)
+			callers, _ = g.named(target)
 		case !isKnown(resourceOf(principal)):
 			g.trustsAccount[role], g.trustsUnknown[role] = true, s.Source
 		case isAccount(principal):
 			g.trustsAccount[role] = true
 		case isSession: // has the name of the role without its path
 			name, _, _ := strings.Cut(session, "/")
-			callers = g.byName[name]
+			target.role, target.isAnyPath = "role/"+name, true
+			callers, possible = g.named(target)
 		case strings.HasPrefix(resourceOf(principal), "role/"):
-			callers = g.named(target)
+			callers, possible = g.named(target)
+		}
+		if len(possible) > 0 {
+			g.doubts = append(g.doubts, doubt{role: role, target: target, taken: callers, possible: possible})
 		}
 		for _, caller := range callers {
 			g.trustsCaller[caller] = append(g.trustsCaller[caller], role)
@@ -139,45 +115,148 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 
 // assumableBy returns the roles that a session of caller may assume.
 func (g *roleGraph) assumableBy(caller *Role) []*Role {
+	i := g.index[caller]
+	if g.next[i] != nil {
+		return g.next[i]
+	}
 	assumable := slices.Concat(g.trustsCaller[caller], g.trustsAnyone)
 	for _, target := range g.targets(caller) {
-		for _, role := range g.named(target) {
+		named, _ := g.named(target)
+		for _, role := range named {
 			if g.trustsAccount[role] {
 				assumable = append(assumable, role)
 			}
 		}
 	}
-	return assumable
+	g.next[i] = append([]*Role{}, assumable...) // never nil
+	return g.next[i]
 }
 
-// named returns the roles that the target names. A reference means a role of the same directory. So does an ARN when
-// the directory has such a role: the same names are often used in several accounts.
-func (g *roleGraph) named(t roleTarget) []*Role {
+// origins returns the roles that pods can get.
+func (g *roleGraph) origins() []*Role {
+	return slices.DeleteFunc(slices.Clone(g.roles), func(role *Role) bool {
+		_, accepted := classifyTrust(role.Trust)
+		return !role.AdmitsPods() || accepted && g.which == unpinned
+	})
+}
+
+// walk visits the origins and every role that they lead to, each once and by a shortest way. via returns the roles on
+// the way to the visited one, the origin first.
+func (g *roleGraph) walk(origins []*Role, visit func(role *Role, via func() []*Role)) {
+	type step struct {
+		role     *Role
+		previous int // in queue
+	}
+	g.walks++
+	var queue []step
+	add := func(role *Role, previous int) {
+		if i := g.index[role]; g.seen[i] != g.walks {
+			g.seen[i] = g.walks
+			queue = append(queue, step{role, previous})
+		}
+	}
+	for _, origin := range origins {
+		add(origin, -1)
+	}
+	for i := 0; i < len(queue); i++ {
+		visit(queue[i].role, func() []*Role {
+			var roles []*Role
+			for p := queue[i].previous; p >= 0; p = queue[p].previous {
+				roles = append(roles, queue[p].role)
+			}
+			slices.Reverse(roles)
+			return roles
+		})
+		for _, role := range g.assumableBy(queue[i].role) {
+			add(role, i)
+		}
+	}
+}
+
+// furtherViolations returns what judge finds in the roles that pods get after the first one, once for every origin.
+func (g *roleGraph) furtherViolations(judge func(*Role) []Violation) []Violation {
+	judged := make([][]Violation, len(g.roles))
+	g.walk(g.origins(), func(role *Role, _ func() []*Role) { judged[g.index[role]] = judge(role) })
+	var violations []Violation
+	for _, origin := range g.origins() {
+		g.walk([]*Role{origin}, func(role *Role, via func() []*Role) {
+			found := judged[g.index[role]]
+			if role == origin || len(found) == 0 {
+				return
+			}
+			way := via()
+			for i := range found {
+				violation := found[i]
+				violation.Via = way
+				violations = append(violations, violation)
+			}
+		})
+	}
+	return violations
+}
+
+// named returns the roles that the target names, and others that it could mean as well. A reference means a role of the
+// same directory. So does an ARN when the directory has such a role, because the same names are often used in several
+// accounts, unless it is known which account a role is in.
+func (g *roleGraph) named(t roleTarget) (found, possible []*Role) {
 	if t.address != "" {
-		return g.byAddress[addressKey(t.source, t.address)]
+		return g.byAddress[addressKey(t.source, t.address)], nil
 	}
 	pattern := t.pattern()
-	isOther := func(role *Role) bool { return !role.isNamed(pattern) }
-	if strings.ContainsAny(pattern, "*?") {
-		return slices.DeleteFunc(slices.Clone(g.roles), isOther)
-	}
 	if pattern == "" {
-		return nil
+		return nil, nil
 	}
-	found := slices.DeleteFunc(slices.Clone(g.byName[lastSegment(pattern)]), isOther)
-	near := slices.DeleteFunc(slices.Clone(found), func(role *Role) bool { return path.Dir(role.Source.File) != path.Dir(t.source.File) })
-	if len(near) > 0 {
-		return near
+	account := accountOf(t.text)
+	isElsewhere := func(role *Role) bool { return account != "" && role.Account != "" && role.Account != account }
+	isPattern := strings.ContainsAny(pattern, "*?")
+	candidates := g.roles
+	if !isPattern {
+		candidates = g.byName[lastSegment(pattern)]
 	}
-	return found
+	for _, role := range candidates {
+		if role.isNamed(pattern, t.isAnyPath) && !isElsewhere(role) {
+			found = append(found, role)
+		}
+	}
+	if isPattern || len(found) == 0 {
+		for _, role := range g.byName[""] {
+			if !role.isNamed(pattern, t.isAnyPath) && role.mayBeNamed(pattern, t.isAnyPath) && !isElsewhere(role) {
+				possible = append(possible, role)
+			}
+		}
+		return found, possible
+	}
+	isOther := func(role *Role) bool { return role.Account != account }
+	if certain := slices.DeleteFunc(slices.Clone(found), isOther); account != "" && len(certain) > 0 {
+		return certain, nil
+	}
+	isFar := func(role *Role) bool { return path.Dir(role.Source.File) != path.Dir(t.source.File) }
+	near := slices.DeleteFunc(slices.Clone(found), isFar)
+	if len(near) == 0 {
+		return found, nil
+	}
+	if account != "" { // else it is most likely the own account
+		possible = slices.DeleteFunc(found, func(role *Role) bool { return !isFar(role) })
+	}
+	return near, possible
 }
 
 // isNamed reports whether the pattern matches "role/path/name". When the path is not known, the name decides.
-func (r *Role) isNamed(pattern string) bool {
-	if r.Path == "" {
+func (r *Role) isNamed(pattern string, isAnyPath bool) bool {
+	if r.Path == "" || isAnyPath {
 		return matchWildcard(lastSegment(pattern), cmp.Or(r.Name, Unknown))
 	}
 	return matchWildcard(pattern, "role"+r.Path+cmp.Or(r.Name, Unknown))
+}
+
+// mayBeNamed reports whether a role of which the name is not completely known could be one that the pattern matches.
+func (r *Role) mayBeNamed(pattern string, isAnyPath bool) bool {
+	if strings.ContainsAny(pattern, "*?") {
+		return true
+	}
+	name := lastSegment(pattern)
+	isPath := r.Path == "" || isAnyPath || strings.TrimSuffix(pattern, name) == "role"+r.Path
+	return isPath && matchWildcard(cmp.Or(r.namePattern, "*"), name)
 }
 
 func lastSegment(name string) string { return name[strings.LastIndex(name, "/")+1:] }
@@ -197,6 +276,15 @@ func isAccount(principal string) bool {
 
 const arnFields = 6 // arn:partition:service:region:account:resource
 
+// accountOf returns the account number in an ARN, or "" when it has none that is statically known.
+func accountOf(arn string) string {
+	const account = 4
+	if parts := strings.SplitN(arn, ":", arnFields); len(parts) == arnFields && strings.Trim(parts[account], "0123456789") == "" {
+		return parts[account]
+	}
+	return ""
+}
+
 // resourceOf returns the last part of an ARN, "role/team/agent", or the whole text when it is not an ARN.
 func resourceOf(arn string) string {
 	parts := strings.SplitN(arn, ":", arnFields)
@@ -208,6 +296,10 @@ type roleTarget struct {
 	text    string
 	address string // of the Terraform role that it refers to, or ""
 	source  Source // of the statement
+
+	// For the ARN of a session, which has the name of the role without its path:
+	role      string // "role/name"
+	isAnyPath bool
 }
 
 // targets returns what the policies of the role allow sts:AssumeRole on.
@@ -254,7 +346,7 @@ var policyVariable = regexp.MustCompile(`\$\{[^}]*\}`)
 
 // pattern returns which roles the target names, as a pattern for "role/path/name"; "" when that is not statically known.
 func (t roleTarget) pattern() string {
-	resource := resourceOf(policyVariable.ReplaceAllString(t.text, "*"))
+	resource := cmp.Or(t.role, resourceOf(policyVariable.ReplaceAllString(t.text, "*")))
 	switch {
 	case !isKnown(resource):
 		return ""
@@ -270,30 +362,62 @@ func (t roleTarget) pattern() string {
 func (inv *Inventory) warnUnfollowed() {
 	graph := newRoleGraph(inv.Roles, everySession)
 	check := newAdminCheck(inv.Managed)
-	warned := map[*Role]bool{}
-	for _, r := range reachedRoles(inv.Roles, everySession) {
-		if warned[r.role] {
-			continue
-		}
-		warned[r.role] = true
-		for _, target := range graph.targets(r.role) {
-			pattern := target.pattern()
-			if pattern == "*" || pattern == "role/*" || len(graph.named(target)) > 0 {
-				continue
-			}
-			what := "a role that is only known at plan time"
-			if pattern != "" {
-				what = strings.ReplaceAll(target.text, Unknown, "(unknown)") + ", which --iam-dir does not contain"
-			}
-			inv.warnf("%s:%d: role %q may assume %s; not followed", target.source.File, target.source.Line, cmp.Or(r.role.Name, r.role.Address), what)
-		}
-	}
+	isPowerful := func(role *Role) bool { return isWorthReaching(graph, check, role) }
+	reached := map[*Role]bool{}
+	graph.walk(graph.origins(), func(role *Role, _ func() []*Role) {
+		reached[role] = true
+		inv.warnTargets(graph, role, isPowerful)
+	})
+	isReached := func(role *Role) bool { return reached[role] }
 	for role, source := range graph.trustsUnknown {
-		if isReached := warned[role]; !isReached && isWorthReaching(graph, check, role) {
+		if !reached[role] && isPowerful(role) {
 			inv.warnf("%s:%d: role %q trusts an AWS principal that is only known at plan time; which roles lead to it is not known",
 				source.File, source.Line, cmp.Or(role.Name, role.Address))
 		}
 	}
+	for n := range graph.doubts {
+		d := &graph.doubts[n]
+		i := slices.IndexFunc(d.possible, isReached)
+		if i >= 0 && !slices.ContainsFunc(d.taken, isReached) && isPowerful(d.role) {
+			inv.warnf("%s:%d: role %q trusts %s; not followed", d.target.source.File, d.target.source.Line,
+				cmp.Or(d.role.Name, d.role.Address), couldBe(d.target, d.possible[i]))
+		}
+	}
+}
+
+// warnTargets names what a role that a pod can get may assume and that is not followed.
+func (inv *Inventory) warnTargets(graph *roleGraph, role *Role, isPowerful func(*Role) bool) {
+	for _, target := range graph.targets(role) {
+		pattern := target.pattern()
+		if pattern == "*" || pattern == "role/*" {
+			continue
+		}
+		warn := func(what string) {
+			inv.warnf("%s:%d: role %q may assume %s; not followed", target.source.File, target.source.Line, cmp.Or(role.Name, role.Address), what)
+		}
+		found, possible := graph.named(target)
+		i := slices.IndexFunc(possible, func(other *Role) bool {
+			return graph.trustsAccount[other] && isPowerful(other) && !slices.Contains(graph.assumableBy(role), other)
+		})
+		switch {
+		case i >= 0 && !slices.ContainsFunc(found, isPowerful):
+			warn(couldBe(target, possible[i]))
+		case len(found) > 0:
+		case pattern == "":
+			warn("a role that is only known at plan time")
+		default:
+			warn(strings.ReplaceAll(target.text, Unknown, "(unknown)") + ", which --iam-dir does not contain by that name")
+		}
+	}
+}
+
+// couldBe says which other role a name could mean, and why that is not known.
+func couldBe(target roleTarget, role *Role) string {
+	text := strings.ReplaceAll(target.text, Unknown, "(unknown)")
+	if role.Name == "" {
+		return fmt.Sprintf("%s, which could be role %q, whose name is only known at plan time", text, role.Address)
+	}
+	return fmt.Sprintf("%s, which could be role %q of another directory (%s)", text, role.Name, role.Source.File)
 }
 
 // isWorthReaching reports whether AG007 or AG009 would report the role if a pod got it, or a role after it might be.

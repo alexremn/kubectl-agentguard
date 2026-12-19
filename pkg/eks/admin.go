@@ -67,26 +67,20 @@ func CheckAdmin(inv *Inventory) []Violation {
 	var violations []Violation
 	check := newAdminCheck(inv.Managed)
 	attached := map[*Document]bool{}
-	for _, role := range inv.Roles {
+	judge := func(role *Role) []Violation {
+		policies := slices.Concat(role.Policies, role.Attached)
+		found := make([]Violation, 0, len(policies))
 		trust, _ := classifyTrust(role.Trust)
-		for _, document := range slices.Concat(role.Policies, role.Attached) {
+		for _, document := range policies {
 			attached[document] = true
-			violations = append(violations, check.statements(document, role, trust)...)
+			found = append(found, check.statements(document, role, trust)...)
 		}
+		return found
 	}
-	for _, r := range reachedRoles(inv.Roles, everySession) {
-		if r.previous == nil {
-			continue
-		}
-		trust, _ := classifyTrust(r.role.Trust)
-		for _, document := range slices.Concat(r.role.Policies, r.role.Attached) {
-			found := check.statements(document, r.role, trust)
-			for i := range found {
-				found[i].Via = r.via()
-			}
-			violations = append(violations, found...)
-		}
+	for _, role := range inv.Roles {
+		violations = append(violations, judge(role)...)
 	}
+	violations = append(violations, newRoleGraph(inv.Roles, everySession).furtherViolations(judge)...)
 	for _, document := range inv.Unattached {
 		if !attached[document] && !document.ForPeople {
 			violations = append(violations, check.statements(document, nil, trustNone)...)

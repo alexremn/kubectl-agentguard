@@ -38,18 +38,15 @@ var dangerousActions = []string{"eks:CreatePodIdentityAssociation", "iam:PassRol
 // and groups have: no pod gets their permissions.
 func Check(inv *Inventory) []Violation {
 	var violations []Violation
-	for _, r := range reachedRoles(inv.Roles, unpinned) {
-		trust, _ := classifyTrust(r.role.Trust)
-		policies := r.role.Policies
-		if r.previous != nil { // else they are audited on their own, from Unattached
-			policies = slices.Concat(policies, r.role.Attached)
-		}
-		found := checkPolicies(policies, r.role, trust)
-		for i := range found {
-			found[i].Via = r.via()
-		}
-		violations = append(violations, found...)
+	graph := newRoleGraph(inv.Roles, unpinned)
+	for _, role := range graph.origins() {
+		trust, _ := classifyTrust(role.Trust)
+		violations = append(violations, checkPolicies(role.Policies, role, trust)...) // the Attached ones are in Unattached
 	}
+	violations = append(violations, graph.furtherViolations(func(role *Role) []Violation {
+		trust, _ := classifyTrust(role.Trust)
+		return checkPolicies(slices.Concat(role.Policies, role.Attached), role, trust)
+	})...)
 	for _, document := range inv.Unattached {
 		if document.ForPeople {
 			continue

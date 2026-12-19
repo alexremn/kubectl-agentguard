@@ -50,9 +50,13 @@ type Document struct {
 type Role struct {
 	Name     string      // IAM role name when statically known, else ""
 	Path     string      // "/team/", or "" when not known
+	Account  string      // the number of its AWS account, or "" when not known
 	Address  string      // Terraform address or "" for JSON
 	Trust    *Document   // assume-role policy; nil when not found
 	Policies []*Document // identity policies linked to the role
+
+	namePattern string // what is known of a Name that is "": "*-agent" for "${var.env}-agent"
+
 	Attached []*Document // customer managed policies of JSON files that the role has; Check audits them on their own, from Unattached
 	Source   Source
 }

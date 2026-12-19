@@ -195,7 +195,7 @@ func (s *scope) mergeRoles() {
 		}
 		for _, role := range candidates {
 			s.roles = append(s.roles, &Role{
-				Name: role.Name, Path: role.Path, Address: role.Address, Trust: role.Trust, Policies: part.Policies, Source: part.Source,
+				Name: role.Name, Path: role.Path, Account: role.Account, namePattern: role.namePattern, Address: role.Address, Trust: role.Trust, Policies: part.Policies, Source: part.Source,
 			})
 		}
 	}
