@@ -383,8 +383,10 @@ func (t *terraform) addAttachment(b terraformBlock) {
 	if len(roles) == 0 {
 		return
 	}
-	if literal := b.forEachValues(arns[0]); len(arns) == 1 && literal != nil {
-		arns = literal
+	if len(arns) == 1 {
+		if literal := b.forEachValues(arns[0]); literal != nil {
+			arns = literal
+		}
 	}
 	for _, arn := range arns {
 		document := t.policyNamed(b, attribute, arn)

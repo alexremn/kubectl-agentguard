@@ -238,6 +238,17 @@ resource "aws_iam_role_policy_attachment" "a" {
 	}
 }
 
+func TestLoad_AcceptsAnExclusiveAttachmentWithoutPolicies(t *testing.T) {
+	inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": agentRoleHCL + `
+resource "aws_iam_role_policy_attachments_exclusive" "none" {
+  role_name   = aws_iam_role.agent.name
+  policy_arns = []
+}`}))
+	if got := Check(inv); len(got) != 0 || len(inv.Warnings) != 0 {
+		t.Errorf("violations = %q, warnings = %q, want none", actionsByPolicy(got), inv.Warnings)
+	}
+}
+
 func TestLoad_AuditsAManagedPolicyOfAnUnknownPartition(t *testing.T) {
 	inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": strings.Replace(agentRoleHCL, "{\n", "{\n"+
 		`managed_policy_arns = ["arn:${data.aws_partition.current.partition}:iam::aws:policy/IAMFullAccess"]`+"\n", 1)}))
