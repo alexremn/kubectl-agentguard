@@ -6,3 +6,5 @@ coverage.txt
 .idea/
 .vscode/
 /THIRD_PARTY_LICENSES
+/test/eks/.terraform/
+/test/eks/terraform.tfstate*

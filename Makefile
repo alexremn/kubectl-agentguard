@@ -116,7 +116,7 @@ test-integration:
 		done; exit $$rc' sh $(if $(RUN),-run '$(RUN)')
 
 # The shell scripts of the Action and the tests, and the workflow files.
-SHELL_SCRIPTS := $(wildcard action/*.sh test/*.sh)
+SHELL_SCRIPTS := $(wildcard action/*.sh test/*.sh test/eks/*.sh)
 WORKFLOWS     := $(wildcard .github/workflows/*.yml)
 
 lint-ci:
