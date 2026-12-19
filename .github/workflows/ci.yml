@@ -98,7 +98,7 @@ jobs:
       - run: make build NATIVE=1
       - name: The fixed example passes, without a warning
         id: fixed
-        uses: ./action
+        uses: ./
         with:
           binary: bin/kubectl-agentguard
           paths: examples/fixed-agent.yaml
@@ -109,7 +109,7 @@ jobs:
       - name: The vulnerable example fails
         id: vulnerable
         continue-on-error: true
-        uses: ./action
+        uses: ./
         with:
           binary: bin/kubectl-agentguard
           paths: examples/vulnerable-agent.yaml

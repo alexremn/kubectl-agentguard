@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - `explain` prints `no rule matched, which is not proof of safety` in place of the blast radius `LOW`. In JSON and YAML `blastRadius` is still `LOW`.
 - The warnings about IAM roles that were not evaluated name AG009 too.
+- **Breaking:** the GitHub Action moved to the root of the repository. Change `uses: alexremn/kubectl-agentguard/action@v0.1.0` to `uses: alexremn/kubectl-agentguard@vX.Y.Z`. Workflows that stay on v0.1.0 keep working, but a Dependabot update keeps the old path, which later releases do not have.
 
 ### Documentation
 

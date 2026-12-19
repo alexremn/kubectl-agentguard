@@ -12,7 +12,7 @@ A tag starts the `release` workflow.
 
    The workflow runs CI. Then GoReleaser builds the archives, SBOMs and signed checksums, creates a **draft** release and writes the cask to `alexremn/homebrew-tap`. The cask's download links work only once the draft is published, so do not leave it waiting.
 3. Review the draft and publish it: `gh release edit v0.1.0 --draft=false`. This starts the `krew` workflow, in which krew-release-bot opens a pull request to krew-index.
-4. Run the `release-smoke` workflow, which installs the release through the Action on Linux and macOS.
+4. Run the `release-smoke` workflow, which installs the release through the Action on Linux and macOS. Move its tag by hand first. For the first release after v0.1.0, also remove `/action` from the path.
 
 ## Once, before the first release
 

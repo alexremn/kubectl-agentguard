@@ -1,6 +1,9 @@
 name: kubectl-agentguard audit
-description: Audit the Kubernetes RBAC and EKS IAM in a pull request's manifests for AI-agent blast radius, and fail the job on findings.
+description: Audit Kubernetes RBAC and EKS IAM in a pull request for AI-agent blast radius, and fail the job on findings.
 author: alexremn
+branding:
+  icon: shield
+  color: blue
 
 # Inputs and contexts reach the script only through env:, never as an
 # expression inside run:, where they would become part of the script text
@@ -75,10 +78,10 @@ runs:
         AGENTGUARD_SARIF_FILE: ${{ inputs.sarif-file }}
         AGENTGUARD_VERSION: ${{ inputs.version }}
         AGENTGUARD_BINARY: ${{ inputs.binary }}
-        # github.action_repository is empty for a local action (uses: ./action).
+        # github.action_repository is empty for a local action (uses: ./).
         AGENTGUARD_REPOSITORY: ${{ github.action_repository || github.repository }}
         # The host that receives the token: from the github context, which no
         # step of the job can change, unlike its GITHUB_* environment.
         AGENTGUARD_SERVER_URL: ${{ github.server_url }}
         GH_TOKEN: ${{ inputs.token }}
-      run: bash "$GITHUB_ACTION_PATH/entrypoint.sh"
+      run: bash "$GITHUB_ACTION_PATH/action/entrypoint.sh"

@@ -1,5 +1,5 @@
 // Package action_test runs the composite action the way a runner does: the
-// env: and run: of action.yml are taken from the file itself, so the inputs,
+// env: and run: of ../action.yml are taken from the file itself, so the inputs,
 // their defaults and the script are tested together. Only the process edges
 // are stubs: the audited tool, the gh CLI and the release it downloads.
 package action_test
@@ -20,7 +20,16 @@ import (
 
 const testToken = "test-token-value"
 
+// actionRoot is where action.yml is: the root of the repository.
+const actionRoot = ".."
+
 type actionFile struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Branding    struct {
+		Icon  string `json:"icon"`
+		Color string `json:"color"`
+	} `json:"branding"`
 	Inputs map[string]struct {
 		Default string `json:"default"`
 	} `json:"inputs"`
@@ -41,7 +50,7 @@ type actionStep struct {
 
 func loadAction(t *testing.T) actionFile {
 	t.Helper()
-	data, err := os.ReadFile("action.yml")
+	data, err := os.ReadFile(filepath.Join(actionRoot, "action.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +154,7 @@ func (s *sandbox) run(t *testing.T, inputs map[string]string) result {
 		t.Fatalf("action.yml has %d steps, the harness runs exactly one", len(action.Runs.Steps))
 	}
 	step := action.Runs.Steps[0]
-	actionDir, err := filepath.Abs(".")
+	actionDir, err := filepath.Abs(actionRoot)
 	if err != nil {
 		t.Fatal(err)
 	}

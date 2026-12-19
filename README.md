@@ -396,7 +396,7 @@ jobs:
           sarif_file: ${{ steps.agentguard.outputs.sarif-file }}
 ```
 
-Use the latest release in place of `v0.1.0`. In a private repository, the upload also needs code scanning to be enabled and the permission `actions: read`.
+Use the latest release in place of `v0.1.0`. Only v0.1.0 has the Action under `/action`; with a later release, write `uses: alexremn/kubectl-agentguard@vX.Y.Z`. In a private repository, the upload also needs code scanning to be enabled and the permission `actions: read`.
 
 ### Inputs
 

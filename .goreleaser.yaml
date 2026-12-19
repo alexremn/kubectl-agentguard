@@ -110,7 +110,7 @@ release:
     # krew, once the plugin is accepted into krew-index
     kubectl krew install agentguard
     ```
-    Or take a static binary from the assets below and put it on `PATH`. In GitHub Actions: `uses: alexremn/kubectl-agentguard/action@{{ .Tag }}`.
+    Or take a static binary from the assets below and put it on `PATH`. In GitHub Actions: `uses: alexremn/kubectl-agentguard@{{ .Tag }}`.
 
     ---
 

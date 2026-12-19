@@ -46,3 +46,15 @@ func TestActionYML_TakesItsOutputsFromTheAuditStep(t *testing.T) {
 		}
 	}
 }
+
+// What GitHub Marketplace asks of an Action that it lists.
+func TestActionYML_FitsGitHubMarketplace(t *testing.T) {
+	const maxDescription = 125
+	action := loadAction(t)
+	if action.Name == "" || action.Description == "" || len(action.Description) >= maxDescription {
+		t.Errorf("name = %q, description of %d characters, want both and less than %d", action.Name, len(action.Description), maxDescription)
+	}
+	if action.Branding.Icon == "" || action.Branding.Color == "" {
+		t.Errorf("branding = %+v, want an icon and a color", action.Branding)
+	}
+}

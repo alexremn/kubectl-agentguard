@@ -34,7 +34,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
 | `pkg/audit` | The resolver, the rules, subject selection, escalation paths, blast radius, `explain` and `suggest`. Does no input or output. |
 | `pkg/render` | Writes the results, and holds the one definition of an unsafe character. |
 | `internal/buildinfo` | Version, commit and date, set at build time. |
-| `action` | The composite GitHub Action: `action.yml`, `entrypoint.sh` and Go tests that run the script. |
+| `action.yml`, `action` | The composite GitHub Action: its definition, `entrypoint.sh`, and Go tests that run the script. |
 | `test` | `integration` runs the CLI against a real kube-apiserver (envtest); `e2e.sh` runs the built binary on the examples. |
 
 ## Loading
