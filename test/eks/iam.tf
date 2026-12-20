@@ -160,8 +160,7 @@ resource "aws_iam_role_policy" "next_named" {
   policy = data.aws_iam_policy_document.power.json
 }
 
-# The same without sts:TagSession. The session of the caller has transitive tags; the AWS documentation does not say
-# whether that is refused.
+# The same without sts:TagSession. The session of the caller has transitive tags, so AWS refuses it.
 resource "aws_iam_role" "next_untagged" {
   name = "agentguard-e2e-next-untagged"
   assume_role_policy = jsonencode({

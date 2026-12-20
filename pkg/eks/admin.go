@@ -80,7 +80,7 @@ func CheckAdmin(inv *Inventory) []Violation {
 	for _, role := range inv.Roles {
 		violations = append(violations, judge(role)...)
 	}
-	violations = append(violations, newRoleGraph(inv.Roles, everySession).furtherViolations(judge)...)
+	violations = append(violations, newRoleGraph(inv, everySession).furtherViolations(judge)...)
 	for _, document := range inv.Unattached {
 		if !attached[document] && !document.ForPeople {
 			violations = append(violations, check.statements(document, nil, trustNone)...)

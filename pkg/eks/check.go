@@ -38,7 +38,7 @@ var dangerousActions = []string{"eks:CreatePodIdentityAssociation", "iam:PassRol
 // and groups have: no pod gets their permissions.
 func Check(inv *Inventory) []Violation {
 	var violations []Violation
-	graph := newRoleGraph(inv.Roles, unpinned)
+	graph := newRoleGraph(inv, unpinned)
 	for _, role := range graph.origins() {
 		trust, _ := classifyTrust(role.Trust)
 		violations = append(violations, checkPolicies(role.Policies, role, trust)...) // the Attached ones are in Unattached
@@ -312,13 +312,16 @@ func classifyTrustStatement(s *Statement) (kind string, pinned bool) {
 	switch {
 	case slices.Contains(s.Principals["Service"], podIdentityPrincipal):
 		// Any other principal in the statement could choose the request tags itself.
-		onlyEKS := len(s.Principals) == 1 && len(s.Principals["Service"]) == 1
-		return trustPodIdentity, onlyEKS && pinsRequestTags(s)
+		return trustPodIdentity, trustsOnlyPodIdentity(s) && pinsRequestTags(s)
 	case trustsOIDC(s):
 		return trustIRSA, pinsSubject(s)
 	default:
 		return trustOther, false
 	}
+}
+
+func trustsOnlyPodIdentity(s *Statement) bool {
+	return len(s.Principals) == 1 && slices.Equal(s.Principals["Service"], []string{podIdentityPrincipal})
 }
 
 // pinsRequestTags reports whether a Pod Identity trust statement names the cluster and the namespace.

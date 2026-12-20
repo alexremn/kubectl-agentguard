@@ -1,0 +1,79 @@
+package eks
+
+import (
+	"cmp"
+	"slices"
+)
+
+const tagSession = "sts:TagSession"
+
+// sessionTags says whether the session of a pod has the tags of EKS Pod Identity. They are transitive, so every session
+// on the way from there has them too, and AWS refuses sts:AssumeRole from such a session when the trust policy of the
+// next role does not allow sts:TagSession.
+type sessionTags int
+
+const (
+	// mayLackTags: a pod may get the role without the tags, so a missing sts:TagSession stops nothing.
+	mayLackTags sessionTags = iota
+	// hasTagsByDefault: it has them unless an association that is not in the files turns them off.
+	hasTagsByDefault
+	hasTags
+)
+
+// sessionTagsOf returns what is known about the sessions that pods get of the role directly.
+func (inv *Inventory) sessionTagsOf(role *Role) sessionTags {
+	if role.Trust == nil || role.Trust.Incomplete {
+		return mayLackTags
+	}
+	isTagged := false
+	for i := range role.Trust.Statements {
+		s := &role.Trust.Statements[i]
+		kind, _ := classifyTrustStatement(s)
+		if s.Effect != "Allow" || kind == trustOther && !mayTrustEKS(s) {
+			continue
+		}
+		if kind != trustPodIdentity || !trustsOnlyPodIdentity(s) {
+			return mayLackTags
+		}
+		isTagged = isTagged || covers(s, tagSession)
+	}
+	if !isTagged { // EKS can get the role only without tags
+		return mayLackTags
+	}
+	if _, accepted := classifyTrust(role.Trust); accepted { // it requires them
+		return hasTags
+	}
+	result := hasTagsByDefault
+	for i := range inv.Associations {
+		a := &inv.Associations[i]
+		if a.Role == nil || a.Role.Trust != role.Trust { // the parts of a role that mergeRoles made share it
+			continue
+		}
+		if a.MayLackSessionTags {
+			return mayLackTags
+		}
+		result = hasTags
+	}
+	return result
+}
+
+// admitsTags reports whether the trust policy of the role may allow sts:TagSession, for whomever.
+func (r *Role) admitsTags() bool {
+	return r.Trust == nil || r.Trust.Incomplete || slices.ContainsFunc(r.Trust.Statements, func(s Statement) bool {
+		return s.Effect == "Allow" && (covers(&s, tagSession) || countUnknown(s.Actions) > 0)
+	})
+}
+
+// warnUntagged names the roles with power that a pod gets only if an association turns the session tags off, when there
+// is no association in the files that tells.
+func (inv *Inventory) warnUntagged(graph *roleGraph, reached map[*Role]bool, isPowerful func(*Role) bool) {
+	origins := slices.DeleteFunc(graph.origins(), func(role *Role) bool { return graph.tags[role] != hasTagsByDefault })
+	graph.walk(origins, false, func(role *Role, via func() []*Role) {
+		if reached[role] || !isPowerful(role) {
+			return
+		}
+		origin := via()[0]
+		inv.warnf("%s:%d: role %q can be reached from role %q if a Pod Identity association of that role turns the session tags off; --iam-dir has no association of it, so this is not followed",
+			role.Source.File, role.Source.Line, cmp.Or(role.Name, role.Address), cmp.Or(origin.Name, origin.Address))
+	})
+}

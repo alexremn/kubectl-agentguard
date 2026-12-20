@@ -295,6 +295,8 @@ The managed policies of AWS are known by their content, as of the date in `pkg/e
 
 Roles that a pod gets in further steps, with `sts:AssumeRole`, are audited too, and the finding names the way: `can assume IAM role deployer, through agent`. A step counts when the trust policy of the next role names the role before it, or when it names the account and a policy of the role before it allows `sts:AssumeRole` on the next one. The session tags of Pod Identity stay with the session, so `aws:PrincipalTag/...` conditions as above, in the policy or in the trust policy of the next role, stop it. So does a pinned trust policy of the first role. A role that a pod may assume and that is not in the directory is a warning. AG009 follows the same steps, but nothing of this stops it.
 
+For both rules a step also needs `sts:TagSession` in the trust policy of the next role if the pod has its first role from Pod Identity: AWS refuses a session with transitive tags otherwise. That holds for every further step. It does not hold for IRSA, for a role that pods can also get in another way, or when a Pod Identity association has `disable_session_tags`. If such a step leads to a role with power and the directory has no association of the first role, that is a warning.
+
 A `policy_arn` that is just `each.key` or `each.value` is resolved when `for_each` is a literal map or `toset` of a literal list. Anything else with `each` in it is a warning.
 
 A `Deny` without conditions, on all resources, clears only what the same policy document allows. A `Deny` in another policy of the role does not count, because the files do not prove that the role has it. To clear a finding with a `Deny`, put it into the document that has the `Allow`.
@@ -483,6 +485,7 @@ AG007 and AG009:
 - Permission boundaries and service control policies are not taken into account.
 - AWS managed policies are a snapshot from the release. AWS can change one afterwards.
 - `sts:AssumeRole` is followed to the roles in `--iam-dir`. A role that trusts a whole account is taken to trust the account of the caller. An ARN means the role of that name in the same directory, if there is one, unless the files say which account each role is in, as the output of `aws iam` does. If a role with power in another directory could be meant, or one whose name only Terraform knows, that is a warning. Conditions other than the session tags, such as `sts:ExternalId`, do not stop it.
+- If the directory has an association of a role that leaves the session tags on, the role is taken to have no other one that turns them off.
 - A trust policy whose AWS principal Terraform computes is followed only from a role that a policy allows to assume it. If there is none and the role has permissions that AG007 or AG009 would report, that is a warning.
 - AWS managed policies attached to users and groups in JSON input are not read.
 - In JSON input, AG007 audits customer managed policies on their own and not through the roles they are attached to, so a pinned trust policy does not clear them. AG009 follows the attachment to the role, except in a plan that also creates the policy, whose ARN is not known yet. Findings from JSON have no useful line number.

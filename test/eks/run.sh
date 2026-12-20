@@ -26,7 +26,7 @@ python_image=python:3.13-alpine
 # "caller" and the role.
 cases=(
   pi-open:yes pi-pinned-policy:yes pi-pinned-trust:yes irsa-open:yes irsa-pinned:yes
-  next-named:yes next-untagged:unknown next-account:yes next-unlisted:no next-pinned:yes next-pinned-policy:yes
+  next-named:yes next-untagged:no next-account:yes next-unlisted:no next-pinned:yes next-pinned-policy:yes
 )
 accounts=(pi-open pi-pinned-policy pi-pinned-trust irsa-open irsa-pinned caller)
 
@@ -196,7 +196,7 @@ test_cluster() {
       if grep -qxF "$role" "$out/$source.roles"; then verdict+=" yes"; else verdict+=" no"; fi
     done
     printf '%-20s %-8s %-8s%s\n' "$role" "$agents" "$other" "$verdict"
-    [[ "$want" == unknown || "$agents" == "$want" ]] || { echo "  UNEXPECTED: agents should be $want"; failures=$((failures + 1)); }
+    [[ "$agents" == "$want" ]] || { echo "  UNEXPECTED: agents should be $want"; failures=$((failures + 1)); }
     [[ "$verdict" == " $other $other $other" ]] || { echo "  MISMATCH: AG007 differs from AWS"; failures=$((failures + 1)); }
   done
   # README: pods can get the role of their node from the instance metadata service unless access is blocked.

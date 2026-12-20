@@ -201,6 +201,7 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		f.associations = append(f.associations, namedAssociation{
 			Association: Association{
 				ClusterName: text("cluster_name"), Namespace: text("namespace"), ServiceAccount: text("service_account"), Source: f.source,
+				MayLackSessionTags: values["disable_session_tags"] != nil && values["disable_session_tags"] != false,
 			},
 			roleName: roleNameOf(text("role_arn")),
 			label:    f.location() + ": " + address,

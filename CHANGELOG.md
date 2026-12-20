@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 - The summary line of `audit` says how many subjects were skipped only because they do not look like an agent, and points to `--all-subjects`.
 - A warning when an IAM action that leads to administrator access is allowed with a `Resource` or a condition value that only Terraform knows. With `--strict` it makes the exit code 1 where it was 0.
 
-- AG007 and AG009 follow `sts:AssumeRole` from the role of a pod to the next roles, over any number of steps, and name the way: `can assume IAM role deployer, through agent`. A role on the way that `--iam-dir` does not contain is a warning.
+- AG007 and AG009 follow `sts:AssumeRole` from the role of a pod to the next roles, over any number of steps, and name the way: `can assume IAM role deployer, through agent`. A role on the way that `--iam-dir` does not contain is a warning. A session from EKS Pod Identity is followed only to roles whose trust policy allows `sts:TagSession`, because AWS refuses the others, unless the association may turn the session tags off.
 - All AWS managed policies are known and audited by their content. Before, only three were, and each of the others was a warning. Ordinary EKS Terraform now passes `--strict`, and a policy that allows `iam:PassRole`, such as `AmazonEKSComputePolicy`, is a finding.
 - `each.key` and `each.value` are resolved in the `policy_arn` of an attachment when `for_each` is a literal map or `toset` of a literal list.
 

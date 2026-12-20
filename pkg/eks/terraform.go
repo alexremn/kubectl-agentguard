@@ -469,6 +469,10 @@ func (t *terraform) addAssociation(b terraformBlock) {
 	if role := t.roles[resourceReference(b.expression("role_arn"), "aws_iam_role")]; role != nil {
 		association.Role = role
 	}
+	if expr := b.expression("disable_session_tags"); expr != nil {
+		value := evaluate(expr)
+		association.MayLackSessionTags = value != nil && value != false
+	}
 	t.associations = append(t.associations, association)
 }
 

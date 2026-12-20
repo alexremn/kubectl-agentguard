@@ -65,6 +65,7 @@ type Role struct {
 type Association struct {
 	ClusterName, Namespace, ServiceAccount string
 	Role                                   *Role
+	MayLackSessionTags                     bool // it turns the session tags off, or that is not statically known
 	Source                                 Source
 }
 

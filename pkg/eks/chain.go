@@ -24,6 +24,7 @@ const (
 // roleGraph answers which roles a role can assume without looking at every pair of them.
 type roleGraph struct {
 	which     sessions
+	tags      map[*Role]sessionTags // of the roles that pods can get
 	roles     []*Role
 	byName    map[string][]*Role
 	byAddress map[string][]*Role // by directory and Terraform address
@@ -35,9 +36,10 @@ type roleGraph struct {
 	trustsUnknown map[*Role]Source  // where it names something that is not statically known; it is in trustsAccount too
 	doubts        []doubt
 
-	// For walk: the place of every role in roles, what assumableBy returned for it, and the last walk that came by.
+	// For walk: the place of every role in roles, what assumableBy returned for it without and with session tags, and the
+	// last walk that came by.
 	index map[*Role]int
-	next  [][]*Role
+	next  [2][][]*Role
 	seen  []int
 	walks int
 }
@@ -49,11 +51,12 @@ type doubt struct {
 	taken, possible []*Role
 }
 
-func newRoleGraph(roles []*Role, which sessions) *roleGraph {
+func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
+	roles := inv.Roles
 	g := &roleGraph{
-		which: which, roles: roles, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
+		which: which, roles: roles, tags: map[*Role]sessionTags{}, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
 		trustsAccount: map[*Role]bool{}, trustsCaller: map[*Role][]*Role{}, trustsUnknown: map[*Role]Source{},
-		index: map[*Role]int{}, next: make([][]*Role, len(roles)), seen: make([]int, len(roles)),
+		index: map[*Role]int{}, next: [2][][]*Role{make([][]*Role, len(roles)), make([][]*Role, len(roles))}, seen: make([]int, len(roles)),
 	}
 	for i, role := range roles {
 		g.index[role] = i
@@ -62,6 +65,7 @@ func newRoleGraph(roles []*Role, which sessions) *roleGraph {
 		g.byAddress[key] = append(g.byAddress[key], role)
 	}
 	for _, role := range roles {
+		g.tags[role] = inv.sessionTagsOf(role)
 		if role.Trust == nil {
 			continue
 		}
@@ -113,11 +117,15 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 	}
 }
 
-// assumableBy returns the roles that a session of caller may assume.
-func (g *roleGraph) assumableBy(caller *Role) []*Role {
+// assumableBy returns the roles that a session of caller, with the tags of EKS Pod Identity or not, may assume.
+func (g *roleGraph) assumableBy(caller *Role, isTagged bool) []*Role {
 	i := g.index[caller]
-	if g.next[i] != nil {
-		return g.next[i]
+	next := g.next[0]
+	if isTagged {
+		next = g.next[1]
+	}
+	if next[i] != nil {
+		return next[i]
 	}
 	assumable := slices.Concat(g.trustsCaller[caller], g.trustsAnyone)
 	for _, target := range g.targets(caller) {
@@ -128,8 +136,13 @@ func (g *roleGraph) assumableBy(caller *Role) []*Role {
 			}
 		}
 	}
-	g.next[i] = append([]*Role{}, assumable...) // never nil
-	return g.next[i]
+	next[i] = make([]*Role, 0, len(assumable)) // never nil
+	for _, role := range assumable {
+		if !isTagged || role.admitsTags() {
+			next[i] = append(next[i], role)
+		}
+	}
+	return next[i]
 }
 
 // origins returns the roles that pods can get.
@@ -141,8 +154,8 @@ func (g *roleGraph) origins() []*Role {
 }
 
 // walk visits the origins and every role that they lead to, each once and by a shortest way. via returns the roles on
-// the way to the visited one, the origin first.
-func (g *roleGraph) walk(origins []*Role, visit func(role *Role, via func() []*Role)) {
+// the way to the visited one, the origin first. With isTagged, the sessions have the tags of EKS Pod Identity.
+func (g *roleGraph) walk(origins []*Role, isTagged bool, visit func(role *Role, via func() []*Role)) {
 	type step struct {
 		role     *Role
 		previous int // in queue
@@ -167,7 +180,7 @@ func (g *roleGraph) walk(origins []*Role, visit func(role *Role, via func() []*R
 			slices.Reverse(roles)
 			return roles
 		})
-		for _, role := range g.assumableBy(queue[i].role) {
+		for _, role := range g.assumableBy(queue[i].role, isTagged) {
 			add(role, i)
 		}
 	}
@@ -175,13 +188,19 @@ func (g *roleGraph) walk(origins []*Role, visit func(role *Role, via func() []*R
 
 // furtherViolations returns what judge finds in the roles that pods get after the first one, once for every origin.
 func (g *roleGraph) furtherViolations(judge func(*Role) []Violation) []Violation {
-	judged := make([][]Violation, len(g.roles))
-	g.walk(g.origins(), func(role *Role, _ func() []*Role) { judged[g.index[role]] = judge(role) })
+	judged := map[*Role][]Violation{}
 	var violations []Violation
 	for _, origin := range g.origins() {
-		g.walk([]*Role{origin}, func(role *Role, via func() []*Role) {
-			found := judged[g.index[role]]
-			if role == origin || len(found) == 0 {
+		g.walk([]*Role{origin}, g.tags[origin] != mayLackTags, func(role *Role, via func() []*Role) {
+			if role == origin {
+				return
+			}
+			found, isJudged := judged[role]
+			if !isJudged {
+				found = judge(role)
+				judged[role] = found
+			}
+			if len(found) == 0 {
 				return
 			}
 			way := via()
@@ -360,14 +379,20 @@ func (t roleTarget) pattern() string {
 // warnUnfollowed names the roles that a pod may go on to and that are not in the files, and the roles with power of which
 // it is not known who goes on to them.
 func (inv *Inventory) warnUnfollowed() {
-	graph := newRoleGraph(inv.Roles, everySession)
+	graph := newRoleGraph(inv, everySession)
 	check := newAdminCheck(inv.Managed)
 	isPowerful := func(role *Role) bool { return isWorthReaching(graph, check, role) }
 	reached := map[*Role]bool{}
-	graph.walk(graph.origins(), func(role *Role, _ func() []*Role) {
-		reached[role] = true
-		inv.warnTargets(graph, role, isPowerful)
-	})
+	for _, isTagged := range []bool{false, true} {
+		origins := slices.DeleteFunc(graph.origins(), func(role *Role) bool { return (graph.tags[role] != mayLackTags) != isTagged })
+		graph.walk(origins, isTagged, func(role *Role, _ func() []*Role) {
+			if !reached[role] {
+				reached[role] = true
+				inv.warnTargets(graph, role, isPowerful)
+			}
+		})
+	}
+	inv.warnUntagged(graph, reached, isPowerful)
 	isReached := func(role *Role) bool { return reached[role] }
 	for role, source := range graph.trustsUnknown {
 		if !reached[role] && isPowerful(role) {
@@ -397,7 +422,7 @@ func (inv *Inventory) warnTargets(graph *roleGraph, role *Role, isPowerful func(
 		}
 		found, possible := graph.named(target)
 		i := slices.IndexFunc(possible, func(other *Role) bool {
-			return graph.trustsAccount[other] && isPowerful(other) && !slices.Contains(graph.assumableBy(role), other)
+			return graph.trustsAccount[other] && isPowerful(other) && !slices.Contains(graph.assumableBy(role, false), other)
 		})
 		switch {
 		case i >= 0 && !slices.ContainsFunc(found, isPowerful):
