@@ -55,32 +55,34 @@ func TestChecks_FollowASessionWithTagsOnlyWhereTheTrustPolicyAllowsTags(t *testi
 		stopped  = "stopped"
 	)
 	for name, tt := range map[string]struct{ terraform, want string }{
-		"no sts:TagSession":                  {withTags + first + untagged, stopped},
-		"sts:TagSession":                     {withTags + first + last(trustHCL(assumeAndTag, byFirst)), followed},
-		"by wildcard":                        {withTags + first + last(trustHCL(`"sts:*"`, byFirst)), followed},
-		"everything":                         {withTags + first + last(trustHCL(`"*"`, byFirst)), followed},
-		"in another statement":               {withTags + first + last(trustHCL(onlyAssume, byFirst), trustHCL(`"sts:TagSession"`, byFirst)), followed},
-		"with an unknown condition":          {withTags + first + last(trustHCL(onlyAssume, byFirst), strings.Replace(trustHCL(`"sts:TagSession"`, byFirst), "{", "{ Condition = var.c,", 1)), followed},
-		"action is computed":                 {withTags + first + last(trustHCL(onlyAssume, byFirst), trustHCL(`var.action`, byFirst)), followed},
-		"only denied":                        {withTags + first + last(trustHCL(onlyAssume, byFirst), strings.Replace(trustHCL(`"sts:TagSession"`, byFirst), "Allow", "Deny", 1)), stopped},
-		"trusts the account":                 {withTags + roleHCL("first", "sts:AssumeRole", trustHCL(assumeAndTag, podsOfEKS)) + last(trustHCL(onlyAssume, accountRoot)), stopped},
-		"tags stay for the whole way":        {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(assumeAndTag, byFirst)) + last(trustHCL(onlyAssume, bySecond)), stopped},
-		"whole way allows tags":              {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(assumeAndTag, byFirst)) + last(trustHCL(assumeAndTag, bySecond)), followed},
-		"role between does not allow them":   {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(onlyAssume, byFirst)) + last(trustHCL(assumeAndTag, bySecond)), stopped},
-		"IRSA":                               {roleHCL("first", "s3:GetObject", trustHCL(`"sts:AssumeRoleWithWebIdentity"`, serviceOfIRSA)) + untagged, followed},
-		"Pod Identity and IRSA":              {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(`"sts:AssumeRoleWithWebIdentity"`, serviceOfIRSA)) + untagged, followed},
-		"Pod Identity and EC2":               {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, `{ Service = ["pods.eks.amazonaws.com", "ec2.amazonaws.com"] }`)) + untagged, followed},
-		"Pod Identity and a computed one":    {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(onlyAssume, "{ Service = var.service }")) + untagged, followed},
-		"Pod Identity and CI":                {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(onlyAssume, `{ Service = "codebuild.amazonaws.com" }`)) + untagged, stopped},
-		"first role does not allow tags":     {withTags + roleHCL("first", "s3:GetObject", trustHCL(onlyAssume, podsOfEKS)) + untagged, followed},
-		"tags turned off":                    {turnedOff("true") + first + untagged, followed},
-		"tags perhaps turned off":            {turnedOff("var.no_tags") + first + untagged, followed},
-		"tags turned on":                     {turnedOff("false") + first + untagged, stopped},
-		"one association of two without":     {withTags + strings.Replace(turnedOff("true"), `"first"`, `"other"`, 1) + first + untagged, followed},
-		"association is not in the files":    {first + untagged, warned},
-		"and the role has no power":          {first + roleHCL("last", "s3:GetObject", trustHCL(onlyAssume, byFirst)), stopped},
-		"and a role after it has":            {first + roleHCL("second", "s3:GetObject", trustHCL(onlyAssume, byFirst)) + last(trustHCL(onlyAssume, bySecond)), warned},
-		"and the trust policy requires tags": {strings.Replace(first, "{ Effect", `{ Condition = { StringEquals = { "aws:RequestTag/kubernetes-namespace" = "a", "aws:RequestTag/eks-cluster-name" = "c" } }, Effect`, 1) + untagged, stopped},
+		"no sts:TagSession":                   {withTags + first + untagged, stopped},
+		"sts:TagSession":                      {withTags + first + last(trustHCL(assumeAndTag, byFirst)), followed},
+		"by wildcard":                         {withTags + first + last(trustHCL(`"sts:*"`, byFirst)), followed},
+		"everything":                          {withTags + first + last(trustHCL(`"*"`, byFirst)), followed},
+		"in another statement":                {withTags + first + last(trustHCL(onlyAssume, byFirst), trustHCL(`"sts:TagSession"`, byFirst)), followed},
+		"with an unknown condition":           {withTags + first + last(trustHCL(onlyAssume, byFirst), strings.Replace(trustHCL(`"sts:TagSession"`, byFirst), "{", "{ Condition = var.c,", 1)), followed},
+		"action is computed":                  {withTags + first + last(trustHCL(onlyAssume, byFirst), trustHCL(`var.action`, byFirst)), followed},
+		"only denied":                         {withTags + first + last(trustHCL(onlyAssume, byFirst), strings.Replace(trustHCL(`"sts:TagSession"`, byFirst), "Allow", "Deny", 1)), stopped},
+		"trusts the account":                  {withTags + roleHCL("first", "sts:AssumeRole", trustHCL(assumeAndTag, podsOfEKS)) + last(trustHCL(onlyAssume, accountRoot)), stopped},
+		"tags stay for the whole way":         {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(assumeAndTag, byFirst)) + last(trustHCL(onlyAssume, bySecond)), stopped},
+		"whole way allows tags":               {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(assumeAndTag, byFirst)) + last(trustHCL(assumeAndTag, bySecond)), followed},
+		"role between does not allow them":    {withTags + first + roleHCL("second", "s3:GetObject", trustHCL(onlyAssume, byFirst)) + last(trustHCL(assumeAndTag, bySecond)), stopped},
+		"IRSA":                                {roleHCL("first", "s3:GetObject", trustHCL(`"sts:AssumeRoleWithWebIdentity"`, serviceOfIRSA)) + untagged, followed},
+		"Pod Identity and IRSA":               {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(`"sts:AssumeRoleWithWebIdentity"`, serviceOfIRSA)) + untagged, followed},
+		"Pod Identity and EC2":                {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, `{ Service = ["pods.eks.amazonaws.com", "ec2.amazonaws.com"] }`)) + untagged, followed},
+		"Pod Identity and a computed one":     {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(onlyAssume, "{ Service = var.service }")) + untagged, followed},
+		"Pod Identity and CI":                 {withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS), trustHCL(onlyAssume, `{ Service = "codebuild.amazonaws.com" }`)) + untagged, stopped},
+		"first role does not allow tags":      {withTags + roleHCL("first", "s3:GetObject", trustHCL(onlyAssume, podsOfEKS)) + untagged, followed},
+		"tags turned off":                     {turnedOff("true") + first + untagged, followed},
+		"tags perhaps turned off":             {turnedOff("var.no_tags") + first + untagged, followed},
+		"tags turned on":                      {turnedOff("false") + first + untagged, stopped},
+		"one association of two without":      {withTags + strings.Replace(turnedOff("true"), `"first"`, `"other"`, 1) + first + untagged, followed},
+		"none, and its namespace is computed": {withTags + strings.NewReplacer(`"first"`, `"other"`, `"agents"`, "var.namespace").Replace(turnedOff("true")) + first + untagged, followed},
+		"none, and its role is computed":      {withTags + strings.NewReplacer(`"first"`, `"other"`, "aws_iam_role.first.arn", "var.role").Replace(turnedOff("true")) + first + untagged, followed},
+		"association is not in the files":     {first + untagged, warned},
+		"and the role has no power":           {first + roleHCL("last", "s3:GetObject", trustHCL(onlyAssume, byFirst)), stopped},
+		"and a role after it has":             {first + roleHCL("second", "s3:GetObject", trustHCL(onlyAssume, byFirst)) + last(trustHCL(onlyAssume, bySecond)), warned},
+		"and the trust policy requires tags":  {strings.Replace(first, "{ Effect", `{ Condition = { StringEquals = { "aws:RequestTag/kubernetes-namespace" = "a", "aws:RequestTag/eks-cluster-name" = "c" } }, Effect`, 1) + untagged, stopped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": tt.terraform}))
@@ -94,7 +96,7 @@ func TestChecks_FollowASessionWithTagsOnlyWhereTheTrustPolicyAllowsTags(t *testi
 					t.Errorf("%s: followed = %v, want it %s: %q", rule, isFollowed, tt.want, chainSummaries(violations))
 				}
 			}
-			if name == "action is computed" { // has a warning of its own
+			if strings.HasSuffix(name, "computed") { // has a warning of its own
 				return
 			}
 			if tt.want != warned {
@@ -120,15 +122,15 @@ func TestLoad_ReadsFromAPlanWhetherSessionTagsAreTurnedOff(t *testing.T) {
 		{"address": "aws_eks_pod_identity_association.a", "type": "aws_eks_pod_identity_association", "values": {"cluster_name": "c", "namespace": "agents",
 		 "service_account": "agent", "role_arn": "arn:aws:iam::123456789012:role/first"` + association + `}}]}}}`
 	}
-	for association, want := range map[string]int{
-		"":                                0,
-		`, "disable_session_tags": null`:  0,
-		`, "disable_session_tags": false`: 0,
-		`, "disable_session_tags": true`:  1,
+	for association, want := range map[string]struct{ violations, warnings int }{
+		"":                                {0, 1}, // a plan leaves out what is only known after apply
+		`, "disable_session_tags": null`:  {0, 0},
+		`, "disable_session_tags": false`: {0, 0},
+		`, "disable_session_tags": true`:  {1, 0},
 	} {
 		inv := mustLoad(t, writeFiles(t, map[string]string{"plan.json": plan(association)}))
-		if got := Check(inv); len(got) != want || len(inv.Warnings) != 0 {
-			t.Errorf("%q: violations = %q, warnings = %q, want %d and none", association, chainSummaries(got), inv.Warnings, want)
+		if got := Check(inv); len(got) != want.violations || len(inv.Warnings) != want.warnings {
+			t.Errorf("%q: violations = %q, warnings = %q, want %+v", association, chainSummaries(got), inv.Warnings, want)
 		}
 	}
 }

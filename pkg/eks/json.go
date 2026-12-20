@@ -198,12 +198,16 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		}
 		f.attachAll(names, stringList(values["policy_arn"]))
 	case "aws_eks_pod_identity_association":
+		tags := hasTagsByDefault // a plan leaves out what is only known after apply
+		if disabled, isKnown := values["disable_session_tags"]; isKnown {
+			tags = tagsUnless(disabled)
+		}
 		f.associations = append(f.associations, namedAssociation{
 			Association: Association{
 				ClusterName: text("cluster_name"), Namespace: text("namespace"), ServiceAccount: text("service_account"), Source: f.source,
-				MayLackSessionTags: values["disable_session_tags"] != nil && values["disable_session_tags"] != false,
 			},
 			roleName: roleNameOf(text("role_arn")),
+			tags:     tags,
 			label:    f.location() + ": " + address,
 		})
 	default:

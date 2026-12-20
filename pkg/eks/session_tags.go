@@ -15,7 +15,7 @@ type sessionTags int
 const (
 	// mayLackTags: a pod may get the role without the tags, so a missing sts:TagSession stops nothing.
 	mayLackTags sessionTags = iota
-	// hasTagsByDefault: it has them unless an association that is not in the files turns them off.
+	// hasTagsByDefault: it has them unless an association turns them off, and the files do not tell.
 	hasTagsByDefault
 	hasTags
 )
@@ -43,18 +43,28 @@ func (inv *Inventory) sessionTagsOf(role *Role) sessionTags {
 	if _, accepted := classifyTrust(role.Trust); accepted { // it requires them
 		return hasTags
 	}
-	result := hasTagsByDefault
-	for i := range inv.Associations {
-		a := &inv.Associations[i]
-		if a.Role == nil || a.Role.Trust != role.Trust { // the parts of a role that mergeRoles made share it
-			continue
-		}
-		if a.MayLackSessionTags {
-			return mayLackTags
-		}
-		result = hasTags
+	if tags, isKnown := inv.tags[role.Trust]; isKnown {
+		return tags
 	}
-	return result
+	return hasTagsByDefault
+}
+
+// tagsUnless returns the session tags of an association with this value of disable_session_tags.
+func tagsUnless(disabled any) sessionTags {
+	if disabled == nil || disabled == false {
+		return hasTags
+	}
+	return mayLackTags
+}
+
+// noteTags records an association of the roles. The one that says least about the tags counts. The parts of a role that
+// mergeRoles made have the same trust policy.
+func (inv *Inventory) noteTags(tags sessionTags, roles []*Role) {
+	for _, role := range roles {
+		if noted, isNoted := inv.tags[role.Trust]; !isNoted || tags < noted {
+			inv.tags[role.Trust] = tags
+		}
+	}
 }
 
 // admitsTags reports whether the trust policy of the role may allow sts:TagSession, for whomever.
@@ -64,8 +74,8 @@ func (r *Role) admitsTags() bool {
 	})
 }
 
-// warnUntagged names the roles with power that a pod gets only if an association turns the session tags off, when there
-// is no association in the files that tells.
+// warnUntagged names the roles with power that a pod gets only if an association turns the session tags off, when the
+// files do not tell.
 func (inv *Inventory) warnUntagged(graph *roleGraph, reached map[*Role]bool, isPowerful func(*Role) bool) {
 	origins := slices.DeleteFunc(graph.origins(), func(role *Role) bool { return graph.tags[role] != hasTagsByDefault })
 	graph.walk(origins, false, func(role *Role, via func() []*Role) {
@@ -73,7 +83,7 @@ func (inv *Inventory) warnUntagged(graph *roleGraph, reached map[*Role]bool, isP
 			return
 		}
 		origin := via()[0]
-		inv.warnf("%s:%d: role %q can be reached from role %q if a Pod Identity association of that role turns the session tags off; --iam-dir has no association of it, so this is not followed",
+		inv.warnf("%s:%d: role %q can be reached from role %q if a Pod Identity association of that role turns the session tags off, which the files do not tell; not followed",
 			role.Source.File, role.Source.Line, cmp.Or(role.Name, role.Address), cmp.Or(origin.Name, origin.Address))
 	})
 }

@@ -16,7 +16,7 @@ const maxFileSize = 20 << 20
 // under dir. Nothing is executed and nothing outside dir is read; what cannot be resolved statically is named in
 // Inventory.Warnings. Every directory is a scope of its own: names and addresses resolve only within it.
 func Load(dir string) (*Inventory, error) {
-	inv := &Inventory{Managed: map[string][]*Document{}}
+	inv := &Inventory{Managed: map[string][]*Document{}, tags: map[*Document]sessionTags{}}
 	scopes, err := findFiles(dir, inv)
 	if err != nil {
 		return nil, err
@@ -141,6 +141,7 @@ type attachment struct {
 type namedAssociation struct {
 	Association
 	roleName string
+	tags     sessionTags
 	label    string // for warnings
 }
 
@@ -203,13 +204,17 @@ func (s *scope) mergeRoles() {
 
 func (s *scope) linkAssociations() {
 	for _, a := range s.associations {
-		if a.Namespace == "" || a.ServiceAccount == "" {
-			s.inv.warnf("%s: namespace or service_account is not statically resolvable; association ignored", a.label)
-			continue
-		}
 		roles := rolesNamed(s.roles, a.roleName)
 		if a.Role != nil {
 			roles = []*Role{a.Role}
+		}
+		s.inv.noteTags(a.tags, roles)
+		if a.Role == nil && a.roleName == "" && a.tags != hasTags {
+			s.inv.noteTags(a.tags, s.roles) // it could be of any
+		}
+		if a.Namespace == "" || a.ServiceAccount == "" {
+			s.inv.warnf("%s: namespace or service_account is not statically resolvable; association ignored", a.label)
+			continue
 		}
 		if len(roles) == 0 {
 			s.inv.warnf("%s: role_arn does not name a role of this directory; association ignored", a.label)

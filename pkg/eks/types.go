@@ -65,7 +65,6 @@ type Role struct {
 type Association struct {
 	ClusterName, Namespace, ServiceAccount string
 	Role                                   *Role
-	MayLackSessionTags                     bool // it turns the session tags off, or that is not statically known
 	Source                                 Source
 }
 
@@ -76,6 +75,8 @@ type Inventory struct {
 	Managed      map[string][]*Document // the customer managed policies of JSON files, by ARN
 	Associations []Association
 	Warnings     []string
+
+	tags map[*Document]sessionTags // what the associations of a role, by its trust policy, say about its sessions
 }
 
 // Violation is one Allow statement that Check or CheckAdmin reports. The comments on Actions, Missing and Trust are about
