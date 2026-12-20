@@ -142,11 +142,13 @@ roles = {e["iam"]["role"] for f in json.load(sys.stdin)["findings"] if f["ruleId
 print("\n".join(sorted(r.removeprefix(prefix) for r in roles)))' "$name" <"$1"
 }
 
-# audit <label> <directory of the IAM files> audits the live cluster with them.
+# audit <label> <directory of the IAM files> audits every namespace of the live cluster with them: a role that a
+# Pod Identity association links to a ServiceAccount is reported for that ServiceAccount, not for the namespace of the
+# kubeconfig.
 audit() {
   local code=0
   docker run --rm --user "$(id -u)" -v "$root":/src:ro -v "$out/kubeconfig":/kubeconfig:ro -e KUBECONFIG=/kubeconfig -w /src "$python_image" \
-    bin/kubectl-agentguard-linux audit --all-subjects --iam-dir "$2" -o json >"$out/$1.json" 2>"$out/$1.stderr" || code=$?
+    bin/kubectl-agentguard-linux audit -A --all-subjects --iam-dir "$2" -o json >"$out/$1.json" 2>"$out/$1.stderr" || code=$?
   [[ "$code" == 0 || "$code" == 2 ]] || { cat "$out/$1.stderr" >&2; fail "audit with $1: exit code $code"; }
   reported "$out/$1.json" >"$out/$1.roles"
 }
@@ -224,6 +226,19 @@ destroy() {
   echo "ok    nothing is left in the account"
 }
 
+# cleanup destroys whatever the run created. Each attempt is a process of its own, in which a failing step stops it,
+# with new credentials. A signal, which would interrupt Terraform, does not stop it: a later attempt starts again.
+cleanup() {
+  trap '' INT TERM
+  local attempt
+  for attempt in 1 2 3; do
+    "$here/run.sh" destroy && return
+    echo "FAIL  destroy, attempt $attempt of 3" >&2
+  done
+  echo "FAIL  DESTROY FAILED: the cluster may still cost money; run $0 destroy" >&2
+  exit 1
+}
+
 case "${1:-}" in
 plan)
   prepare
@@ -239,8 +254,7 @@ test)
   ;;
 all)
   prepare
-  # A process of its own, in which a failing step stops it, with new credentials.
-  trap '"$here/run.sh" destroy || { echo "FAIL  DESTROY FAILED: the cluster may still cost money; run $0 destroy" >&2; exit 1; }' EXIT
+  trap cleanup EXIT
   trap 'exit 130' INT TERM
   apply
   test_cluster
