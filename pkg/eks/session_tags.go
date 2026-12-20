@@ -67,11 +67,22 @@ func (inv *Inventory) noteTags(tags sessionTags, roles []*Role) {
 	}
 }
 
-// admitsTags reports whether the trust policy of the role may allow sts:TagSession, for whomever.
+// admitsTags reports whether the trust policy of the role may allow sts:TagSession to the session of a role. Which role a
+// statement names is not compared.
 func (r *Role) admitsTags() bool {
 	return r.Trust == nil || r.Trust.Incomplete || slices.ContainsFunc(r.Trust.Statements, func(s Statement) bool {
-		return s.Effect == "Allow" && (covers(&s, tagSession) || countUnknown(s.Actions) > 0)
+		return s.Effect == "Allow" && !trustsOnlyServices(&s) && (covers(&s, tagSession) || countUnknown(s.Actions) > 0)
 	})
+}
+
+// trustsOnlyServices reports whether no role can be meant by the principals of the statement, as far as they are known.
+func trustsOnlyServices(s *Statement) bool {
+	for principalType := range s.Principals {
+		if principalType != "Service" && principalType != "Federated" && principalType != "CanonicalUser" {
+			return false
+		}
+	}
+	return len(s.Principals) > 0 // else NotPrincipal
 }
 
 // warnUntagged names the roles with power that a pod gets only if an association turns the session tags off, when the
