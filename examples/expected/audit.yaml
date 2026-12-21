@@ -143,6 +143,51 @@ findings:
   title: Container injection into running pods
 - evidence:
   - apiGroups:
+    - apps
+    binding:
+      kind: RoleBinding
+      name: ag010-deploy-anything
+      namespace: agents
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 274
+    resources:
+    - deployments
+    role:
+      kind: Role
+      name: ag010-deploy-anything
+      namespace: agents
+    scope: agents
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 264
+    summary: create, patch on deployments (API group apps) in namespace agents, through
+      RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything
+    verbs:
+    - create
+    - patch
+  message: 'can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get
+    its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group
+    apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to
+    Role/agents/ag010-deploy-anything'
+  rationale: The subject can create or change pods, Deployments, Jobs or other workloads
+    where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject
+    does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected
+    or buggy agent can start one as that account and use its permissions in Kubernetes
+    and AWS. The finding takes the severity of the highest finding it reaches.
+  remediation: Run the agent's workloads in a namespace without privileged ServiceAccounts,
+    or reduce the permissions of the ServiceAccounts that the finding names. An admission
+    policy that restricts serviceAccountName also closes the path, but the audit does
+    not read admission policies.
+  ruleId: AG010
+  severity: CRITICAL
+  subject:
+    kind: ServiceAccount
+    name: deploy-agent
+    namespace: agents
+  title: Creating pods or workloads gives the power of a more privileged ServiceAccount
+- evidence:
+  - apiGroups:
     - rbac.authorization.k8s.io
     binding:
       kind: ClusterRoleBinding
@@ -284,6 +329,44 @@ findings:
     name: ops-agent
     namespace: agents
   title: Wildcard permissions or cluster-admin
+- evidence:
+  - apiGroups:
+    - '*'
+    binding:
+      kind: ClusterRoleBinding
+      name: ag003-cluster-admin
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 148
+    resources:
+    - '*'
+    role:
+      kind: ClusterRole
+      name: cluster-admin
+    scope: '*'
+    summary: '* on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin
+      to ClusterRole/cluster-admin'
+    verbs:
+    - '*'
+  message: 'can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get
+    its AG009 (and 2 more ServiceAccounts): * on * (API group *) cluster-wide, through
+    ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin'
+  rationale: The subject can create or change pods, Deployments, Jobs or other workloads
+    where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject
+    does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected
+    or buggy agent can start one as that account and use its permissions in Kubernetes
+    and AWS. The finding takes the severity of the highest finding it reaches.
+  remediation: Run the agent's workloads in a namespace without privileged ServiceAccounts,
+    or reduce the permissions of the ServiceAccounts that the finding names. An admission
+    policy that restricts serviceAccountName also closes the path, but the audit does
+    not read admission policies.
+  ruleId: AG010
+  severity: CRITICAL
+  subject:
+    kind: ServiceAccount
+    name: ops-agent
+    namespace: agents
+  title: Creating pods or workloads gives the power of a more privileged ServiceAccount
 - evidence:
   - iam:
       actions:
@@ -536,20 +619,26 @@ subjects:
   findings: 1
   subject:
     kind: ServiceAccount
-    name: gitops-bot
+    name: deploy-agent
     namespace: agents
 - blastRadius: CRITICAL
   findings: 1
+  subject:
+    kind: ServiceAccount
+    name: gitops-bot
+    namespace: agents
+- blastRadius: CRITICAL
+  findings: 2
   subject:
     kind: ServiceAccount
     name: ops-agent
     namespace: agents
 summary:
   findings:
-    critical: 5
+    critical: 7
     high: 4
     low: 0
     medium: 1
   skipped: 0
-  subjects: 8
+  subjects: 9
 warnings: []

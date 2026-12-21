@@ -6,7 +6,7 @@ Audit Kubernetes RBAC and EKS IAM for what a prompt-injected or buggy AI agent c
 
 What it is:
 
-- A static audit of declared permissions, with nine rules (AG001-AG009).
+- A static audit of declared permissions, with ten rules (AG001-AG010).
 - Read-only. Against a cluster it sends `list` requests and nothing else, and it never reads Secrets.
 - One binary that runs as a `kubectl` plugin, on its own, or as a GitHub Action.
 
@@ -66,12 +66,14 @@ SEVERITY  RULE   SUBJECT                                         SCOPE   FINDING
 CRITICAL  AG009  ServiceAccount/agents/ag009-aws-admin-agent     -       can assume IAM role ag009-aws-admin-agent: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)
 CRITICAL  AG002  ServiceAccount/agents/ai-agent                  agents  can use pods/exec and read Secrets: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods
 [...]
+CRITICAL  AG010  ServiceAccount/agents/deploy-agent              agents  can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything
+[...]
 HIGH      AG007  ServiceAccount/agents/ag007-pod-identity-agent  -       can assume IAM role ag007-pod-identity-agent: policy aws_iam_role_policy.ag007_pod_identity (statement ProvisionAgents) allows eks:CreatePodIdentityAssociation, iam:PassRole without a condition on eks-cluster-name, kubernetes-namespace (role trust policy: pod-identity)
 HIGH      AG005  ServiceAccount/agents/ai-agent                  agents  can read Secrets without a name restriction: get, list on secrets in namespace agents, through RoleBinding/agents/ag005-read-every-secret to Role/agents/ag005-read-every-secret
 [...]
 MEDIUM    AG008  ServiceAccount/agents/ai-agent                  -       its token is mounted into Deployment/agents/ag008-mounts-the-token, which gives it the permissions behind AG002, AG005; whether a workload uses the token cannot be determined statically
 
-10 findings (5 critical, 4 high, 1 medium, 0 low) in 8 of 8 audited subjects; 0 subjects skipped
+12 findings (7 critical, 4 high, 1 medium, 0 low) in 9 of 9 audited subjects; 0 subjects skipped
 ```
 
 The exit code is 2, because there are findings. The same agent with only what it needs passes with exit code 0:
@@ -202,7 +204,7 @@ A warning means that the tool could not resolve something: a role that is not in
 
 - `table`: for people. Warnings go to standard error.
 - `json`, `yaml`: the whole report, with the evidence behind every finding, the subjects and the warnings in the document. `schemaVersion` is `v1`.
-- `sarif`: SARIF 2.1.0. AG001-AG006 point at the file and line of the role, or of the binding when the role is a built-in one, AG007 and AG009 at the IAM policy, and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
+- `sarif`: SARIF 2.1.0. AG001-AG006 and AG010 point at the file and line of the role, or of the binding when the role is a built-in one, AG007 and AG009 at the IAM policy, and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
 
 ## Live and offline mode
 
@@ -270,14 +272,24 @@ The rules look at what the subject is granted directly and through the groups th
 | AG007 | HIGH | Needs `--iam-dir`. An IAM statement that allows `iam:PassRole` or `eks:CreatePodIdentityAssociation` without conditions on both the EKS cluster and the Kubernetes namespace. |
 | AG008 | MEDIUM | A workload that gets the token of a ServiceAccount with its own AG001-AG006 finding: the pod sets `automountServiceAccountToken: true`, or leaves it unset and the ServiceAccount does not set it to `false`, or it mounts a token for the API server through a projected volume. The tool cannot tell whether the workload uses the token. |
 | AG009 | CRITICAL | Needs `--iam-dir`. An IAM statement that makes the holder of a role an administrator of AWS or of an EKS cluster, or lets it become one, whatever the trust policy of the role says. See [below](#ag009-what-counts-as-administrator-access). |
+| AG010 | HIGH or CRITICAL | `create`, `patch` or `update` on pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs or ReplicationControllers, where another ServiceAccount has an AG001-AG007 or AG009 finding that the subject lacks. A pod can run as any ServiceAccount of its namespace, so the subject can get that power. The severity is that of the highest finding reached. See [below](#ag010-what-counts-as-more-power). |
 
-A grant of all verbs on all resources in all API groups is reported by AG003 only, not by every rule it would match.
+A grant of all verbs on all resources in all API groups is reported by AG003, not by every rule it would match. AG010 is the exception: such a grant can still run pods as a ServiceAccount with an IAM role.
 
 Some details that are easy to miss:
 
 - AG004 flags every `bind`, also one limited by `resourceNames`. The named role can be as powerful as `cluster-admin`; the evidence names it.
 - AG007 leaves out roles that a pod cannot get by their trust policy, and roles whose trust policy is pinned. Such a role can still have AG009: the trust policy limits who gets the role, not what a hijacked agent does with it.
 - AG008 also covers the `default` ServiceAccount.
+
+### AG010: what counts as more power
+
+Creating pods is not a finding by itself, because most automation needs it. AG010 fires only when it gains the subject something. For each ServiceAccount in a namespace where the subject can create or change pods or workloads (every namespace for a cluster-wide grant), the tool takes its AG001-AG007 and AG009 findings, inherited ones included, and asks for each whether the subject already has the same rule in the same place:
+
+- For AG001-AG006 the place is the namespace, and a finding of the same rule cluster-wide covers it. Full control (`*` on `*`) of a namespace or of the cluster covers every one of them there.
+- For AG007 and AG009 the place is the IAM role. Only having the same role covers it, so cluster-admin still gains a ServiceAccount's AWS role.
+
+The finding names the ServiceAccount with the highest gain first, with the rules it would get, and counts the others. It looks one step ahead: what a reached ServiceAccount could reach in turn is not counted.
 
 ### AG006: names that look like a database
 
@@ -447,7 +459,7 @@ A clean result means that no rule fired on what the tool could read. It does not
 General:
 
 - There is no runtime data. The tool cannot tell which permissions a workload uses, whether it uses its token, or whether a cluster is production.
-- **Creating pods is not a finding.** Whoever can create pods, or create or change Deployments, Jobs and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. No rule flags that on its own, because most automation needs it. `explain` shows it as the escalation path `run-as`, and `suggest` mentions it.
+- **Creating pods is a finding only when it gains more power** (AG010). Whoever can create pods, or create or change Deployments, Jobs and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. AG010 flags the first only for ServiceAccounts that have findings the subject lacks, and does not flag the Secrets at all, because nearly every subject that creates pods could mount them. `explain` shows every such grant as the escalation path `run-as`. AG010 reaches only the ServiceAccounts the audit knows of: those that the manifests define or that bindings, workloads or Pod Identity associations name, and in a live audit without `-A` only those of the namespace. A binding to a ServiceAccount that no longer exists still counts. It does not read admission policies that restrict `serviceAccountName`, so it can fire where admission would refuse the pod.
 - Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe.
   - Ways to more permissions: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), `pods/proxy`, `nodes/proxy`, certificate signing, writing ConfigMaps (in EKS clusters that use it, `aws-auth` maps IAM roles to groups such as `system:masters`), creating PersistentVolumes (a `hostPath` volume reaches the files of a node), changing nodes and namespaces (their labels steer scheduling and Pod Security admission), APIServices, and writes to ValidatingAdmissionPolicy and MutatingAdmissionPolicy.
   - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.

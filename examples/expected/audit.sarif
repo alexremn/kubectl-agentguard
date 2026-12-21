@@ -215,6 +215,29 @@
                   "kubernetes"
                 ]
               }
+            },
+            {
+              "id": "AG010",
+              "name": "CreatingPodsOrWorkloadsGivesThePowerOfAMorePrivilegedServiceAccount",
+              "shortDescription": {
+                "text": "Creating pods or workloads gives the power of a more privileged ServiceAccount"
+              },
+              "fullDescription": {
+                "text": "The subject can create or change pods, Deployments, Jobs or other workloads where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. The finding takes the severity of the highest finding it reaches."
+              },
+              "help": {
+                "text": "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "security",
+                  "kubernetes"
+                ]
+              }
             }
           ]
         }
@@ -374,6 +397,54 @@
           }
         },
         {
+          "ruleId": "AG010",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/deploy-agent: can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 264
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/deploy-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 274
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v2": "7ebfc6734abbe592283c279ee322909d0c5f5a3775dea202fb9314401958a9e2",
+            "primaryLocationLineHash": "7ebfc6734abbe592283c279ee322909d0c5f5a3775dea202fb9314401958a9e2:1"
+          },
+          "properties": {
+            "severity": "CRITICAL",
+            "subject": "ServiceAccount/agents/deploy-agent"
+          }
+        },
+        {
           "ruleId": "AG004",
           "ruleIndex": 3,
           "level": "error",
@@ -450,6 +521,41 @@
           "partialFingerprints": {
             "agentguard/v2": "beeedf3e417a6a02bd1a1966965707fc6c27724231a02b85ba276a6d6a33f82e",
             "primaryLocationLineHash": "beeedf3e417a6a02bd1a1966965707fc6c27724231a02b85ba276a6d6a33f82e:1"
+          },
+          "properties": {
+            "severity": "CRITICAL",
+            "subject": "ServiceAccount/agents/ops-agent"
+          }
+        },
+        {
+          "ruleId": "AG010",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/ops-agent: can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 2 more ServiceAccounts): * on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 148
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/ops-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v2": "2a4fe6875b5da4f42e3ff628a242ac6700b766dafbd9811d32d99b23abb8e0e5",
+            "primaryLocationLineHash": "2a4fe6875b5da4f42e3ff628a242ac6700b766dafbd9811d32d99b23abb8e0e5:1"
           },
           "properties": {
             "severity": "CRITICAL",

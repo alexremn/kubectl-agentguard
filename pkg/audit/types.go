@@ -1,4 +1,4 @@
-// Package audit resolves RBAC grants, evaluates the AG001-AG009 rules against them, and explains or narrows
+// Package audit resolves RBAC grants, evaluates the AG001-AG010 rules against them, and explains or narrows
 // the permissions of one subject.
 package audit
 
@@ -134,7 +134,7 @@ type Rule struct {
 	Title, Rationale, Remediation string
 }
 
-// Rules returns the detection rules, AG001 to AG009 in order.
+// Rules returns the detection rules, AG001 to AG010 in order.
 func Rules() []Rule {
 	return []Rule{
 		{
@@ -208,6 +208,15 @@ func Rules() []Rule {
 				"A trust policy that names one ServiceAccount does not help: it limits who gets the role, not what a prompt-injected or buggy agent does with it.",
 			Remediation: "Replace the policy with one that lists the actions and resources the agent needs. " +
 				"If it must manage IAM, name the roles, users or policies in Resource, and never its own role, or require a permissions boundary with a condition on iam:PermissionsBoundary.",
+		},
+		{
+			ID: "AG010", Severity: SeverityHigh,
+			Title: "Creating pods or workloads gives the power of a more privileged ServiceAccount",
+			Rationale: "The subject can create or change pods, Deployments, Jobs or other workloads where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. " +
+				"A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. " +
+				"The finding takes the severity of the highest finding it reaches.",
+			Remediation: "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. " +
+				"An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies.",
 		},
 	}
 }

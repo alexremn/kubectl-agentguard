@@ -5,10 +5,10 @@
   "failOn": "LOW",
   "failed": true,
   "summary": {
-    "subjects": 8,
+    "subjects": 9,
     "skipped": 0,
     "findings": {
-      "critical": 5,
+      "critical": 7,
       "high": 4,
       "medium": 1,
       "low": 0
@@ -73,6 +73,15 @@
       "subject": {
         "kind": "ServiceAccount",
         "namespace": "agents",
+        "name": "deploy-agent"
+      },
+      "blastRadius": "CRITICAL",
+      "findings": 1
+    },
+    {
+      "subject": {
+        "kind": "ServiceAccount",
+        "namespace": "agents",
         "name": "gitops-bot"
       },
       "blastRadius": "CRITICAL",
@@ -85,7 +94,7 @@
         "name": "ops-agent"
       },
       "blastRadius": "CRITICAL",
-      "findings": 1
+      "findings": 2
     }
   ],
   "findings": [
@@ -249,6 +258,53 @@
       ]
     },
     {
+      "ruleId": "AG010",
+      "severity": "CRITICAL",
+      "title": "Creating pods or workloads gives the power of a more privileged ServiceAccount",
+      "subject": {
+        "kind": "ServiceAccount",
+        "namespace": "agents",
+        "name": "deploy-agent"
+      },
+      "message": "can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything",
+      "rationale": "The subject can create or change pods, Deployments, Jobs or other workloads where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. The finding takes the severity of the highest finding it reaches.",
+      "remediation": "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies.",
+      "evidence": [
+        {
+          "summary": "create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything",
+          "binding": {
+            "kind": "RoleBinding",
+            "namespace": "agents",
+            "name": "ag010-deploy-anything"
+          },
+          "role": {
+            "kind": "Role",
+            "namespace": "agents",
+            "name": "ag010-deploy-anything"
+          },
+          "scope": "agents",
+          "apiGroups": [
+            "apps"
+          ],
+          "resources": [
+            "deployments"
+          ],
+          "verbs": [
+            "create",
+            "patch"
+          ],
+          "source": {
+            "file": "examples/vulnerable-agent.yaml",
+            "line": 264
+          },
+          "bindingSource": {
+            "file": "examples/vulnerable-agent.yaml",
+            "line": 274
+          }
+        }
+      ]
+    },
+    {
       "ruleId": "AG004",
       "severity": "CRITICAL",
       "title": "RBAC privilege escalation or admission webhook control",
@@ -397,6 +453,46 @@
       "evidence": [
         {
           "summary": "bound to cluster-admin: * on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin",
+          "binding": {
+            "kind": "ClusterRoleBinding",
+            "name": "ag003-cluster-admin"
+          },
+          "role": {
+            "kind": "ClusterRole",
+            "name": "cluster-admin"
+          },
+          "scope": "*",
+          "apiGroups": [
+            "*"
+          ],
+          "resources": [
+            "*"
+          ],
+          "verbs": [
+            "*"
+          ],
+          "bindingSource": {
+            "file": "examples/vulnerable-agent.yaml",
+            "line": 148
+          }
+        }
+      ]
+    },
+    {
+      "ruleId": "AG010",
+      "severity": "CRITICAL",
+      "title": "Creating pods or workloads gives the power of a more privileged ServiceAccount",
+      "subject": {
+        "kind": "ServiceAccount",
+        "namespace": "agents",
+        "name": "ops-agent"
+      },
+      "message": "can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 2 more ServiceAccounts): * on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin",
+      "rationale": "The subject can create or change pods, Deployments, Jobs or other workloads where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. The finding takes the severity of the highest finding it reaches.",
+      "remediation": "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies.",
+      "evidence": [
+        {
+          "summary": "* on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin",
           "binding": {
             "kind": "ClusterRoleBinding",
             "name": "ag003-cluster-admin"

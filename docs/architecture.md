@@ -14,7 +14,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
                             |
         grants, workloads and IAM violations of each subject
                             |
-             rules AG001-AG009, escalation paths
+             rules AG001-AG010, escalation paths
               /             |              \
         audit.Report  audit.Explanation  audit.Suggestion
               \             |              /
@@ -62,7 +62,7 @@ The resolver turns a `Snapshot` into grants: one rule of one role, held by one s
 
 ## Rules, findings and blast radius
 
-AG001-AG006 are functions over the grants of a subject (`rule_ag00*.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has an AG001-AG006 finding of its own.
+AG001-AG006 are functions over the grants of a subject (`rule_ag00*.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has an AG001-AG006 finding of its own. AG010 (`rule_ag010.go`) takes the grants of the `run-as` path and compares the findings of the ServiceAccounts in their scope with the subject's own, by rule and place. An index per scope builds that comparison once; the work per subject then grows with the accounts that offer it something new.
 
 A subject has at most one finding per rule, with all the evidence in it. A finding that rests on one broad group alone is reported on the group, if the group is audited too.
 

@@ -194,8 +194,9 @@ func TestResolver_OfflineARedefinedBuiltInRoleKeepsItsDefaultRules(t *testing.T)
 	if got := ruleIDs(report.Findings, agent); !slices.Equal(got, []string{"AG003"}) {
 		t.Errorf("rules for the redefined cluster-admin = %v, want AG003", got)
 	}
-	if got := ruleIDs(report.Findings, user("editor")); !slices.Equal(got, []string{"AG002", "AG004", "AG005", "AG006"}) {
-		t.Errorf("rules for the redefined edit = %v, want AG002, AG004, AG005 and AG006", got)
+	// AG010: edit creates pods cluster-wide, so it can run them as the cluster-admin agent.
+	if got := ruleIDs(report.Findings, user("editor")); !slices.Equal(got, []string{"AG002", "AG004", "AG010", "AG005", "AG006"}) {
+		t.Errorf("rules for the redefined edit = %v, want AG002, AG004, AG010, AG005 and AG006", got)
 	}
 	viewer := held(t, snap, user("viewer"))
 	if !slices.Contains(viewer, "* ClusterRoleBinding/viewers ClusterRole/view: widgets get") ||

@@ -96,24 +96,15 @@ func (r *resolver) iamCandidates(iam *eks.Inventory, opts Options, selected []Su
 type assessment struct {
 	subject     Subject
 	rbac        []Finding // AG001 to AG006
+	runAs       []Finding // AG010
 	iam         []Finding // AG007 and AG009
 	paths       []EscalationPath
 	blastRadius Severity
 }
 
 func (r *resolver) assess(subject Subject) assessment {
-	grants := r.grants(subject)
-	a := assessment{subject: subject, paths: escalationPaths(grants)}
-	rbac := evaluateRBAC(subject, grants)
-	for i := range rbac {
-		a.rbac = append(a.rbac, rbac[i].Finding)
-	}
-	if violations := r.iam[subject]; len(violations) > 0 {
-		a.iam = append(a.iam, iamFinding(subject, violations))
-	}
-	if violations := r.admin[subject]; len(violations) > 0 {
-		a.iam = append(a.iam, adminFinding(subject, violations))
-	}
+	grants, own := r.grants(subject), r.powersOf(subject)
+	a := assessment{subject: subject, rbac: own.rbac, runAs: r.runAsFinding(subject, grants, own), iam: own.iam, paths: escalationPaths(grants)}
 	a.blastRadius = r.blastRadius(slices.Concat(a.rbac, a.iam), a.paths)
 	return a
 }
@@ -143,13 +134,15 @@ func maxSeverity(a, b Severity) Severity {
 	return b
 }
 
-// findings returns AG001 to AG009. A finding that rests on a single group is left to that group when it is in groups.
+// findings returns AG001 to AG010. A finding that rests on a single group is left to that group when it is in groups.
 func (r *resolver) findings(a *assessment, groups []Subject) []Finding {
-	rbac := slices.DeleteFunc(slices.Clone(a.rbac), func(f Finding) bool {
-		return slices.ContainsFunc(groups, func(g Subject) bool { return restsOnGroup(f.Evidence, g) })
-	})
-	out := append([]Finding{}, rbac...)
-	out = append(out, a.iam...)
+	own := func(findings []Finding) []Finding {
+		return slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {
+			return slices.ContainsFunc(groups, func(g Subject) bool { return restsOnGroup(f.Evidence, g) })
+		})
+	}
+	rbac := own(a.rbac)
+	out := append([]Finding{}, slices.Concat(rbac, own(a.runAs), a.iam)...)
 	if f := r.automountFinding(a.subject, rbac); f != nil {
 		out = append(out, *f)
 	}

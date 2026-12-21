@@ -252,3 +252,35 @@ kind: ServiceAccount
 metadata:
   name: ag009-aws-admin-agent
   namespace: agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deploy-agent
+  namespace: agents
+---
+# AG010: a Deployment in this namespace may name any ServiceAccount of it, such as ag009-aws-admin-agent, so an agent
+# that may only create Deployments runs as that account and becomes an AWS administrator.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ag010-deploy-anything
+  namespace: agents
+rules:
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [get, list, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ag010-deploy-anything
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ag010-deploy-anything
+subjects:
+- kind: ServiceAccount
+  name: deploy-agent
+  namespace: agents

@@ -113,8 +113,16 @@ func TestBlastRadius_CountsWhatAnEscalationPathReaches(t *testing.T) {
 			if got := blastRadiusOf(t, report, agent); got != tt.want || explanation.BlastRadius != tt.want {
 				t.Errorf("blast radius in audit = %s, in explain = %s, want %s", got, explanation.BlastRadius, tt.want)
 			}
-			if len(ruleIDs(report.Findings, agent)) != 0 || len(explanation.Findings) != 0 {
-				t.Errorf("a reachable account must not create a finding: %+v", explanation.Findings)
+			// Reaching a HIGH or CRITICAL account is AG010, with that severity; nothing else is a finding.
+			var want []string
+			if tt.want.AtLeast(SeverityHigh) {
+				want = []string{"AG010"}
+			}
+			if got := ruleIDs(report.Findings, agent); !slices.Equal(got, want) || len(explanation.Findings) != len(want) {
+				t.Errorf("findings in audit = %v, in explain = %+v, want %v", got, explanation.Findings, want)
+			}
+			if f := findingOf(report.Findings, "AG010", agent); f != nil && f.Severity != tt.want {
+				t.Errorf("AG010 severity = %s, want %s", f.Severity, tt.want)
 			}
 		})
 	}

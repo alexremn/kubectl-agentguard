@@ -9,7 +9,7 @@ Every item keeps two rules: the tool only reads, and what it cannot judge is a w
 - [x] All AWS managed policies are known by their content, so ordinary EKS Terraform passes `--strict`.
 - [x] Follow `sts:AssumeRole` from a role that a pod can get to the next roles.
 - [x] Report administrative power in AWS, whatever the trust policy of the role says.
-- [ ] A rule for creating pods and workloads, which can mount Secrets and use other ServiceAccounts.
+- [x] A rule for creating pods and workloads that run as a more privileged ServiceAccount (AG010).
 - [ ] Tests against a real EKS cluster with IRSA and Pod Identity.
 
 ## Later: what related tools can do

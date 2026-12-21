@@ -32,18 +32,19 @@ const clusterAdmin = "cluster-admin"
 
 // resolver answers what each subject of a snapshot holds and where it runs.
 type resolver struct {
-	offline    bool
-	subjects   []Subject // the universe, sorted
-	bindings   map[Subject][]*binding
-	accounts   map[Subject][]*corev1.ServiceAccount
-	workloads  map[Subject][]*kube.Workload
-	sources    map[kube.ObjectRef]kube.Source
-	iam        map[Subject][]eks.Violation // what AG007 reports on whom
-	admin      map[Subject][]eks.Violation // what AG009 reports on whom
-	severities map[Subject]Severity        // cache of severityOf
-	highest    map[string]Severity         // cache of highestIn
-	byScope    map[string][]Subject        // the ServiceAccounts of a namespace, and all of them under clusterScope
-	warnings   []string
+	offline   bool
+	subjects  []Subject // the universe, sorted
+	bindings  map[Subject][]*binding
+	accounts  map[Subject][]*corev1.ServiceAccount
+	workloads map[Subject][]*kube.Workload
+	sources   map[kube.ObjectRef]kube.Source
+	iam       map[Subject][]eks.Violation   // what AG007 reports on whom
+	admin     map[Subject][]eks.Violation   // what AG009 reports on whom
+	powers    map[Subject]powers            // cache of powersOf
+	offers    map[string]map[string][]offer // cache of offersIn
+	highest   map[string]Severity           // cache of highestIn
+	byScope   map[string][]Subject          // the ServiceAccounts of a namespace, and all of them under clusterScope
+	warnings  []string
 }
 
 // binding is a RoleBinding or ClusterRoleBinding with the rules of its role.
@@ -64,7 +65,7 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory) (*resolver, error) {
 	r := &resolver{
 		offline:  snap.Offline,
 		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{},
-		sources: snap.Sources, severities: map[Subject]Severity{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
+		sources: snap.Sources, powers: map[Subject]powers{}, offers: map[string]map[string][]offer{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
 	}
 	universe := map[Subject]bool{}
 	for i := range snap.ServiceAccounts {
