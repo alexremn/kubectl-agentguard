@@ -19,6 +19,8 @@ A tag starts the `release` workflow.
    gh workflow disable krew.yml
    gh workflow list --all   # go on when krew is disabled_manually; this can take a moment
    gh release edit v0.1.0 --draft=false
+   sleep 60   # the release event can still start a run seconds after publishing
+   gh run list --workflow krew.yml --limit 1   # a run newer than the publish? cancel it: gh run cancel <id>
    gh workflow enable krew.yml
    ```
 
