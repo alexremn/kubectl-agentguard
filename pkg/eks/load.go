@@ -141,8 +141,12 @@ type attachment struct {
 type namedAssociation struct {
 	Association
 	roleName string
-	tags     sessionTags
-	label    string // for warnings
+	// target_role_arn, when it is set: EKS assumes it from the role, so the trust policy of the target leads there
+	hasTarget  bool
+	targetName string
+	targetRole *Role
+	tags       sessionTags
+	label      string // for warnings
 }
 
 func (s *scope) load(files []string) error {
@@ -203,7 +207,8 @@ func (s *scope) mergeRoles() {
 }
 
 func (s *scope) linkAssociations() {
-	for _, a := range s.associations {
+	for i := range s.associations {
+		a := &s.associations[i]
 		roles := rolesNamed(s.roles, a.roleName)
 		if a.Role != nil {
 			roles = []*Role{a.Role}
@@ -219,9 +224,13 @@ func (s *scope) linkAssociations() {
 		if len(roles) == 0 {
 			s.inv.warnf("%s: role_arn does not name a role of this directory; association ignored", a.label)
 		}
+		if a.hasTarget && a.targetRole == nil && len(rolesNamed(s.roles, a.targetName)) == 0 {
+			s.inv.warnf("%s: target_role_arn is not statically known or not a role of this directory; the target role is not assessed", a.label)
+		}
 		for _, role := range roles {
-			a.Role = role
-			s.inv.Associations = append(s.inv.Associations, a.Association)
+			association := a.Association
+			association.Role = role
+			s.inv.Associations = append(s.inv.Associations, association)
 		}
 	}
 }

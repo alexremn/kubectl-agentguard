@@ -313,7 +313,7 @@ A `policy_arn` that is just `each.key` or `each.value` is resolved when `for_eac
 
 A `Deny` without conditions, on all resources, clears only what the same policy document allows. A `Deny` in another policy of the role does not count, because the files do not prove that the role has it. To clear a finding with a `Deny`, put it into the document that has the `Allow`.
 
-The finding is reported on the ServiceAccounts linked to the role, by a Pod Identity association or the `eks.amazonaws.com/role-arn` annotation. Without such a link it is reported on `IAMRole/...` or `IAMPolicy/...`.
+The finding is reported on the ServiceAccounts linked to the role, by a Pod Identity association or the `eks.amazonaws.com/role-arn` annotation. With a `target_role_arn`, EKS assumes the target from the role of the association, so the trust policy of the target leads there and its findings say `through` that role. A target that is not statically known or not in `--iam-dir` is a warning. Without such a link it is reported on `IAMRole/...` or `IAMPolicy/...`.
 
 `--iam-dir` reads `*.tf`, `*.tofu` and `*.json` files recursively, except in `.git` and `.terraform`. JSON can be a policy document, the output of `aws iam` commands such as `get-account-authorization-details`, or the output of `terraform show -json`. Every directory is a scope of its own: names and addresses resolve only within it. A symbolic link given as `--iam-dir` is refused. Two things to know:
 

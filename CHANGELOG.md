@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- A warning when a Pod Identity association has a `target_role_arn` that is not statically known or not a role of `--iam-dir`. The pod gets the credentials of that role, and before it was left out without a word. With `--strict` the warning makes the exit code 1 where it was 0.
+
 ## 0.2.2 - 2026-12-21
 
 ### Added

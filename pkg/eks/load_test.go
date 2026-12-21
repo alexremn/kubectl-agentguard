@@ -242,6 +242,100 @@ func TestLoad_LinksPodIdentityAssociationsToTheirRoles(t *testing.T) {
 	}
 }
 
+func TestLoad_WarnsAboutATargetRoleOfAnAssociationThatItCannotAssess(t *testing.T) {
+	const roles = `resource "aws_iam_role" "first" {
+  name               = "first"
+  assume_role_policy = "{\"Statement\": []}"
+}
+resource "aws_iam_role" "target" {
+  name               = "target"
+  assume_role_policy = "{\"Statement\": []}"
+}
+`
+	association := func(target string) map[string]string {
+		return map[string]string{"main.tf": roles + `resource "aws_eks_pod_identity_association" "a" {
+  cluster_name    = "prod"
+  namespace       = "agents"
+  service_account = "agent"
+  role_arn        = aws_iam_role.first.arn
+` + target + "\n}\n"}
+	}
+	plan := func(target string) map[string]string {
+		return map[string]string{"plan.json": `{"format_version": "1.2", "planned_values": {"root_module": {"resources": [
+  {"address": "aws_iam_role.first", "type": "aws_iam_role", "values": {"name": "first", "assume_role_policy": "{\"Statement\":[]}"}},
+  {"address": "aws_iam_role.target", "type": "aws_iam_role", "values": {"name": "target", "assume_role_policy": "{\"Statement\":[]}"}},
+  {"address": "aws_eks_pod_identity_association.a", "type": "aws_eks_pod_identity_association",
+   "values": {"cluster_name": "prod", "namespace": "agents", "service_account": "agent", "role_arn": "arn:aws:iam::1:role/first"` + target + `}}
+]}}}`}
+	}
+	const notAssessed = "target_role_arn is not statically known or not a role of this directory; the target role is not assessed"
+	tests := []struct {
+		name    string
+		files   map[string]string
+		warning string
+	}{
+		{"no target", association(""), ""},
+		{"null target", association("target_role_arn = null"), ""},
+		{"target by reference", association("target_role_arn = aws_iam_role.target.arn"), ""},
+		{"target by ARN", association(`target_role_arn = "arn:aws:iam::2:role/target"`), ""},
+		{"target of another directory", association(`target_role_arn = "arn:aws:iam::2:role/other"`), notAssessed},
+		{"target unknown", association("target_role_arn = var.target"), notAssessed},
+		{"plan, no target", plan(`, "target_role_arn": null`), ""},
+		{"plan, target", plan(`, "target_role_arn": "arn:aws:iam::2:role/target"`), ""},
+		{"plan, target of another directory", plan(`, "target_role_arn": "arn:aws:iam::2:role/other"`), notAssessed},
+		{"plan, target known after apply", plan(""), ""}, // made in the same plan, so its trust policy leads to it
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, tt.files))
+
+			var got []string
+			for _, a := range inv.Associations {
+				got = append(got, a.ServiceAccount+" "+a.Role.Name)
+			}
+			if want := []string{"agent first"}; !reflect.DeepEqual(got, want) { // EKS assumes the target from the role
+				t.Errorf("associations = %q, want %q", got, want)
+			}
+			if warnings := strings.Join(inv.Warnings, "\n"); !strings.Contains(warnings, tt.warning) || tt.warning == "" && warnings != "" {
+				t.Errorf("warnings = %q, want %q", warnings, tt.warning)
+			}
+		})
+	}
+}
+
+func TestCheckAdmin_ReachesTheTargetRoleOfAnAssociationThroughItsRole(t *testing.T) {
+	inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": `resource "aws_iam_role" "first" {
+  name               = "first"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"pods.eks.amazonaws.com\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+}
+resource "aws_iam_role" "target" {
+  name               = "target"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::1:role/first\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+}
+resource "aws_iam_role_policy_attachment" "admin" {
+  role       = aws_iam_role.target.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+resource "aws_eks_pod_identity_association" "a" {
+  cluster_name    = "prod"
+  namespace       = "agents"
+  service_account = "agent"
+  role_arn        = aws_iam_role.first.arn
+  target_role_arn = aws_iam_role.target.arn
+}
+`}))
+
+	var got []string
+	for _, v := range CheckAdmin(inv) {
+		for _, role := range v.Via {
+			got = append(got, v.Role.Name+" via "+role.Name)
+		}
+	}
+	if want := []string{"target via first"}; !reflect.DeepEqual(got, want) || inv.Associations[0].Role.Name != "first" {
+		t.Errorf("ways = %q, want %q; warnings %q", got, want, inv.Warnings)
+	}
+}
+
 func TestLoad_AuditsTheKnownActionsOfAPartlyKnownStatement(t *testing.T) {
 	const unknownEntry = "statement 1 (S): 1 of 2 Action entries not statically known; not audited"
 	hcl := func(attributes string) map[string]string {

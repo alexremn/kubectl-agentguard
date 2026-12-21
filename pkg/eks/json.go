@@ -202,13 +202,18 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		if disabled, isKnown := values["disable_session_tags"]; isKnown {
 			tags = tagsUnless(disabled)
 		}
+		target := values["target_role_arn"]
 		f.associations = append(f.associations, namedAssociation{
 			Association: Association{
 				ClusterName: text("cluster_name"), Namespace: text("namespace"), ServiceAccount: text("service_account"), Source: f.source,
 			},
 			roleName: roleNameOf(text("role_arn")),
 			tags:     tags,
-			label:    f.location() + ": " + address,
+			// A plan leaves out a target known only after apply, as do providers older than the attribute. Such a
+			// target is usually made in the same plan, where its trust policy leads to it.
+			hasTarget:  target != nil,
+			targetName: roleNameOf(text("target_role_arn")),
+			label:      f.location() + ": " + address,
 		})
 	default:
 		if slices.Contains(unsupportedKinds, resourceType) {
