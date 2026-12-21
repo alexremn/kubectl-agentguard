@@ -200,7 +200,7 @@ func TestIAMFindingsOutsideTheNamespaceAreNamedInAWarning(t *testing.T) {
 		}},
 		{"other", Options{Namespace: "other"}, []string{"2 ServiceAccounts outside namespace other have" + leftOut + " (first: agents/ai-agent)"}},
 		{"every namespace", Options{}, []string{}},
-		{"by name", Options{Subjects: []Subject{agent}}, []string{}},
+		{"by name", Options{Namespace: "agents", Subjects: []Subject{agent}}, []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -212,6 +212,15 @@ func TestIAMFindingsOutsideTheNamespaceAreNamedInAWarning(t *testing.T) {
 	assertLines(t, auditIAM(t, snap, single, Options{Namespace: "agents"}).Warnings, []string{
 		"1 ServiceAccount outside namespace agents has" + leftOut + " (shop/web)",
 	})
+
+	// A RoleBinding in the namespace makes shop/web a subject of it, with its findings.
+	bound := snapshot(serviceAccount(account("shop", "web"), irsa("arn:aws:iam::123456789012:role/web")), serviceAccount(agent, nil),
+		grantIn("agents", account("shop", "web"), getPods))
+	report := auditIAM(t, bound, iam, Options{Namespace: "agents"})
+	assertLines(t, report.Warnings, []string{"1 ServiceAccount outside namespace agents has" + leftOut + " (other/admin)"})
+	if findingOf(report.Findings, "AG007", account("shop", "web")) == nil {
+		t.Errorf("findings = %+v, want AG007 on shop/web", report.Findings)
+	}
 }
 
 func TestAG007_WarnsWhenIAMWasNotGivenOrDoesNotContainTheRole(t *testing.T) {

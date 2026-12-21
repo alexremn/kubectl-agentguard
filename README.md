@@ -360,7 +360,7 @@ Except with `--subject`, these are always audited too, if any binding names them
 
 `-n NAMESPACE` limits the ServiceAccounts to those of the namespace and those that a RoleBinding in it names. A ServiceAccount of another namespace that gets its power from a ClusterRoleBinding is then not audited. The groups `system:serviceaccounts:<namespace>` are limited in the same way; users and other groups are not.
 
-An IAM role that a Pod Identity association in `--iam-dir` or an `eks.amazonaws.com/role-arn` annotation links to a ServiceAccount is reported for that ServiceAccount, not on its own. If the ServiceAccount is in another namespace, its AG007 and AG009 findings are left out, and a warning says how many ServiceAccounts that affects. A live audit without `-A` or `-n` is limited to the namespace of the kubeconfig in the same way.
+An IAM role that a Pod Identity association in `--iam-dir` or an `eks.amazonaws.com/role-arn` annotation links to a ServiceAccount is reported for that ServiceAccount, not on its own. With `-n`, the AG007 and AG009 findings of a ServiceAccount in another namespace are therefore left out, unless a RoleBinding in the namespace names it, and a warning says how many ServiceAccounts that affects. A live audit without `-A` is limited to the namespace of the kubeconfig in the same way. It lists only the ServiceAccounts of that namespace, so a role that an annotation in another namespace links is reported on its own instead.
 
 A gate should use `--all-subjects`. With the heuristic, a pull request passes by calling its ServiceAccount `web`.
 

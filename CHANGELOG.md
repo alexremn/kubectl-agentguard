@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- A warning when an audit of one namespace leaves out AG007 or AG009 findings of ServiceAccounts in other namespaces. Such a role is reported for its ServiceAccount, not on its own, so before it was left out without a word. This includes a live audit without `-A`, which covers the namespace of the kubeconfig.
+- A warning when an audit of one namespace leaves out AG007 or AG009 findings of ServiceAccounts in other namespaces. Such a role is reported for its ServiceAccount, not on its own, so before it was left out without a word. This includes a live audit without `-A`, which covers the namespace of the kubeconfig. With `--strict` the warning makes the exit code 1 where it was 0.
 
 ## 0.2.0 - 2026-12-20
 
