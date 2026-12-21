@@ -16,7 +16,7 @@ What it is not:
 - It does not block or change anything. `suggest` prints a proposal; you decide whether to apply it.
 - It does not find every dangerous permission, and of IAM it knows only what makes an administrator or hands out roles. Access to data, such as S3, Secrets Manager or RDS, is not assessed. Read [Limits](#limits) before you rely on a clean result.
 
-Status: v0.2.0 is the latest release. [CHANGELOG.md](CHANGELOG.md) says what changed.
+Status: v0.2.1 is the latest release. [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ![audit, explain and suggest on the examples](docs/demo.gif)
 
@@ -389,7 +389,7 @@ jobs:
 
       - name: Audit agent permissions
         id: agentguard
-        uses: alexremn/kubectl-agentguard@v0.2.0
+        uses: alexremn/kubectl-agentguard@v0.2.1
         with:
           paths: |
             manifests
@@ -403,7 +403,7 @@ jobs:
           sarif_file: ${{ steps.agentguard.outputs.sarif-file }}
 ```
 
-Use the latest release in place of `v0.2.0`. Only v0.1.0 has the Action at another path, `alexremn/kubectl-agentguard/action@v0.1.0`. In a private repository, the upload also needs code scanning to be enabled and the permission `actions: read`.
+Use the latest release in place of `v0.2.1`. Only v0.1.0 has the Action at another path, `alexremn/kubectl-agentguard/action@v0.1.0`. In a private repository, the upload also needs code scanning to be enabled and the permission `actions: read`.
 
 ### Inputs
 
