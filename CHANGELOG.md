@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- A warning when an audit of one namespace leaves out AG007 or AG009 findings of ServiceAccounts in other namespaces. Such a role is reported for its ServiceAccount, not on its own, so before it was left out without a word. This includes a live audit without `-A`, which covers the namespace of the kubeconfig.
+
 ## 0.2.0 - 2026-12-20
 
 ### Added

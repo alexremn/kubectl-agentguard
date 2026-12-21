@@ -2,6 +2,7 @@ package audit
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -45,7 +46,7 @@ func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options) (*Report, erro
 		report.Subjects = append(report.Subjects, SubjectResult{Subject: s, BlastRadius: a.blastRadius, Findings: len(findings)})
 	}
 	slices.SortFunc(report.Findings, compareFindings)
-	report.Warnings = r.collectWarnings(snap, iam, warnings, r.iamWarnings(iam, r.iamCandidates(iam, opts, selected)))
+	report.Warnings = r.collectWarnings(snap, iam, warnings, r.iamWarnings(iam, r.iamCandidates(iam, opts, selected)), r.iamOutside(opts))
 	return report, nil
 }
 
@@ -54,6 +55,32 @@ func (r *resolver) unlinkedIAM() []Subject {
 	subjects := slices.Concat(slices.Collect(maps.Keys(r.iam)), slices.Collect(maps.Keys(r.admin)))
 	slices.SortFunc(subjects, compareSubjects)
 	return slices.DeleteFunc(slices.Compact(subjects), func(s Subject) bool { return s.Kind == KindServiceAccount })
+}
+
+// iamOutside warns about the ServiceAccounts outside the audited namespace that AG007 or AG009 reports. Their roles
+// are reported for them alone, so the filter by namespace hides those roles.
+func (r *resolver) iamOutside(opts Options) []string {
+	if opts.Namespace == "" || len(opts.Subjects) > 0 {
+		return nil
+	}
+	inside := r.inNamespace(opts.Namespace)
+	var outside []Subject
+	for _, s := range slices.Concat(slices.Collect(maps.Keys(r.iam)), slices.Collect(maps.Keys(r.admin))) {
+		if s.Kind == KindServiceAccount && !slices.Contains(inside, s) {
+			outside = append(outside, s)
+		}
+	}
+	slices.SortFunc(outside, compareSubjects)
+	outside = slices.Compact(outside)
+	const leftOut = "AG007 or AG009 findings, which this audit leaves out: use -A to see them"
+	switch len(outside) {
+	case 0:
+		return nil
+	case 1:
+		return []string{fmt.Sprintf("1 ServiceAccount outside namespace %s has %s (%s/%s)", opts.Namespace, leftOut, outside[0].Namespace, outside[0].Name)}
+	}
+	return []string{fmt.Sprintf("%d ServiceAccounts outside namespace %s have %s (first: %s/%s)",
+		len(outside), opts.Namespace, leftOut, outside[0].Namespace, outside[0].Name)}
 }
 
 // iamCandidates are the subjects that iamWarnings is about. Without an inventory nobody could be selected for an AG007

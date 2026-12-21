@@ -179,6 +179,41 @@ func TestAG007_RespectsTheNamespaceFilter(t *testing.T) {
 	}
 }
 
+// A role that is linked to a ServiceAccount is reported only for it, so a filter by namespace would hide the role.
+func TestIAMFindingsOutsideTheNamespaceAreNamedInAWarning(t *testing.T) {
+	web := &eks.Role{Name: "web", Policies: []*eks.Document{passRole("p")}}
+	admin := &eks.Role{Name: "admin", Trust: onlyAgent(), Policies: []*eks.Document{adminPolicy("a")}}
+	snap := snapshot(serviceAccount(account("shop", "web"), irsa("arn:aws:iam::123456789012:role/web")), serviceAccount(agent, nil))
+	iam := &eks.Inventory{Roles: []*eks.Role{web, admin}, Associations: []eks.Association{
+		{Namespace: "other", ServiceAccount: "admin", Role: admin},
+		{Namespace: "agents", ServiceAccount: "ai-agent", Role: web},
+	}}
+	const leftOut = " AG007 or AG009 findings, which this audit leaves out: use -A to see them"
+	tests := []struct {
+		name string
+		opts Options
+		want []string
+	}{
+		{"agents", Options{Namespace: "agents"}, []string{"2 ServiceAccounts outside namespace agents have" + leftOut + " (first: other/admin)"}},
+		{"shop", Options{Namespace: "shop", AllSubjects: true}, []string{
+			"2 ServiceAccounts outside namespace shop have" + leftOut + " (first: agents/ai-agent)",
+		}},
+		{"other", Options{Namespace: "other"}, []string{"2 ServiceAccounts outside namespace other have" + leftOut + " (first: agents/ai-agent)"}},
+		{"every namespace", Options{}, []string{}},
+		{"by name", Options{Subjects: []Subject{agent}}, []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertLines(t, auditIAM(t, snap, iam, tt.opts).Warnings, tt.want)
+		})
+	}
+
+	single := &eks.Inventory{Roles: []*eks.Role{web}}
+	assertLines(t, auditIAM(t, snap, single, Options{Namespace: "agents"}).Warnings, []string{
+		"1 ServiceAccount outside namespace agents has" + leftOut + " (shop/web)",
+	})
+}
+
 func TestAG007_WarnsWhenIAMWasNotGivenOrDoesNotContainTheRole(t *testing.T) {
 	snap := snapshot(
 		serviceAccount(agent, irsa("arn:aws:iam::123456789012:role/agent")),
