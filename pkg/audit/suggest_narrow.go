@@ -16,9 +16,10 @@ const readOnlyRole = "system:aggregate-to-view"
 // nothing left; more means a defect.
 const maxPasses = 5
 
-// narrowing takes away from a subject's grants what AG001 to AG006 flag, and records it. It asks the rules what that
-// is and has no opinion of its own.
+// narrowing takes away from a subject's grants what AG001 to AG006 and AG010 flag, and records it. It asks the rules
+// what that is and has no opinion of its own.
 type narrowing struct {
+	r           *resolver // for AG010, which looks at the other ServiceAccounts
 	subject     Subject
 	inherited   []grant  // not narrowed, but a rule can fire on them together with the subject's own grants
 	secretNames []string // the Secrets that the subject's workloads read, all in its own namespace
@@ -31,7 +32,7 @@ func newNarrowing(r *resolver, subject Subject, inherited []grant) (*narrowing, 
 	if err != nil {
 		return nil, err
 	}
-	n := &narrowing{subject: subject, inherited: inherited}
+	n := &narrowing{r: r, subject: subject, inherited: inherited}
 	for i := range builtins {
 		if builtins[i].Name == readOnlyRole {
 			n.readOnly = builtins[i].Rules
@@ -50,6 +51,18 @@ func (n *narrowing) run(candidate []grant) (kept []grant, remaining []string, er
 	for range maxPasses {
 		all := evaluateRBAC(n.subject, slices.Concat(candidate, n.inherited))
 		findings := slices.DeleteFunc(slices.Clone(all), func(f rbacFinding) bool { return !f.restsOnFirst(len(candidate)) })
+		if len(findings) == 0 { // AG010 last: it compares with what the subject keeps
+			grants, own := slices.Concat(candidate, n.inherited), powers{}
+			for i := range all {
+				own.rbac = append(own.rbac, all[i].Finding)
+			}
+			if runAs := n.r.runAsFinding(n.subject, grants, own); runAs != nil {
+				all = append(all, *runAs)
+				if runAs.restsOnFirst(len(candidate)) {
+					findings = []rbacFinding{*runAs}
+				}
+			}
+		}
 		if len(findings) == 0 {
 			for i := range all {
 				remaining = append(remaining, all[i].RuleID)

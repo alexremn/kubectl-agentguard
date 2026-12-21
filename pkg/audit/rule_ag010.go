@@ -123,9 +123,9 @@ func runAsItems(grants []grant) []item {
 }
 
 // runAsFinding returns AG010 when subject can create pods or workloads where a ServiceAccount has powers that subject
-// lacks. The evidence is the grants that reach such an account.
+// lacks, or nil. The evidence is the grants that reach such an account.
 // ponytail: work grows with the accounts that offer something new; fine while those are few, cap the list if not.
-func (r *resolver) runAsFinding(subject Subject, grants []grant, own powers) []Finding {
+func (r *resolver) runAsFinding(subject Subject, grants []grant, own powers) *rbacFinding {
 	type reach struct {
 		target   Subject
 		rules    []string
@@ -170,10 +170,11 @@ func (r *resolver) runAsFinding(subject Subject, grants []grant, own powers) []F
 	})
 	first := reached[0]
 	ability := "can run pods as " + first.target.String() + " and so get its " + strings.Join(first.rules, ", ") + andMore(len(reached)-1, "ServiceAccount")
-	f := newFinding("AG010", subject, message(ability, evidence))
+	f := &rbacFinding{Finding: newFinding("AG010", subject, message(ability, evidence))}
 	f.Severity = first.severity
 	for i := range evidence {
 		f.Evidence = append(f.Evidence, evidence[i].Evidence)
+		f.grants = append(f.grants, evidence[i].grant)
 	}
-	return []Finding{f}
+	return f
 }

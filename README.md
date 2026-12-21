@@ -157,7 +157,7 @@ Flags: `-f`, `--iam-dir`, `-o table|json|yaml`.
 kubectl agentguard suggest agents/ai-agent -f examples/vulnerable-agent.yaml
 ```
 
-Prints Role and ClusterRole YAML that keeps what the subject is granted directly, minus what AG001-AG006 flag. `get` on all Secrets becomes `get` on the Secrets that the subject's workloads reference, wildcard resources and API groups become what the built-in read-only `view` rules allow of them, and wildcard verbs become `get`, `list`, `watch` (`get` for `nonResourceURLs`). Comments at the top say what was removed and why, and which old bindings to delete:
+Prints Role and ClusterRole YAML that keeps what the subject is granted directly, minus what AG001-AG006 and AG010 flag. `get` on all Secrets becomes `get` on the Secrets that the subject's workloads reference, wildcard resources and API groups become what the built-in read-only `view` rules allow of them, and wildcard verbs become `get`, `list`, `watch` (`get` for `nonResourceURLs`). Comments at the top say what was removed and why, and which old bindings to delete:
 
 ```
 # Removed:

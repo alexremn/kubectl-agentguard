@@ -560,8 +560,28 @@ func TestSuggest_EverySubjectOfTheVulnerableExampleCanBeFixed(t *testing.T) {
 			t.Errorf("%s still has %v", subject.Subject, ruleIDs(findings, subject.Subject))
 		}
 	}
-	if narrowed != 5 {
-		t.Errorf("narrowed %d subjects, want the 5 with RBAC findings", narrowed)
+	if narrowed != 6 {
+		t.Errorf("narrowed %d subjects, want the 6 with RBAC findings or AG010", narrowed)
+	}
+}
+
+func TestSuggest_RemovesTheWorkloadAccessThatAG010Flags(t *testing.T) {
+	shopAdmin := account("shop", "admin")
+	snap := snapshot(serviceAccount(agent, nil), clusterGrant(agent, rule("apps", "statefulsets", "create,get")),
+		grantIn("agents", agent, createPods), clusterGrant(shopAdmin, everything))
+
+	s := mustSuggest(t, snap, agent)
+
+	removed := make([]string, 0, len(s.Removed))
+	for _, r := range s.Removed {
+		removed = append(removed, r.RuleID+" "+r.Scope+" "+strings.Join(r.Verbs, ",")+" "+strings.Join(r.Resources, ","))
+	}
+	assertLines(t, removed, []string{"AG010 * create statefulsets"})
+	if !slices.ContainsFunc(s.Roles, func(r rbacv1.Role) bool { return r.Namespace == "agents" }) {
+		t.Error("creating pods in agents, which reaches nothing, must stay")
+	}
+	if f := mustAudit(t, rebound(s, clusterGrant(shopAdmin, everything)), Options{Subjects: []Subject{agent}}).Findings; len(f) > 0 {
+		t.Errorf("the suggested roles still have %v", ruleIDs(f, agent))
 	}
 }
 

@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - AG010 (HIGH or CRITICAL): creating or changing pods or workloads where another ServiceAccount has an AG001-AG007 or AG009 finding that the subject lacks. A pod can run as any ServiceAccount of its namespace, so before such an agent passed a gate while its blast radius was CRITICAL. The finding has the severity of the highest finding it reaches, so `--fail-on critical` catches an agent that can run pods as an AWS administrator. Creating pods without such a gain is still no finding. An audit can therefore fail where it passed.
+- `suggest` also removes the pod and workload access that AG010 flags, so rebinding to its roles still leaves no finding.
 
 ## 0.2.1 - 2026-12-21
 

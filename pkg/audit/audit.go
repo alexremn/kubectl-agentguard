@@ -104,7 +104,10 @@ type assessment struct {
 
 func (r *resolver) assess(subject Subject) assessment {
 	grants, own := r.grants(subject), r.powersOf(subject)
-	a := assessment{subject: subject, rbac: own.rbac, runAs: r.runAsFinding(subject, grants, own), iam: own.iam, paths: escalationPaths(grants)}
+	a := assessment{subject: subject, rbac: own.rbac, iam: own.iam, paths: escalationPaths(grants)}
+	if f := r.runAsFinding(subject, grants, own); f != nil {
+		a.runAs = []Finding{f.Finding}
+	}
 	a.blastRadius = r.blastRadius(slices.Concat(a.rbac, a.iam), a.paths)
 	return a
 }
