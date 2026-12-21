@@ -280,6 +280,7 @@ resource "aws_iam_role" "target" {
 		{"target by ARN", association(`target_role_arn = "arn:aws:iam::2:role/target"`), ""},
 		{"target of another directory", association(`target_role_arn = "arn:aws:iam::2:role/other"`), notAssessed},
 		{"target unknown", association("target_role_arn = var.target"), notAssessed},
+		{"target of the same name in another account", association(`target_role_arn = "arn:aws:iam::2:role/first"`), notAssessed},
 		{"plan, no target", plan(`, "target_role_arn": null`), ""},
 		{"plan, target", plan(`, "target_role_arn": "arn:aws:iam::2:role/target"`), ""},
 		{"plan, target of another directory", plan(`, "target_role_arn": "arn:aws:iam::2:role/other"`), notAssessed},

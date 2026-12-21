@@ -224,7 +224,8 @@ func (s *scope) linkAssociations() {
 		if len(roles) == 0 {
 			s.inv.warnf("%s: role_arn does not name a role of this directory; association ignored", a.label)
 		}
-		if a.hasTarget && a.targetRole == nil && len(rolesNamed(s.roles, a.targetName)) == 0 {
+		isOwn := func(target *Role) bool { return slices.Contains(roles, target) } // the same name in another account
+		if a.hasTarget && a.targetRole == nil && len(slices.DeleteFunc(rolesNamed(s.roles, a.targetName), isOwn)) == 0 {
 			s.inv.warnf("%s: target_role_arn is not statically known or not a role of this directory; the target role is not assessed", a.label)
 		}
 		for _, role := range roles {
