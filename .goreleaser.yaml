@@ -99,7 +99,7 @@ release:
     ### Commands
     - **`audit`**: ten rules (AG001-AG010) over ServiceAccounts, roles, bindings and workloads, from a live cluster or from local manifests, plus Terraform/JSON IAM policies with `--iam-dir`. Output as table, JSON, YAML or SARIF; exit code 2 when findings reach `--fail-on`, and 1 on warnings with `--strict`.
     - **`explain`**: the effective RBAC permissions of one subject, the bindings they come from, its findings, the escalation paths and a blast-radius level.
-    - **`suggest`**: a narrower Role/ClusterRole proposal without what AG001-AG006 flag, printed for review and never applied.
+    - **`suggest`**: a narrower Role/ClusterRole proposal without what AG001-AG006 and AG010 flag, printed for review and never applied.
 
     The tool only reads: against a cluster it issues `list` requests and nothing else, and it never reads Secrets. It is a static audit: it cannot tell which permissions a workload really uses, and a clean result is not proof of safety. The README lists the limits.
 
