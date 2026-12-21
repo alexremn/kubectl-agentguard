@@ -7,6 +7,9 @@
 #   all      apply, test, and destroy whatever the result is
 #   apply, test, destroy    the single steps
 #
+# Run "all" inside tmux (or under nohup): closing the terminal sends SIGHUP, which stops the run and its cleanup and
+# leaves the cluster running. If that happens, run "destroy".
+#
 # Needs bash, Docker, and the AWS CLI for the credentials of the profile. Run "make build-linux" first. The state is in
 # test/eks/terraform.tfstate: do not delete it while the cluster exists.
 
