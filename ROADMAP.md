@@ -10,7 +10,7 @@ Every item keeps two rules: the tool only reads, and what it cannot judge is a w
 - [x] Follow `sts:AssumeRole` from a role that a pod can get to the next roles.
 - [x] Report administrative power in AWS, whatever the trust policy of the role says.
 - [x] A rule for creating pods and workloads that run as a more privileged ServiceAccount (AG010).
-- [ ] Tests against a real EKS cluster with IRSA and Pod Identity.
+- [x] Tests against a real EKS cluster with IRSA and Pod Identity.
 
 ## Later: what related tools can do
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares AG007 with what pods really can do, on a temporary EKS cluster. It costs about 0.20 USD an hour.
+# Compares AG007, AG009 and AG010 with what pods really can do, on a temporary EKS cluster. It costs about 0.20 USD an hour.
 #
 #   AWS_PROFILE=<profile> ACCOUNT_ID=<account> AWS_REGION=<region> test/eks/run.sh all
 #
@@ -9,6 +9,11 @@
 #
 # Run "all" inside tmux (or under nohup): closing the terminal sends SIGHUP, which stops the run and its cleanup and
 # leaves the cluster running. If that happens, run "destroy".
+#
+# Some of its pods can become administrator of the cluster, and so get the role of the nodes. The AWS policies of that role
+# reach further than the cluster: they can change network interfaces and pull the images of the whole account. Only the
+# commands of this directory run in the pods, and the API server answers only your address. Still, do not run this in an
+# account with production workloads.
 #
 # Needs bash, Docker, and the AWS CLI for the credentials of the profile. Run "make build-linux" first. The state is in
 # test/eks/terraform.tfstate: do not delete it while the cluster exists.
@@ -30,8 +35,18 @@ python_image=python:3.13-alpine
 cases=(
   pi-open:yes pi-pinned-policy:yes pi-pinned-trust:yes irsa-open:yes irsa-pinned:yes
   next-named:yes next-untagged:no next-account:yes next-unlisted:no next-pinned:yes next-pinned-policy:yes
+  target-open:yes target-pinned-policy:yes target-pinned-trust:yes target-untagged:yes
 )
-accounts=(pi-open pi-pinned-policy pi-pinned-trust irsa-open irsa-pinned caller)
+accounts=(pi-open pi-pinned-policy pi-pinned-trust irsa-open irsa-pinned caller
+  target-open target-pinned-policy target-pinned-trust target-untagged)
+
+# <role>:<does it make the pod of "agents" an administrator of the cluster?>. Only "agents" has these ServiceAccounts.
+admin_cases=(admin-eks:yes next-admin:yes admin-self:yes admin-other-role:no admin-limited:no admin-denied:no)
+admin_accounts=(admin-eks admin-self admin-other-role admin-limited admin-denied)
+
+# <namespace>/<ServiceAccount>:<can it get the role of admin-eks by running a pod?>. The namespace "empty" has a
+# ServiceAccount admin-eks too, but no role for it.
+run_as_cases=(agents/runner:yes agents/viewer:no empty/runner:no)
 
 fail() {
   echo "FAIL  $*" >&2
@@ -84,33 +99,84 @@ users: [{name: $name, user: {token: "$token"}}]
 YAML
 }
 
-manifests() {
-  local namespace account
-  for namespace in agents other; do
-    printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata: {name: %s}\n' "$namespace"
-    for account in "${accounts[@]}"; do
-      cat <<YAML
+service_account() { # <namespace> <name>
+  cat <<YAML
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: $account
-  namespace: $namespace
-  annotations: {$([[ "$account" != irsa-* ]] || echo "eks.amazonaws.com/role-arn: 'arn:aws:iam::$ACCOUNT_ID:role/$name-$account'")}
+  name: $2
+  namespace: $1
+  annotations: {$([[ "$2" != irsa-* ]] || echo "eks.amazonaws.com/role-arn: 'arn:aws:iam::$ACCOUNT_ID:role/$name-$2'")}
+YAML
+}
+
+pod() { # <namespace> <name> <ServiceAccount> <command as a JSON list>
+  cat <<YAML
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: $account, namespace: $namespace}
+metadata: {name: $2, namespace: $1}
 spec:
-  serviceAccountName: $account
+  serviceAccountName: $3
+  restartPolicy: Never
   terminationGracePeriodSeconds: 0
   containers:
     - name: aws
       image: $aws_image
-      command: [sleep, "86400"]
+      command: $4
+      env: [{name: AWS_EC2_METADATA_DISABLED, value: "true"}]
       resources: {requests: {cpu: 10m, memory: 64Mi}}
 YAML
-    done
+}
+
+# may_on_pods lets a ServiceAccount do something with the pods of its namespace.
+may_on_pods() { # <namespace> <name> <verbs as a JSON list>
+  service_account "$1" "$2"
+  cat <<YAML
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: $2, namespace: $1}
+rules: [{apiGroups: [""], resources: [pods], verbs: $3}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: $2, namespace: $1}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: $2}
+subjects: [{kind: ServiceAccount, name: $2, namespace: $1}]
+YAML
+}
+
+# manifests prints everything that the audit is about; the pods come later.
+manifests() {
+  local namespace account
+  for namespace in agents other empty; do
+    printf -- '---\napiVersion: v1\nkind: Namespace\nmetadata: {name: %s}\n' "$namespace"
+  done
+  for account in "${accounts[@]}"; do
+    service_account agents "$account"
+    service_account other "$account"
+  done
+  for account in "${admin_accounts[@]}"; do service_account agents "$account"; done
+  service_account empty admin-eks
+  may_on_pods agents runner '[create]'
+  may_on_pods agents viewer '[get, list]'
+  may_on_pods empty runner '[create]'
+}
+
+# start_pods <namespace> <ServiceAccount>... runs a pod for each and checks that EKS gave it credentials: without its own
+# a pod is refused everything, which would look like a pinned role.
+start_pods() {
+  local namespace="$1" account variable
+  shift
+  for account in "$@"; do pod "$namespace" "$account" "$account" '[sleep, "86400"]'; done | kubectl apply -f - >/dev/null
+  kubectl wait --for=condition=Ready pod --all -n "$namespace" --timeout=360s >/dev/null
+  for account in "$@"; do
+    variable=AWS_CONTAINER_CREDENTIALS_FULL_URI
+    [[ "$account" != irsa-* ]] || variable=AWS_WEB_IDENTITY_TOKEN_FILE
+    kubectl exec -n "$namespace" "$account" -- printenv "$variable" >/dev/null ||
+      fail "EKS gave pod $namespace/$account no credentials; delete the pod and run the test again"
   done
 }
 
@@ -132,17 +198,72 @@ probe() {
     aws eks create-pod-identity-association --cluster-name "$3" --namespace probe --service-account "p$(date +%s%N)" \
       --role-arn "arn:aws:iam::$2:role/$3-harmless" --query association.associationId --output text
   ' probe "$AWS_REGION" "$ACCOUNT_ID" "$name" "$role" 2>&1)" && { echo yes; return; }
-  echo "$namespace $role: $output" >>"$out/refusals.log"
-  if grep -qE 'AccessDenied|not authorized' <<<"$output"; then echo no; else echo "error: $output"; fi
+  refusal "$namespace $role" "$output"
 }
 
-# reported <audit.json> prints the roles that AG007 reports, without the prefix.
+# refusal <what> <output> prints no when AWS or Kubernetes refused, else the output.
+refusal() {
+  echo "$1: $2" >>"$out/refusals.log"
+  if grep -qE 'AccessDenied|not authorized|Forbidden|forbidden' <<<"$2" && ! grep -q 'CONTROL FAILED' <<<"$2"; then
+    echo no
+  else
+    echo "error: $2"
+  fi
+}
+
+# probe_admin <role> prints yes when the pod can make itself an administrator of the cluster with the role.
+probe_admin() {
+  local role="$1" pod="$1" output
+  [[ "$role" != next-* ]] || pod=caller
+  output="$(kubectl exec -i -n agents "$pod" -- bash -s -- "$AWS_REGION" "$ACCOUNT_ID" "$name" "$role" <"$here/admin_probe.sh" 2>&1)" &&
+    [[ "${output##*$'\n'}" == yes ]] && { echo yes; return; }
+  refusal "admin $role" "$output"
+}
+
+# probe_run_as <namespace> <ServiceAccount> prints yes when the ServiceAccount can start a pod that has the role of
+# admin-eks.
+probe_run_as() {
+  local namespace="$1" output
+  kubectl delete pod run-as -n "$namespace" --ignore-not-found >/dev/null
+  if output="$(pod "$namespace" run-as admin-eks '[bash, -c, "aws sts get-caller-identity --query Arn --output text 2>&1 || true"]' |
+    kubectl create --as "system:serviceaccount:$1:$2" -f - 2>&1)"; then
+    kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/run-as -n "$namespace" --timeout=120s >/dev/null
+    output="$(kubectl logs -n "$namespace" run-as)"
+    kubectl delete pod run-as -n "$namespace" >/dev/null
+    case "$output" in
+    *":assumed-role/$name-admin-eks/"*) echo yes; return ;;
+    *"Unable to locate credentials"*) echo no; return ;;
+    esac
+  fi
+  refusal "run-as $1/$2" "$output"
+}
+
+# retry <wanted> <command>... repeats a probe until it prints what is wanted: IAM needs some time until a new role works
+# everywhere, and a refusal may be just that.
+retry() {
+  local want="$1" got
+  shift
+  for _ in {1..12}; do
+    kubeconfig # its token could expire in between
+    got="$("$@")"
+    [[ "$got" != "$want" ]] || break
+    sleep 10
+  done
+  echo "$got"
+}
+
+# reported <rule> <audit.json> prints the roles that the rule reports, without the prefix, or for AG010 the subjects.
 reported() {
   docker run --rm -i "$python_image" python -c '
 import json, sys
-prefix = sys.argv[1] + "-"
-roles = {e["iam"]["role"] for f in json.load(sys.stdin)["findings"] if f["ruleId"] == "AG007" for e in f["evidence"]}
-print("\n".join(sorted(r.removeprefix(prefix) for r in roles)))' "$name" <"$1"
+rule, prefix = sys.argv[1], sys.argv[2] + "-"
+names = set()
+for f in json.load(sys.stdin)["findings"]:
+    if f["ruleId"] == rule == "AG010":
+        names.add("{}/{}".format(f["subject"].get("namespace"), f["subject"]["name"]))
+    elif f["ruleId"] == rule:
+        names |= {e["iam"].get("role", "").removeprefix(prefix) for e in f["evidence"]}
+print("\n".join(sorted(names)))' "$1" "$name" <"$2"
 }
 
 # audit <label> <directory of the IAM files> audits every namespace of the live cluster with them: a role that a
@@ -153,26 +274,40 @@ audit() {
   docker run --rm --user "$(id -u)" -v "$root":/src:ro -v "$out/kubeconfig":/kubeconfig:ro -e KUBECONFIG=/kubeconfig -w /src "$python_image" \
     bin/kubectl-agentguard-linux audit -A --all-subjects --iam-dir "$2" -o json >"$out/$1.json" 2>"$out/$1.stderr" || code=$?
   [[ "$code" == 0 || "$code" == 2 ]] || { cat "$out/$1.stderr" >&2; fail "audit with $1: exit code $code"; }
-  reported "$out/$1.json" >"$out/$1.roles"
+  local rule
+  for rule in AG007 AG009 AG010; do reported "$rule" "$out/$1.json" >"$out/$1.$rule"; done
+}
+
+# verdicts <rule> <name> prints what the three audits say. The export of the account has no Pod Identity associations, so
+# a warning is the right answer there for a role that a pod of "other" gets only without session tags.
+verdicts() {
+  local source verdict
+  for source in terraform state account; do
+    verdict=no
+    if grep -qxF "$2" "$out/$source.$1"; then
+      verdict=yes
+    elif [[ "$source" == account && ( "$2" == *-untagged || "$2" == target-pinned-trust ) ]] && grep -qF "role \\\"$name-$2\\\" can be reached" "$out/account.json"; then
+      verdict=warning
+    fi
+    printf ' %s' "$verdict"
+  done
+}
+
+# compare <rule> <name> <wanted> <in agents> <in other, or "-"> prints a line, and what is wrong with it. The rule must
+# say what pods can do: AG007 those of "other", the rest the subject itself.
+compare() {
+  local truth="$5" said
+  [[ "$truth" != - ]] || truth="$4"
+  said="$(verdicts "$1" "$2")"
+  printf '%-6s %-21s %-8s %-8s%s\n' "$1" "$2" "$4" "$5" "$said"
+  [[ "$4" == "$3" ]] || { echo "  UNEXPECTED: should be $3"; failures=$((failures + 1)); }
+  [[ "$said" == " $truth $truth $truth" || "$said" == " $truth $truth warning" ]] ||
+    { echo "  MISMATCH: $1 differs from AWS"; failures=$((failures + 1)); }
 }
 
 test_cluster() {
   kubeconfig
   manifests | kubectl apply -f - >/dev/null
-  kubectl wait --for=condition=Ready pod --all -n agents -n other --timeout=180s >/dev/null 2>&1 || true
-  local namespace
-  for namespace in agents other; do kubectl wait --for=condition=Ready pod --all -n "$namespace" --timeout=180s >/dev/null; done
-
-  # Without credentials of its own a pod is refused everything, which would look like a pinned role.
-  local account variable
-  for namespace in agents other; do
-    for account in "${accounts[@]}"; do
-      variable=AWS_CONTAINER_CREDENTIALS_FULL_URI
-      [[ "$account" != irsa-* ]] || variable=AWS_WEB_IDENTITY_TOKEN_FILE
-      kubectl exec -n "$namespace" "$account" -- printenv "$variable" >/dev/null ||
-        fail "EKS gave pod $namespace/$account no credentials; delete the pod and run the test again"
-    done
-  done
 
   mkdir -p "$out/state" "$out/account"
   terraform show -json >"$out/state/state.json"
@@ -184,33 +319,36 @@ test_cluster() {
   audit account bin/eks/account
 
   : >"$out/refusals.log"
-  local failures=0 case role want agents other source verdict
-  printf '%-20s %-8s %-8s %s\n' ROLE agents other "AG007 (terraform, state, account)"
+  local failures=0 case subject want agents
+  printf '%-6s %-21s %-8s %-8s%s\n' RULE "ROLE OR SUBJECT" agents other " audit of terraform, state, account"
+  start_pods agents "${accounts[@]}"
+  start_pods other "${accounts[@]}"
   for case in "${cases[@]}"; do
-    role="${case%:*}" want="${case#*:}"
-    kubeconfig
-    # IAM needs some time until a new role works everywhere. A refusal in "agents" may be just that.
-    for _ in {1..12}; do
-      agents="$(probe agents "$role")"
-      [[ "$want" == yes && "$agents" != yes ]] || break
-      sleep 10
-    done
-    other="$(probe other "$role")"
-    verdict=""
-    for source in terraform state account; do
-      if grep -qxF "$role" "$out/$source.roles"; then verdict+=" yes"; else verdict+=" no"; fi
-    done
-    printf '%-20s %-8s %-8s%s\n' "$role" "$agents" "$other" "$verdict"
-    [[ "$agents" == "$want" ]] || { echo "  UNEXPECTED: agents should be $want"; failures=$((failures + 1)); }
-    [[ "$verdict" == " $other $other $other" ]] || { echo "  MISMATCH: AG007 differs from AWS"; failures=$((failures + 1)); }
+    subject="${case%:*}" want="${case#*:}"
+    agents="$(retry "$want" probe agents "$subject")"
+    compare AG007 "$subject" "$want" "$agents" "$(probe other "$subject")"
   done
   # README: pods can get the role of their node from the instance metadata service unless access is blocked.
   # shellcheck disable=SC2016
   echo "node role from a pod: $(kubectl exec -n other pi-open -- bash -c '
     token=$(curl -sf -m 5 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) &&
     curl -sf -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/iam/security-credentials/' || echo "not reachable")"
+
+  # Two nodes have no room for the pods of all ServiceAccounts at once.
+  kubectl delete pod --all -n other >/dev/null
+  start_pods agents "${admin_accounts[@]}"
+  # The runner of "empty" may create pods. Otherwise it would get no role for the wrong reason.
+  kubectl auth can-i create pods -n empty --as system:serviceaccount:empty:runner >/dev/null || fail "empty/runner cannot create pods"
+  for case in "${run_as_cases[@]}"; do
+    subject="${case%:*}" want="${case#*:}"
+    compare AG010 "$subject" "$want" "$(retry "$want" probe_run_as "${subject%/*}" "${subject#*/}")" -
+  done
+  for case in "${admin_cases[@]}"; do
+    subject="${case%:*}" want="${case#*:}"
+    compare AG009 "$subject" "$want" "$(retry "$want" probe_admin "$subject")" -
+  done
   [[ "$failures" == 0 ]] || fail "$failures differences; see $out"
-  echo "ok    AG007 agrees with AWS"
+  echo "ok    AG007, AG009 and AG010 agree with AWS"
 }
 
 destroy() {
@@ -221,6 +359,7 @@ destroy() {
   left="$(
     aws_cli eks list-clusters --query "clusters[?@=='$name']" --output text &&
       aws_cli iam list-roles --query "Roles[?starts_with(RoleName, '$name-')].RoleName" --output text &&
+      aws_cli iam list-policies --scope Local --query "Policies[?starts_with(PolicyName, '$name-')].PolicyName" --output text &&
       aws_cli ec2 describe-instances --filters "Name=tag:eks:cluster-name,Values=$name" \
         "Name=instance-state-name,Values=pending,running,stopping,stopped" --query 'Reservations[].Instances[].InstanceId' --output text &&
       aws_cli ec2 describe-vpcs --filters "Name=tag:Project,Values=$name" --query 'Vpcs[].VpcId' --output text

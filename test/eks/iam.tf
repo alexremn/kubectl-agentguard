@@ -238,6 +238,98 @@ resource "aws_iam_role_policy" "next_pinned_policy" {
   policy = data.aws_iam_policy_document.pinned_power.json
 }
 
+# The targets of associations with a target_role_arn: EKS assumes them from "source" and gives the pod their credentials.
+resource "aws_iam_role" "source" {
+  name               = "agentguard-e2e-source"
+  assume_role_policy = data.aws_iam_policy_document.any_pod_identity.json
+}
+
+resource "aws_iam_role_policy" "source" {
+  role = aws_iam_role.source.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = ["sts:AssumeRole", "sts:TagSession"], Resource = [
+      aws_iam_role.target_open.arn, aws_iam_role.target_pinned_policy.arn, aws_iam_role.target_pinned_trust.arn,
+    ] }]
+  })
+}
+
+resource "aws_iam_role" "target_open" {
+  name = "agentguard-e2e-target-open"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = ["sts:AssumeRole", "sts:TagSession"], Principal = { AWS = aws_iam_role.source.arn } }]
+  })
+}
+
+resource "aws_iam_role_policy" "target_open" {
+  role   = aws_iam_role.target_open.name
+  policy = data.aws_iam_policy_document.power.json
+}
+
+# The policy is pinned, which holds only if the tags reach the session of the target.
+resource "aws_iam_role" "target_pinned_policy" {
+  name = "agentguard-e2e-target-pinned-policy"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = ["sts:AssumeRole", "sts:TagSession"], Principal = { AWS = aws_iam_role.source.arn } }]
+  })
+}
+
+resource "aws_iam_role_policy" "target_pinned_policy" {
+  role   = aws_iam_role.target_pinned_policy.name
+  policy = data.aws_iam_policy_document.pinned_power.json
+}
+
+# The trust policy is pinned by aws:RequestTag, as the documentation of EKS shows it for a target.
+resource "aws_iam_role" "target_pinned_trust" {
+  name = "agentguard-e2e-target-pinned-trust"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["sts:AssumeRole", "sts:TagSession"]
+      Principal = { AWS = aws_iam_role.source.arn }
+      Condition = { StringEquals = {
+        "aws:RequestTag/kubernetes-namespace" = "agents"
+        "aws:RequestTag/eks-cluster-name"     = "agentguard-e2e"
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "target_pinned_trust" {
+  role   = aws_iam_role.target_pinned_trust.name
+  policy = data.aws_iam_policy_document.power.json
+}
+
+# No sts:TagSession, but the association turns the session tags off.
+resource "aws_iam_role" "source_untagged" {
+  name               = "agentguard-e2e-source-untagged"
+  assume_role_policy = data.aws_iam_policy_document.any_pod_identity.json
+}
+
+resource "aws_iam_role_policy" "source_untagged" {
+  role = aws_iam_role.source_untagged.name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Resource = aws_iam_role.target_untagged.arn }]
+  })
+}
+
+resource "aws_iam_role" "target_untagged" {
+  name = "agentguard-e2e-target-untagged"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = aws_iam_role.source_untagged.arn } }]
+  })
+}
+
+resource "aws_iam_role_policy" "target_untagged" {
+  role   = aws_iam_role.target_untagged.name
+  policy = data.aws_iam_policy_document.power.json
+}
+
 # One association for each namespace. EKS itself refuses the one of pi-pinned-trust for "other" when a pod uses it.
 resource "aws_eks_pod_identity_association" "agents" {
   for_each = {
@@ -252,10 +344,42 @@ resource "aws_eks_pod_identity_association" "agents" {
   role_arn        = each.value
 }
 
+resource "aws_eks_pod_identity_association" "target_agents" {
+  for_each = {
+    target-open          = aws_iam_role.target_open.arn
+    target-pinned-policy = aws_iam_role.target_pinned_policy.arn
+    target-pinned-trust  = aws_iam_role.target_pinned_trust.arn
+  }
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "agents"
+  service_account = each.key
+  role_arn        = aws_iam_role.source.arn
+  target_role_arn = each.value
+}
+
+resource "aws_eks_pod_identity_association" "target_untagged" {
+  for_each             = toset(["agents", "other"])
+  cluster_name         = aws_eks_cluster.this.name
+  namespace            = each.value
+  service_account      = "target-untagged"
+  role_arn             = aws_iam_role.source_untagged.arn
+  target_role_arn      = aws_iam_role.target_untagged.arn
+  disable_session_tags = true
+}
+
 resource "aws_eks_pod_identity_association" "other" {
   for_each        = aws_eks_pod_identity_association.agents
   cluster_name    = aws_eks_cluster.this.name
   namespace       = "other"
   service_account = each.key
   role_arn        = each.value.role_arn
+}
+
+resource "aws_eks_pod_identity_association" "target_other" {
+  for_each        = aws_eks_pod_identity_association.target_agents
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "other"
+  service_account = each.key
+  role_arn        = each.value.role_arn
+  target_role_arn = each.value.target_role_arn
 }
