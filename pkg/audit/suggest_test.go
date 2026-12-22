@@ -698,3 +698,21 @@ func TestSuggest_WarnsAboutIAMRolesThatInheritedAccessReaches(t *testing.T) {
 		t.Errorf("warnings = %q, want one about the role of agents/aws", warnings)
 	}
 }
+
+func TestSuggest_RemovesItsHalfOfAnApplyNextToOtherInheritedAccess(t *testing.T) {
+	members := group("system:serviceaccounts:agents")
+	theirs := []option{grantIn("agents", members, rule("", "pods", "create", "x")), grantIn("b", members, createPods),
+		grantIn("b", account("b", "reader"), readSecrets), clusterGrant(account("agents", "admin"), everything)}
+	snap := snapshot(append(slices.Clone(theirs), serviceAccount(agent, nil), grantIn("agents", agent, rule("", "pods", "patch", "x")))...)
+	if s := mustSuggest(t, snap, agent); len(s.Removed) != 1 || s.Removed[0].Scope != "agents" {
+		t.Errorf("removed %+v, want the patch in agents", s.Removed)
+	}
+}
+
+func TestSuggest_WarnsAboutIAMRolesThatInheritedFullControlReaches(t *testing.T) {
+	aws := serviceAccount(account("agents", "aws"), irsa("arn:aws:iam::123456789012:role/admin"))
+	s := mustSuggest(t, snapshot(aws, serviceAccount(agent, nil), grantIn("agents", group("system:serviceaccounts:agents"), everything)), agent)
+	if warnings := strings.Join(s.Warnings, "\n"); !strings.Contains(warnings, "agents/aws") {
+		t.Errorf("warnings = %q, want one about the role of agents/aws", warnings)
+	}
+}

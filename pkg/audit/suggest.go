@@ -142,7 +142,7 @@ func remainingPathNotes(kept []grant, hasIAM bool) []string {
 // reachedByPods returns the ServiceAccounts that grants can run pods as, or change the pods of.
 func (r *resolver) reachedByPods(grants []grant) []Subject {
 	scopes := map[string]bool{}
-	for _, hits := range [][]hit{runPodHits(grants), scan(grants, podImageProbes)} {
+	for _, hits := range [][]hit{runPodHits(grants), scan(grants, podImageProbes), fullWildcards(grants)} {
 		for i := range hits {
 			scopes[grants[hits[i].grant].scope()] = true
 		}

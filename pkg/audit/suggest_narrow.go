@@ -59,7 +59,7 @@ func (n *narrowing) run(candidate []grant) (kept []grant, remaining []string, er
 			if runAs := n.r.runAsFinding(n.subject, grants, own); runAs != nil {
 				all = append(all, *runAs)
 				if !runAs.restsOnFirst(len(candidate)) {
-					n.addOwnHalves(runAs, candidate)
+					n.addOwnHalves(runAs, candidate, own)
 				}
 				if runAs.restsOnFirst(len(candidate)) {
 					findings = []rbacFinding{*runAs}
@@ -84,14 +84,20 @@ func (n *narrowing) run(candidate []grant) (kept []grant, remaining []string, er
 
 // addOwnHalves adds to f, which names only inherited grants, the grants of candidate that complete them: create of a pod or
 // Job that is limited to a name allows nothing without patch on that name, see applyHits.
-func (n *narrowing) addOwnHalves(f *rbacFinding, candidate []grant) {
-	if n.r.runAsFinding(n.subject, n.inherited, powers{}) != nil {
-		return // they are enough by themselves
-	}
-	scopes := map[string]bool{clusterScope: true}
+func (n *narrowing) addOwnHalves(f *rbacFinding, candidate []grant, own powers) {
+	scopes := map[string]bool{}
 	for i := range f.Evidence {
 		scopes[f.Evidence[i].Scope] = true
 	}
+	if inherited := n.r.runAsFinding(n.subject, n.inherited, own); inherited != nil { // reaches some of them by itself
+		for i := range inherited.Evidence {
+			delete(scopes, inherited.Evidence[i].Scope)
+		}
+	}
+	if len(scopes) == 0 {
+		return
+	}
+	scopes[clusterScope] = true // a grant for the whole cluster is one for these too
 	for _, p := range runPodProbes {
 		if !slices.Equal(p.verbs, createVerb) {
 			continue
