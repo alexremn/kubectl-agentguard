@@ -114,9 +114,11 @@ func (a *adminCheck) statements(document *Document, role *Role, trust string) []
 			return !covers(s, e.action) || !reaches(s.Resources, e, role) || a.isLimited(s, e)
 		})
 		if len(allowed) > 0 {
+			// Actions may say only "iam:*", so a Deny counts for what the statement covers, not only for what is left of it.
+			covered := slices.DeleteFunc(slices.Clone(escalations), func(e escalation) bool { return !covers(s, e.action) })
 			violations = append(violations, Violation{
 				Role: role, Policy: document.Name, Sid: s.Sid, Actions: entriesFor(s, allowed), Trust: trust, Source: s.Source,
-				Resources: s.resourceTexts(), Conditions: s.conditionTexts(), Denies: document.denyTexts(actionsOf(allowed)),
+				Resources: s.resourceTexts(), Conditions: s.conditionTexts(), Denies: document.denyTexts(actionsOf(covered)),
 			})
 		}
 	}

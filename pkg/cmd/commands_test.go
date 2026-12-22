@@ -694,3 +694,33 @@ resource "aws_iam_role_policy" "r" {
 		}
 	}
 }
+
+// The finding names only "iam:*", so the Deny of one escalation has to be part of it although that one is not open yet.
+func TestAudit_BaselineSeesThatADenyOfAnEscalationIsGone(t *testing.T) {
+	policy := func(statements string) string {
+		dir := t.TempDir()
+		document := fmt.Sprintf(`{"RoleDetailList":[{"RoleName":"admin","Arn":"arn:aws:iam::123456789012:role/admin","AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]},"RolePolicyList":[{"PolicyName":"p","PolicyDocument":{"Version":"2012-10-17","Statement":[%s]}}],"AttachedManagedPolicies":[]}]}`, statements)
+		if err := os.WriteFile(filepath.Join(dir, "iam.json"), []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	const allow = `{"Effect":"Allow","Action":"iam:*","Resource":"*"}`
+	// AG007 lists the actions one by one: without iam:PassRole and the like, only AG009 is left.
+	const passRole = `,{"Effect":"Deny","Action":["iam:PassRole","eks:*"],"Resource":"*"}`
+	const deny = `,{"Effect":"Deny","Action":"iam:AttachRolePolicy","Resource":"*"}`
+	before := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(allow+passRole+deny), "-o", "json")
+	if !strings.Contains(before.stdout, `"ruleId": "AG009"`) {
+		t.Fatalf("want AG009 in the baseline, got %s", before.stdout)
+	}
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(before.stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(allow+passRole+deny), "--baseline", baseline); r.code() != 0 {
+		t.Errorf("no change: exit code %d, stdout %s", r.code(), r.stdout)
+	}
+	if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(allow+passRole), "--baseline", baseline); r.code() != 2 || !strings.Contains(r.stdout, "AG009") {
+		t.Errorf("without the Deny: exit code %d, stdout %s", r.code(), r.stdout)
+	}
+}
