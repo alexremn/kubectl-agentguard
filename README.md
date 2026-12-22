@@ -110,6 +110,7 @@ Reports every finding for the selected subjects.
 | `--agent-label` | Audit the ServiceAccounts that match a label selector, or whose workloads do. |
 | `--subject` | Audit only this subject. Repeatable. |
 | `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007 and AG009. |
+| `--rules` | YAML file with rules of your own, to check besides the built-in ones. See [Your own rules](#your-own-rules). |
 | `--fail-on` | Lowest severity that makes the exit code 2: `low` (default), `medium`, `high`, `critical`. Findings below it are still printed. |
 | `--baseline` | Output of an earlier `audit -o json`. Its findings are left out, so only new ones are reported and fail the run. See [A baseline](#a-baseline). |
 | `--exceptions` | YAML file with findings that are accepted, each with a reason. They are left out as long as their grants stay the same. See [Exceptions](#exceptions). |
@@ -185,7 +186,7 @@ The blast radius is the highest of three things: the severity of the subject's f
 
 A subject without any of these gets no level but the line `no rule matched, which is not proof of safety`. In JSON and YAML its `blastRadius` is `LOW`, which means the same: nothing matched, not that the subject is harmless. For a ServiceAccount with an IAM role there is a line `IAM role:` that says whether the role was checked for AG007 and AG009, or why not; in JSON and YAML that is `iamRoles`.
 
-Flags: `-f`, `--iam-dir`, `-o table|json|yaml`.
+Flags: `-f`, `--iam-dir`, `--rules`, `-o table|json|yaml`.
 
 ### paths
 
@@ -243,7 +244,7 @@ Flags: `-f`, `-n`, `--subresource`, `-o table|json|yaml`.
 kubectl agentguard suggest agents/ai-agent -f examples/vulnerable-agent.yaml
 ```
 
-Prints Role and ClusterRole YAML that keeps what the subject is granted directly, minus what AG001-AG006 and AG010 flag. AG010 is also about the AWS roles of other ServiceAccounts, so give the same `--iam-dir` as for `audit`; without it the notes say that those roles were not checked. `get` on all Secrets becomes `get` on the Secrets that the subject's workloads reference, wildcard resources and API groups become what the built-in read-only `view` rules allow of them, and wildcard verbs become `get`, `list`, `watch` (`get` for `nonResourceURLs`). Comments at the top say what was removed and why, and which old bindings to delete:
+Prints Role and ClusterRole YAML that keeps what the subject is granted directly, minus what AG001-AG006, AG010 and, with `--rules`, [your own rules](#your-own-rules) flag. AG010 is also about the AWS roles of other ServiceAccounts, so give the same `--iam-dir` as for `audit`; without it the notes say that those roles were not checked. `get` on all Secrets becomes `get` on the Secrets that the subject's workloads reference, wildcard resources and API groups become what the built-in read-only `view` rules allow of them, and wildcard verbs become `get`, `list`, `watch` (`get` for `nonResourceURLs`). Comments at the top say what was removed and why, and which old bindings to delete:
 
 ```
 # Removed:
@@ -260,7 +261,7 @@ Prints Role and ClusterRole YAML that keeps what the subject is granted directly
 
 Nothing is written to the cluster. The proposal also cannot tell which of the remaining permissions are unused. Review it before you apply it: an agent that needs a removed permission stops working.
 
-Flags: `-f`, `--iam-dir`, `-o yaml|json`.
+Flags: `-f`, `--iam-dir`, `--rules`, `-o yaml|json`.
 
 ### version
 
@@ -290,7 +291,7 @@ A warning means that the tool could not resolve something: a role that is not in
 
 - `table`: for people. Warnings go to standard error.
 - `json`, `yaml`: the whole report, with the evidence behind every finding, the subjects and the warnings in the document. `schemaVersion` is `v1`.
-- `sarif`: SARIF 2.1.0. GitHub ranks results by the rule and not by the finding, so it shows every AG010 as critical; the property `severity` of the result has the real one. AG001-AG006 and AG010 point at the file and line of the role, or of the binding when the role is a built-in one, AG007 and AG009 at the IAM policy, and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
+- `sarif`: SARIF 2.1.0. GitHub ranks results by the rule and not by the finding, so it shows every AG010 as critical; the property `severity` of the result has the real one. AG001-AG006, AG010 and your own rules point at the file and line of the role, or of the binding when the role is a built-in one, AG007 and AG009 at the IAM policy, and AG008 at the workload. Kubernetes objects from a cluster or from standard input have no file location. With `-f <(command)` the location is a temporary path, so write the manifests to a file first. Warnings go to standard error.
 
 ## Live and offline mode
 
@@ -357,9 +358,9 @@ The rules look at what the subject is granted directly and through the groups th
 | AG005 | HIGH | `get`, `list` or `watch` on Secrets without `resourceNames`, or `create` on `serviceaccounts/token`. |
 | AG006 | HIGH | `delete` or `deletecollection` on statefulsets, persistentvolumeclaims, namespaces or customresourcedefinitions, or on a custom resource that looks like a database by its name. |
 | AG007 | HIGH | Needs `--iam-dir`. An IAM statement that allows `iam:PassRole` or `eks:CreatePodIdentityAssociation` without conditions on both the EKS cluster and the Kubernetes namespace. |
-| AG008 | MEDIUM | A workload that gets the token of a ServiceAccount with its own AG001-AG006 finding: the pod sets `automountServiceAccountToken: true`, or leaves it unset and the ServiceAccount does not set it to `false`, or it mounts a token for the API server through a projected volume. The tool cannot tell whether the workload uses the token. |
+| AG008 | MEDIUM | A workload that gets the token of a ServiceAccount with its own finding of AG001-AG006 or of a `high` or `critical` [rule of your own](#your-own-rules): the pod sets `automountServiceAccountToken: true`, or leaves it unset and the ServiceAccount does not set it to `false`, or it mounts a token for the API server through a projected volume. The tool cannot tell whether the workload uses the token. |
 | AG009 | CRITICAL | Needs `--iam-dir`. An IAM statement that makes the holder of a role an administrator of AWS or of an EKS cluster, or lets it become one, whatever the trust policy of the role says. See [below](#ag009-what-counts-as-administrator-access). |
-| AG010 | HIGH or CRITICAL | `create` on pods or Jobs, or `create`, `patch` or `update` on Deployments, StatefulSets, DaemonSets, ReplicaSets, CronJobs or ReplicationControllers, also when `resourceNames` limits the change to one of them, `create` and `patch` on one named pod or Job, or `patch` or `update` on pods, where another ServiceAccount has an AG001-AG007 or AG009 finding that the subject lacks. A pod can run as any ServiceAccount of its namespace, so the subject can get that power. The severity is that of the highest finding reached. See [below](#ag010-what-counts-as-more-power). |
+| AG010 | HIGH or CRITICAL | `create` on pods or Jobs, or `create`, `patch` or `update` on Deployments, StatefulSets, DaemonSets, ReplicaSets, CronJobs or ReplicationControllers, also when `resourceNames` limits the change to one of them, `create` and `patch` on one named pod or Job, or `patch` or `update` on pods, where another ServiceAccount has an AG001-AG007 or AG009 finding, or one of a `high` or `critical` [rule of your own](#your-own-rules), that the subject lacks. A pod can run as any ServiceAccount of its namespace, so the subject can get that power. The severity is that of the highest finding reached. See [below](#ag010-what-counts-as-more-power). |
 
 A grant of all verbs on all resources in all API groups is reported by AG003, not by every rule it would match. AG010 is the exception: such a grant can still run pods as a ServiceAccount with an IAM role.
 
@@ -368,6 +369,40 @@ Some details that are easy to miss:
 - AG004 flags every `bind`, also one limited by `resourceNames`. The named role can be as powerful as `cluster-admin`; the evidence names it.
 - AG007 leaves out roles that a pod cannot get by their trust policy, and roles whose trust policy is pinned. Such a role can still have AG009: the trust policy limits who gets the role, not what a hijacked agent does with it.
 - AG008 also covers the `default` ServiceAccount.
+
+### Your own rules
+
+`audit`, `explain` and `suggest` take a file with rules of your own. A rule names permissions, and whoever holds at least one of them gets the finding:
+
+```yaml
+rules:
+- id: GITOPS-1
+  severity: high
+  title: Can deploy through Argo CD or Flux
+  rationale: The controller applies what these objects say with its own permissions, which are wider than those of the agent.
+  remediation: Let the deployment pipeline create these objects, not the agent.
+  anyOf:
+  - verbs: [create, update, patch]
+    resource: applications.argoproj.io
+  - verbs: [create, update, patch]
+    resource: kustomizations.kustomize.toolkit.fluxcd.io
+```
+
+```sh
+kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects --rules examples/rules.yaml
+```
+
+- Every field is required. An `id` is a letter and then letters, digits, dots, dashes or underscores; `AG` and a number is for the built-in rules.
+- `resource` is `TYPE[.GROUP][/SUBRESOURCE]`, such as `nodes/proxy`. The types of Kubernetes that [who-can](#who-can) knows need no group, custom resources do.
+- There are no wildcards in a rule, but a wildcard in a role matches, such as `create` on `*` in `argoproj.io`. Full control of everything stays with AG003 and is not reported again by each of your rules.
+- A role that is limited by `resourceNames` counts too, and the evidence names the objects. `create` limited to a name counts only together with `patch` on the same name, as server-side apply needs it.
+- A rule with the severity `high` or `critical` counts like AG001-AG006 for AG008, for AG010 and for the blast radius of others that reach the subject. One with `low` or `medium` is only reported for the subject itself. For AG010, whoever holds one permission of a rule is taken to have the whole rule there, so give permissions of different power rules of their own.
+- The findings work with `--fail-on`, a [baseline](#a-baseline) and [exceptions](#exceptions) like the others. An exception for a rule of your own needs `--rules` in the same run. When you change the permissions of a rule, or add a `high` one that an AG010 now includes, a finding that was accepted can come back.
+- Whatever is wrong with the file is an error. A verb, a subresource or the API group of a Kubernetes type that looks misspelt is a note on standard error, because it can be meant. The names and groups of custom resources are not checked: write the plural name as a role has it, and try the rule on a manifest that it should report.
+
+A rule is about RBAC only. It cannot name IAM actions or `nonResourceURLs`, ask for several permissions together, or change a built-in rule. The tool does not know which custom resources have no namespace, so it also reports a RoleBinding to one of those, which has no effect.
+
+Whoever can change the file can take a rule away. In a gate, protect it like a file of [exceptions](#exceptions).
 
 ### AG010: what counts as more power
 
@@ -516,6 +551,7 @@ Use the latest release in place of `v0.5.0`. Only v0.1.0 has the Action at anoth
 | `fail-on` | `low` | Lowest severity that fails the job. |
 | `all-subjects` | `true` | Audit every subject. `false` uses the keyword heuristic. |
 | `agent-label` | | Label selector of the ServiceAccounts to audit. When set, `all-subjects` is ignored. |
+| `rules` | | YAML file with [your own rules](#your-own-rules). |
 | `exceptions` | | YAML file with [accepted findings](#exceptions). |
 | `strict` | `false` | Also fail the job, with exit code 1, when the audit has warnings, also about an exception that does not hold. |
 | `sarif-file` | `agentguard.sarif` | Where to write the SARIF. The directory must exist; an existing file is replaced. |
@@ -536,7 +572,7 @@ Use the latest release in place of `v0.5.0`. Only v0.1.0 has the Action at anoth
 - On `pull_request`, GitHub runs the workflow file of the pull request, so its author can edit the gate away. Run it from a workflow that the pull request cannot rewrite, such as one that an organization ruleset requires, or make the check required and require a review by the owners of `.github/workflows`.
 - Set `strict: 'true'` if your manifests resolve without warnings. Otherwise a reference to a role that is not in the files passes. Setting `namespace` avoids the warning about objects without one. A ServiceAccount with an IAM role annotation gives a warning unless `iam-dir` is set.
 - Render Helm charts in an earlier step and name the rendered files in `paths`.
-- `paths`, `iam-dir` and `exceptions` may not contain `..`, and may not lead out of the workspace through a symbolic link. A link given as `paths` or `iam-dir` itself is refused wherever it leads.
+- `paths`, `iam-dir`, `rules` and `exceptions` may not contain `..`, and may not lead out of the workspace through a symbolic link. A link given as `paths` or `iam-dir` itself is refused wherever it leads.
 - Linux and macOS runners are supported, X64 and ARM64. Windows runners are not.
 - The archive is checked against the `checksums.txt` of the same release. That detects a corrupted or swapped archive, not a compromised release.
 
@@ -550,7 +586,7 @@ General:
 
 - There is no runtime data. The tool cannot tell which permissions a workload uses, whether it uses its token, or whether a cluster is production.
 - **Creating pods is a finding only when it gains more power** (AG010). Whoever can create pods or Jobs, or create or change Deployments and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. AG010 flags the first only for ServiceAccounts that have findings the subject lacks, and does not flag the Secrets at all, because nearly every subject that creates pods could mount them. `explain` shows every such grant as the escalation path `run-as`. AG010 reaches only the ServiceAccounts the audit knows of: those that the manifests define or that bindings, workloads or Pod Identity associations name, and in a live audit without `-A` only those of the namespace. A binding to a ServiceAccount that no longer exists still counts. It does not read admission policies that restrict `serviceAccountName`, so it can fire where admission would refuse the pod.
-- Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe.
+- Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe. A [rule of your own](#your-own-rules) can report the ones that matter to you.
   - Ways to more permissions: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), `pods/proxy`, `nodes/proxy`, certificate signing, writing ConfigMaps (in EKS clusters that use it, `aws-auth` maps IAM roles to groups such as `system:masters`), creating PersistentVolumes (a `hostPath` volume reaches the files of a node), changing nodes and namespaces (their labels steer scheduling and Pod Security admission), APIServices, and writes to ValidatingAdmissionPolicy and MutatingAdmissionPolicy.
   - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
   - Secrets: creating, changing or deleting them, and reading those named in `resourceNames` (unless it comes with AG002's pod access).

@@ -224,7 +224,7 @@ func (r *resolver) highestIn(scope string) Severity {
 	return highest
 }
 
-// severityOf is the highest severity of subject's AG001 to AG007 and AG009 findings, inherited ones included.
+// severityOf is the highest severity of subject's findings of AG001 to AG007, AG009 and the custom rules, inherited ones included.
 func (r *resolver) severityOf(subject Subject) Severity {
 	var severity Severity
 	p := r.powersOf(subject)

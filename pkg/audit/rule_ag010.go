@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// powers are a subject's own findings, AG001 to AG007 and AG009, inherited ones included. AG010 is not among them, so
+// powers are a subject's own findings, AG001 to AG007, AG009 and the custom rules, inherited ones included. AG010 is not among them, so
 // that it looks one step ahead only.
 type powers struct {
-	rbac []Finding // AG001 to AG006
+	rbac []Finding // AG001 to AG006 and the custom rules
 	iam  []Finding // AG007 and AG009
 }
 
@@ -17,7 +17,7 @@ type powers struct {
 func (r *resolver) powersOf(subject Subject) powers {
 	p, known := r.powers[subject]
 	if !known {
-		rbac := evaluateRBAC(subject, r.grants(subject))
+		rbac := evaluateRBAC(subject, r.grants(subject), r.custom)
 		for i := range rbac {
 			p.rbac = append(p.rbac, rbac[i].Finding)
 		}
@@ -35,7 +35,8 @@ func (r *resolver) powersOf(subject Subject) powers {
 // placesOf are where a finding applies that evidence e is for, and the wider places that cover it: the same rule or full
 // control in a wider scope. The first one is its own. An IAM role is covered by itself alone.
 func placesOf(ruleID string, e *Evidence) []string {
-	all, inCluster := "all "+e.Scope, "all "+clusterScope
+	const fullControl = " all " // starts like no ID of a custom rule
+	all, inCluster := fullControl+e.Scope, fullControl+clusterScope
 	switch {
 	case e.IAM != nil:
 		return []string{ruleID + " role " + e.IAM.Role}
@@ -70,11 +71,15 @@ type target struct {
 	offers  []offer
 }
 
+// offersOf leaves out the findings below HIGH, which only a custom rule can have: they make no account a privileged one.
 func (r *resolver) offersOf(p powers) []offer {
 	var offers []offer
 	for _, findings := range [][]Finding{p.rbac, p.iam} {
 		for i := range findings {
 			f := &findings[i]
+			if !f.Severity.AtLeast(SeverityHigh) {
+				continue
+			}
 			for j := range f.Evidence {
 				e := &f.Evidence[j]
 				if e.Context {
@@ -192,14 +197,14 @@ func runAsItems(grants []grant) (items []item, canRun map[string]bool) {
 // mergeVerbs makes one hit of those of one grant on one resource, so that evidence names the grant once.
 func mergeVerbs(hits []hit) []hit {
 	type key struct {
-		grant    int
-		resource string
+		grant           int
+		group, resource string
 	}
 	at := map[key]int{}
 	var merged []hit
 	for i := range hits {
 		h := hits[i]
-		k := key{h.grant, h.probe.resource}
+		k := key{h.grant, h.probe.group, h.probe.resource}
 		first, known := at[k]
 		if !known {
 			at[k] = len(merged)
@@ -278,7 +283,7 @@ func (r *resolver) runAsFinding(subject Subject, grants []grant, own powers) *rb
 		}
 	}
 	ability += total.first.subject.String() + " and so get its " + strings.Join(sortedUnique(rules), ", ") + andMore(total.count-1, "ServiceAccount")
-	f := &rbacFinding{Finding: newFinding("AG010", subject, message(ability, evidence))}
+	f := &rbacFinding{Finding: r.findingOnOthers("AG010", subject, message(ability, evidence))}
 	f.Severity = severity
 	for i := range evidence {
 		f.Evidence = append(f.Evidence, evidence[i].Evidence)

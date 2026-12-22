@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/alexremn/kubectl-agentguard/pkg/audit"
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
@@ -45,7 +46,7 @@ type sarifDriver struct {
 
 type sarifRule struct {
 	ID                   string              `json:"id"`
-	Name                 string              `json:"name"`
+	Name                 string              `json:"name,omitempty"`
 	ShortDescription     sarifText           `json:"shortDescription"`
 	FullDescription      sarifText           `json:"fullDescription"`
 	Help                 sarifText           `json:"help"`
@@ -108,7 +109,7 @@ type sarifLogicalLocation struct {
 
 // SARIF writes the report as a SARIF 2.1.0 log; version is the version of this tool.
 func SARIF(w io.Writer, r *audit.Report, version string) error {
-	rules := audit.Rules()
+	rules := audit.RulesWith(r.CustomRules)
 	descriptors := make([]sarifRule, 0, len(rules))
 	for _, rule := range rules {
 		level, score := sarifSeverity(rule.Severity)
@@ -218,7 +219,8 @@ func newPhysicalLocation(s kube.Source) *sarifPhysicalLocation {
 func pascalCase(title string) string {
 	var b strings.Builder
 	for _, word := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		b.WriteString(strings.ToUpper(word[:1]) + word[1:])
+		first, size := utf8.DecodeRuneInString(word)
+		b.WriteString(string(unicode.ToUpper(first)) + word[size:])
 	}
 	return b.String()
 }

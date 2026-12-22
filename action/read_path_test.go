@@ -18,6 +18,7 @@ func TestAction_RefusesToReadThroughALinkOutOfTheWorkspace(t *testing.T) {
 		{"a linked file", "paths", "file.yaml", "file.yaml"},
 		{"a relative link to a linked file", "paths", "again.yaml", "again.yaml"},
 		{"a linked IAM directory", "iam-dir", "linked", "linked"},
+		{"a linked file of rules", "rules", "file.yaml", "file.yaml"},
 		{"a linked file of exceptions", "exceptions", "file.yaml", "file.yaml"},
 		{"an IAM directory below a linked one", "iam-dir", "linked/sub", "linked/sub"},
 	}
@@ -42,7 +43,7 @@ func TestAction_RefusesAnAbsoluteReadPathThroughTheWorkspace(t *testing.T) {
 		filepath.Join(s.workspace, "linked"),
 		"/" + filepath.Join(s.workspace, "linked"),
 	} {
-		for _, input := range []string{"paths", "iam-dir", "exceptions"} {
+		for _, input := range []string{"paths", "iam-dir", "rules", "exceptions"} {
 			assertRefused(t, s, s.audit(t, map[string]string{input: path}), "input "+input+" '"+path+"' leaves the workspace")
 		}
 	}
@@ -59,7 +60,7 @@ func TestAction_RefusesDotDotInAReadPath(t *testing.T) {
 	for _, path := range []string{
 		"missing/../linked/sub", "a/../b", "../x", "..", "a/..", s.workspace + "/missing/../linked", s.runnerTemp + "/../workspace/linked",
 	} {
-		for _, input := range []string{"paths", "iam-dir", "exceptions"} {
+		for _, input := range []string{"paths", "iam-dir", "rules", "exceptions"} {
 			assertRefused(t, s, s.audit(t, map[string]string{input: path}), "input "+input+" '"+path+"' must be written without '..'")
 		}
 	}

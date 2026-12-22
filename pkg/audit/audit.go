@@ -20,10 +20,10 @@ type Options struct {
 	AllSubjects   bool
 }
 
-// Audit evaluates every rule for the selected subjects of snap. iam may be nil. The error wraps ErrSubjectNotFound when
+// Audit evaluates every rule, and the custom ones, for the selected subjects of snap. iam may be nil. The error wraps ErrSubjectNotFound when
 // opts names a subject that snap does not contain.
-func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options) (*Report, error) {
-	r, err := newResolver(snap, iam)
+func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options, custom ...CustomRule) (*Report, error) {
+	r, err := newResolver(snap, iam, custom...)
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +32,7 @@ func Audit(snap *kube.Snapshot, iam *eks.Inventory, opts Options) (*Report, erro
 		return nil, err
 	}
 	report := &Report{Findings: []Finding{}, Subjects: []SubjectResult{}, Skipped: len(r.subjects) - len(selected), SkippedByName: r.skippedByName(opts, selected)}
+	report.CustomRules = r.customRules()
 	byName := len(opts.Subjects) > 0
 	audited := selected
 	var groups []Subject // the ones that report what others inherit; a subject asked for by name shows that itself
@@ -95,7 +96,7 @@ func (r *resolver) iamCandidates(iam *eks.Inventory, opts Options, selected []Su
 // assessment is what the rules say about one subject, inherited permissions included. AG008 is added by findings.
 type assessment struct {
 	subject     Subject
-	rbac        []Finding // AG001 to AG006
+	rbac        []Finding // AG001 to AG006 and the custom rules
 	runAs       []Finding // AG010
 	iam         []Finding // AG007 and AG009
 	paths       []EscalationPath
@@ -137,7 +138,7 @@ func maxSeverity(a, b Severity) Severity {
 	return b
 }
 
-// findings returns AG001 to AG010. A finding that rests on a single group is left to that group when it is in groups.
+// findings returns AG001 to AG010 and those of the custom rules. A finding that rests on a single group is left to that group when it is in groups.
 func (r *resolver) findings(a *assessment, groups []Subject) []Finding {
 	own := func(findings []Finding) []Finding {
 		return slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {

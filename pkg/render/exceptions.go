@@ -3,10 +3,8 @@ package render
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,28 +43,23 @@ func (a *Accepted) String() string {
 
 var grantsCode = regexp.MustCompile(`^g1-[0-9a-f]{32}$`)
 
-// ParseExceptions reads a file of exceptions. Whatever it does not understand is an error.
-func ParseExceptions(content []byte) ([]Exception, error) {
-	raw, err := kube.YAMLToJSON(content)
+// ParseExceptions reads a file of exceptions for the findings of audit.Rules and of the custom rules. Whatever it does not
+// understand is an error.
+func ParseExceptions(content []byte, custom ...audit.CustomRule) ([]Exception, error) {
+	list, err := kube.ReadList(content, "exceptions")
 	if err != nil {
-		return nil, fmt.Errorf("it must be one document of YAML: %w", err)
+		return nil, err
 	}
-	var file map[string]any // not a struct: its decoder ignores case and turns numbers into text
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf(`it has no list "exceptions": %w`, err)
+	ids := map[string]bool{}
+	for _, rule := range audit.Rules() {
+		ids[rule.ID] = true
 	}
-	for _, key := range slices.Sorted(maps.Keys(file)) {
-		if key != "exceptions" {
-			return nil, fmt.Errorf("unknown field %q", key)
-		}
-	}
-	list, ok := file["exceptions"].([]any)
-	if !ok {
-		return nil, errors.New(`it has no list "exceptions"`)
+	for i := range custom {
+		ids[custom[i].ID] = true
 	}
 	exceptions := make([]Exception, 0, len(list))
 	for i := range list {
-		e, err := newException(list[i])
+		e, err := newException(list[i], ids)
 		if err != nil {
 			return nil, fmt.Errorf("exception %d: %w", i+1, err)
 		}
@@ -78,30 +71,18 @@ func ParseExceptions(content []byte) ([]Exception, error) {
 	return exceptions, nil
 }
 
-func newException(value any) (Exception, error) {
-	fields, ok := value.(map[string]any)
-	if !ok {
-		return Exception{}, errors.New("it has no fields")
-	}
+func newException(entry any, ruleIDs map[string]bool) (Exception, error) {
 	var e Exception
 	var subject string
-	known := map[string]*string{"rule": &e.rule, "subject": &subject, "reason": &e.reason, "grants": &e.grants, "expires": &e.expires}
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		field, ok := known[key]
-		if !ok {
-			return e, fmt.Errorf("unknown field %q", key)
-		}
-		text, _ := fields[key].(string)
-		if strings.TrimSpace(text) == "" {
-			return e, fmt.Errorf("%s must be text: put it in quotes, or leave the field out if it is optional", key)
-		}
-		*field = text
+	text := map[string]*string{"rule": &e.rule, "subject": &subject, "reason": &e.reason, "grants": &e.grants, "expires": &e.expires}
+	if err := kube.ReadFields(entry, text, nil); err != nil {
+		return e, err
 	}
 	if e.rule == "" || subject == "" || e.reason == "" {
 		return e, errors.New("it needs a rule, a subject and a reason")
 	}
-	if !slices.ContainsFunc(audit.Rules(), func(r audit.Rule) bool { return r.ID == e.rule }) {
-		return e, fmt.Errorf("there is no rule %q", e.rule)
+	if !ruleIDs[e.rule] {
+		return e, fmt.Errorf("there is no rule %q: one of your own needs --rules", e.rule)
 	}
 	var err error
 	if e.subject, err = parseShownSubject(subject); err != nil {

@@ -37,6 +37,7 @@ type auditOptions struct {
 	agentLabel    string
 	allSubjects   bool
 	iamDir        string
+	rules         string
 	failOn        string
 	baseline      string
 	exceptions    string
@@ -66,6 +67,7 @@ func newAuditCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	flags.BoolVar(&o.allSubjects, "all-subjects", false, "Audit every subject, not only those with an AI or automation name")
 	cmd.MarkFlagsMutuallyExclusive("subject", agentLabelFlag, "all-subjects")
 	addIAMDirFlag(cmd, &o.iamDir)
+	addRulesFlag(cmd, &o.rules)
 	flags.StringVar(&o.failOn, "fail-on", "low", "Lowest severity that makes the exit code 2: low|medium|high|critical")
 	flags.StringVar(&o.baseline, baselineFlag, "", "Output of an earlier audit -o json: leave its findings out, and report only those that are new or more severe now")
 	flags.StringVar(&o.exceptions, exceptionsFlag, "", "YAML file with findings that are accepted, each with a reason: leave them out as long as their grants stay the same")
@@ -83,6 +85,10 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	rules, err := loadRules(cmd, o.rules, o.streams.ErrOut)
+	if err != nil {
+		return err
+	}
 	var baseline render.Baseline
 	if cmd.Flags().Changed(baselineFlag) {
 		if baseline, err = readBaseline(o.baseline); err != nil {
@@ -91,7 +97,7 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	}
 	var exceptions []render.Exception
 	if cmd.Flags().Changed(exceptionsFlag) {
-		if exceptions, err = readExceptions(o.exceptions); err != nil {
+		if exceptions, err = readExceptions(o.exceptions, rules); err != nil {
 			return fmt.Errorf("--%s: %w", exceptionsFlag, err)
 		}
 	}
@@ -107,7 +113,7 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	report, err := audit.Audit(snap, iam, opts)
+	report, err := audit.Audit(snap, iam, opts, rules...)
 	if err != nil {
 		return err
 	}
@@ -144,12 +150,12 @@ func isAudited(report *audit.Report, opts audit.Options, hasIAM bool, rule strin
 	}
 }
 
-func readExceptions(path string) ([]render.Exception, error) {
+func readExceptions(path string, rules []audit.CustomRule) ([]render.Exception, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	exceptions, err := render.ParseExceptions(content)
+	exceptions, err := render.ParseExceptions(content, rules...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}

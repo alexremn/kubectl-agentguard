@@ -10,8 +10,8 @@ import (
 
 // Explain returns everything one subject holds and what it could reach with it. iam may be nil. The error
 // wraps ErrSubjectNotFound when snap does not contain the subject.
-func Explain(snap *kube.Snapshot, iam *eks.Inventory, subject Subject) (*Explanation, error) {
-	r, err := newResolver(snap, iam)
+func Explain(snap *kube.Snapshot, iam *eks.Inventory, subject Subject, custom ...CustomRule) (*Explanation, error) {
+	r, err := newResolver(snap, iam, custom...)
 	if err != nil {
 		return nil, err
 	}

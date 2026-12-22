@@ -9,6 +9,7 @@ Offline input for trying the tool, and its exact output. Run the commands from t
 | `iam/main.tf` | Terraform for AG007: one Pod Identity role that is reported, and one with the same policy that is not, because its trust policy names the cluster and the namespace. And for AG009: a role with that same trust policy that is reported all the same, because it is an AWS administrator. |
 | `iam/irsa-role.json` | An IRSA role in the JSON that `aws iam get-account-authorization-details` prints, with a trust policy that accepts every namespace. Reported by AG007. |
 | `exceptions.yaml` | An accepted finding of `vulnerable-agent.yaml`, for `audit --exceptions`. |
+| `rules.yaml` | Two rules of your own for `--rules`. One of them reports the `ai-agent`. |
 | `expected/` | The output of the commands below. |
 
 ## Reproduce expected/

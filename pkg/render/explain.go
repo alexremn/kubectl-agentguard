@@ -14,7 +14,7 @@ const sectionIndent = "  " // of the lines of a section
 // It does not write the warnings: they belong on stderr.
 func ExplainTable(w io.Writer, e *audit.Explanation, color bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Subject:       %s\nBlast radius:  %s\n", Sanitize(e.Subject.String()), blastRadius(e.BlastRadius, color))
+	fmt.Fprintf(&b, "Subject:       %s\nBlast radius:  %s\n", Sanitize(e.Subject.String()), blastRadius(e, color))
 	for _, role := range e.IAMRoles {
 		state := "checked for AG007 and AG009 only"
 		if !role.Assessed {
@@ -39,10 +39,12 @@ func ExplainTable(w io.Writer, e *audit.Explanation, color bool) error {
 	return flush(w, &b)
 }
 
-// blastRadius is the text of a blast radius. LOW is what is left when nothing matched, and must not read as a verdict.
-func blastRadius(severity audit.Severity, color bool) string {
+// blastRadius is the text of a blast radius. LOW without a finding is what is left when nothing matched, and must not read
+// as a verdict.
+func blastRadius(e *audit.Explanation, color bool) string {
+	severity := e.BlastRadius
 	switch {
-	case severity == audit.SeverityLow:
+	case severity == audit.SeverityLow && len(e.Findings) == 0:
 		return "no rule matched, which is not proof of safety: the rules do not cover every permission"
 	case color:
 		return paint(string(severity))

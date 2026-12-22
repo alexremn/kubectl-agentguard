@@ -16,34 +16,46 @@ var rbacRules = []struct {
 	{"AG006", checkDestruction},
 }
 
-// rbacFinding is a finding of AG001 to AG006. grants[i] is the index, in the evaluated slice, of the grant behind
+// rbacFinding is a finding of AG001 to AG006 or of a custom rule. grants[i] is the index, in the evaluated slice, of the grant behind
 // Evidence[i].
 type rbacFinding struct {
 	Finding
 	grants []int
 }
 
-// evaluateRBAC runs AG001 to AG006 over grants, which need not come from a snapshot.
-func evaluateRBAC(subject Subject, grants []grant) []rbacFinding {
+// evaluateRBAC runs AG001 to AG006 and the custom rules over grants, which need not come from a snapshot.
+func evaluateRBAC(subject Subject, grants []grant, custom []CustomRule) []rbacFinding {
 	var out []rbacFinding
-	for _, rule := range rbacRules {
-		text, items := rule.check(grants)
+	add := func(rule Rule, text string, items []item) {
 		if len(items) == 0 {
-			continue
+			return
 		}
 		slices.SortStableFunc(items, compareItems)
-		f := rbacFinding{Finding: newFinding(rule.id, subject, text)}
+		f := rbacFinding{Finding: rule.finding(subject, text)}
 		for i := range items {
 			f.Evidence = append(f.Evidence, items[i].Evidence)
 			f.grants = append(f.grants, items[i].grant)
 		}
 		out = append(out, f)
 	}
+	for _, r := range rbacRules {
+		rule, _ := RuleByID(r.id)
+		text, items := r.check(grants)
+		add(rule, text, items)
+	}
+	for i := range custom {
+		text, items := custom[i].check(grants)
+		add(custom[i].Rule, text, items)
+	}
 	return out
 }
 
 func newFinding(ruleID string, subject Subject, text string) Finding {
 	rule, _ := RuleByID(ruleID)
+	return rule.finding(subject, text)
+}
+
+func (rule *Rule) finding(subject Subject, text string) Finding {
 	return Finding{
 		RuleID: rule.ID, Severity: rule.Severity, Title: rule.Title, Subject: subject,
 		Message: text, Rationale: rule.Rationale, Remediation: rule.Remediation,

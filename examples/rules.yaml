@@ -1,0 +1,20 @@
+# Rules of your own, for audit, explain and suggest with --rules. Whoever holds one of the permissions gets the finding.
+rules:
+- id: GITOPS-1
+  severity: high # from high up a rule also counts for AG008 and AG010
+  title: Can deploy through Argo CD or Flux
+  rationale: The controller applies what these objects say with its own permissions, which are wider than those of the agent.
+  remediation: Let the deployment pipeline create these objects, not the agent.
+  anyOf:
+  - verbs: [create, update, patch]
+    resource: applications.argoproj.io
+  - verbs: [create, update, patch]
+    resource: kustomizations.kustomize.toolkit.fluxcd.io
+- id: CONFIG-1
+  severity: medium
+  title: Can read ConfigMaps
+  rationale: Our ConfigMaps hold the addresses of internal services.
+  remediation: Mount the one ConfigMap that the agent needs instead of granting get and list.
+  anyOf:
+  - verbs: [get, list, watch]
+    resource: configmaps

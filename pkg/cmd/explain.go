@@ -11,7 +11,7 @@ import (
 
 func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams genericiooptions.IOStreams) *cobra.Command {
 	input := &inputOptions{configFlags: cf}
-	var iamDir, output string
+	var iamDir, rulesPath, output string
 	cmd := &cobra.Command{
 		Use:   "explain <namespace/serviceaccount>",
 		Short: "Show the effective permissions, escalation paths and blast radius of one subject",
@@ -21,6 +21,10 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 			"  kubectl agentguard explain agents/ai-agent -f manifests/ --iam-dir terraform/ -o json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			rules, err := loadRules(cmd, rulesPath, streams.ErrOut)
+			if err != nil {
+				return err
+			}
 			snap, subject, err := input.loadSubject(cmd, streams.In, args[0])
 			if err != nil {
 				return err
@@ -29,7 +33,7 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 			if err != nil {
 				return err
 			}
-			explanation, err := audit.Explain(snap, iam, subject)
+			explanation, err := audit.Explain(snap, iam, subject, rules...)
 			if err != nil {
 				return err
 			}
@@ -46,6 +50,7 @@ func newExplainCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams 
 	}
 	input.addFlags(cmd)
 	addIAMDirFlag(cmd, &iamDir)
+	addRulesFlag(cmd, &rulesPath)
 	addOutputFlag(cmd, &output, "table", "json", "yaml")
 	return cmd
 }

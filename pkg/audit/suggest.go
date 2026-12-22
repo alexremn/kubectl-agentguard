@@ -19,8 +19,8 @@ import (
 // Suggest returns least-privilege roles that keep what the rules do not flag in the subject's direct grants. iam may be
 // nil; then AG010 does not see the IAM roles of the ServiceAccounts that the subject can run pods as, and the notes say so.
 // The error wraps ErrSubjectNotFound when snap does not contain the subject.
-func Suggest(snap *kube.Snapshot, iam *eks.Inventory, subject Subject) (*Suggestion, error) {
-	r, err := newResolver(snap, iam)
+func Suggest(snap *kube.Snapshot, iam *eks.Inventory, subject Subject, custom ...CustomRule) (*Suggestion, error) {
+	r, err := newResolver(snap, iam, custom...)
 	if err != nil {
 		return nil, err
 	}

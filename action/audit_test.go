@@ -46,6 +46,11 @@ func TestAction_PassesInputsToTheAudit(t *testing.T) {
 			[]string{"-f", "rbac.yaml", "--agent-label", "tier in (agent, bot)", "--fail-on", "low"},
 		},
 		{
+			"rules",
+			map[string]string{"rules": ".github/my rules.yaml"},
+			[]string{"-f", "rbac.yaml", "--rules", ".github/my rules.yaml", "--all-subjects", "--fail-on", "low"},
+		},
+		{
 			"exceptions",
 			map[string]string{"exceptions": ".github/my exceptions.yaml"},
 			[]string{"-f", "rbac.yaml", "--exceptions", ".github/my exceptions.yaml", "--all-subjects", "--fail-on", "low"},

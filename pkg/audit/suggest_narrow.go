@@ -16,7 +16,7 @@ const readOnlyRole = "system:aggregate-to-view"
 // nothing left; more means a defect.
 const maxPasses = 5
 
-// narrowing takes away from a subject's grants what AG001 to AG006 and AG010 flag, and records it. It asks the rules
+// narrowing takes away from a subject's grants what AG001 to AG006, AG010 and the custom rules flag, and records it. It asks the rules
 // what that is and has no opinion of its own.
 type narrowing struct {
 	r           *resolver // for AG010, which looks at the other ServiceAccounts
@@ -49,7 +49,7 @@ func newNarrowing(r *resolver, subject Subject, inherited []grant) (*narrowing, 
 // that still fire on the inherited grants themselves.
 func (n *narrowing) run(candidate []grant) (kept []grant, remaining []string, err error) {
 	for range maxPasses {
-		all := evaluateRBAC(n.subject, slices.Concat(candidate, n.inherited))
+		all := evaluateRBAC(n.subject, slices.Concat(candidate, n.inherited), n.r.custom)
 		findings := slices.DeleteFunc(slices.Clone(all), func(f rbacFinding) bool { return !f.restsOnFirst(len(candidate)) })
 		if len(findings) == 0 { // AG010 last: it compares with what the subject keeps
 			grants, own := slices.Concat(candidate, n.inherited), powers{iam: n.r.powersOf(n.subject).iam}
@@ -208,9 +208,10 @@ func (n *narrowing) removeFlagged(candidate []grant, findings []rbacFinding) []g
 }
 
 // readsSecretsIn reports whether a grant in namespace ("" = cluster-wide) covers Secrets that the subject's workloads
-// are known to read.
+// are known to read, and that no custom rule takes away.
 func (n *narrowing) readsSecretsIn(namespace string) bool {
-	return len(n.secretNames) > 0 && (namespace == "" || namespace == n.subject.Namespace)
+	return len(n.secretNames) > 0 && (namespace == "" || namespace == n.subject.Namespace) &&
+		len(evaluateRBAC(n.subject, []grant{n.namedSecrets()}, n.r.custom)) == 0
 }
 
 func (n *narrowing) namedSecrets() grant {

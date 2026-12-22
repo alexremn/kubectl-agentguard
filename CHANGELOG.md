@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `audit`, `explain` and `suggest` take `--rules`, a YAML file with rules of your own. A rule names permissions, such as `create` on `applications.argoproj.io`, and reports whoever holds one of them, with your title, severity and advice. Baselines, exceptions and SARIF work for them as for the built-in rules, and those with the severity `high` or `critical` count for AG008 and AG010. The Action has the input `rules`.
+- `who-can` and `paths` know the types `limitranges`, `resourcequotas`, `podtemplates`, `bindings` and `componentstatuses`, so there is no warning about them any more.
+
 ## 0.5.0 - 2026-12-22
 
 ### Added

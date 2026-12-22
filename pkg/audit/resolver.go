@@ -40,6 +40,7 @@ type resolver struct {
 	sources   map[kube.ObjectRef]kube.Source
 
 	forbidsHostAccess map[string]bool // see kube.Snapshot
+	custom            []CustomRule
 
 	iam      map[Subject][]eks.Violation // what AG007 reports on whom
 	admin    map[Subject][]eks.Violation // what AG009 reports on whom
@@ -62,13 +63,14 @@ type binding struct {
 }
 
 // newResolver indexes snap. The ServiceAccounts of iam's Pod Identity associations are subjects too. iam may be nil.
-func newResolver(snap *kube.Snapshot, iam *eks.Inventory) (*resolver, error) {
+func newResolver(snap *kube.Snapshot, iam *eks.Inventory, custom ...CustomRule) (*resolver, error) {
 	roles, err := newRoleIndex(snap)
 	if err != nil {
 		return nil, err
 	}
 	r := &resolver{
 		offline:  snap.Offline,
+		custom:   custom,
 		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{},
 		sources: snap.Sources, forbidsHostAccess: snap.ForbidsHostAccess, powers: map[Subject]powers{}, targets: map[string][]target{}, placeIDs: map[string]int{}, gains: map[[2]string]gain{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
 	}

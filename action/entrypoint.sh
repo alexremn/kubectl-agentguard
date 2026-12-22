@@ -55,6 +55,10 @@ parse_inputs() {
     check_read_path iam-dir "$AGENTGUARD_IAM_DIR"
     args+=(--iam-dir "$AGENTGUARD_IAM_DIR")
   fi
+  if [[ -n "$AGENTGUARD_RULES" ]]; then
+    check_read_path rules "$AGENTGUARD_RULES"
+    args+=(--rules "$AGENTGUARD_RULES")
+  fi
   if [[ -n "$AGENTGUARD_EXCEPTIONS" ]]; then
     check_read_path exceptions "$AGENTGUARD_EXCEPTIONS"
     args+=(--exceptions "$AGENTGUARD_EXCEPTIONS")

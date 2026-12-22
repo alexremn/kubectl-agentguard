@@ -222,6 +222,20 @@ func Rules() []Rule {
 	}
 }
 
+// RulesWith returns Rules and then the custom ones. AG008 and AG010 rest on the findings of other rules, so with custom
+// rules their text names those too.
+func RulesWith(custom []Rule) []Rule {
+	rules := Rules()
+	if len(custom) == 0 {
+		return rules
+	}
+	text := strings.NewReplacer("from AG001 to AG006", "from AG001 to AG006 or your own rules", "from AG001 to AG007 or AG009", "from AG001 to AG007, AG009 or your own rules")
+	for i := range rules {
+		rules[i].Rationale = text.Replace(rules[i].Rationale)
+	}
+	return append(rules, custom...)
+}
+
 // RuleByID returns the rule with the given ID.
 func RuleByID(id string) (Rule, bool) {
 	for _, r := range Rules() {
@@ -297,7 +311,8 @@ type Report struct {
 	Skipped  int             `json:"skipped"`  // subjects seen but not selected
 	Warnings []string        `json:"warnings"`
 
-	SkippedByName int `json:"-"` // those of Skipped that AllSubjects would select
+	SkippedByName int    `json:"-"` // those of Skipped that AllSubjects would select
+	CustomRules   []Rule `json:"-"` // those that Audit evaluated besides Rules
 }
 
 // Permission is one rule of one role, reached through one binding.

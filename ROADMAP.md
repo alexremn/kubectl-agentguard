@@ -49,7 +49,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [ ] Save the state of a cluster to a file without Secret values, and audit the file later.
 - [x] A baseline: fail only on findings that are new.
 - [x] Exceptions with a reason.
-- [ ] Your own rules.
+- [x] Your own rules.
 - [ ] A patch, and a Kyverno or Gatekeeper policy, for each finding.
 - [ ] References to CIS, the NSA hardening guide and MITRE ATT&CK.
 - [ ] A container image.

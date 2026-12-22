@@ -57,7 +57,8 @@ type knownResource struct {
 	clusterScoped bool
 }
 
-// knownResources are the types that can be named without their group, and those without a namespace.
+// knownResources are the types that can be named without their group, among them all of the core group, and those without
+// a namespace.
 var knownResources = []knownResource{
 	{"", []string{"pods", "pod", "po"}, false},
 	{"", []string{"secrets", "secret"}, false},
@@ -71,6 +72,11 @@ var knownResources = []knownResource{
 	{"", []string{"persistentvolumeclaims", "persistentvolumeclaim", "pvc"}, false},
 	{"", []string{"persistentvolumes", "persistentvolume", "pv"}, true},
 	{"", []string{"replicationcontrollers", "replicationcontroller", "rc"}, false},
+	{"", []string{"bindings", "binding"}, false},
+	{"", []string{"limitranges", "limitrange", "limits"}, false},
+	{"", []string{"podtemplates", "podtemplate"}, false},
+	{"", []string{"resourcequotas", "resourcequota", "quota"}, false},
+	{"", []string{"componentstatuses", "componentstatus", "cs"}, true},
 	{"", []string{"users", "user"}, true},
 	{"", []string{"groups", "group"}, true},
 	{"apps", []string{"deployments", "deployment", "deploy"}, false},

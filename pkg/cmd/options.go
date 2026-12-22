@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -19,7 +20,10 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/render"
 )
 
-const iamDirFlag = "iam-dir"
+const (
+	iamDirFlag = "iam-dir"
+	rulesFlag  = "rules"
+)
 
 // inputOptions say where the audited objects come from: files when there are any, else the cluster.
 type inputOptions struct {
@@ -97,6 +101,29 @@ func loadIAM(cmd *cobra.Command, dir string) (*eks.Inventory, error) {
 		return nil, nil
 	}
 	return eks.Load(dir)
+}
+
+func addRulesFlag(cmd *cobra.Command, path *string) {
+	cmd.Flags().StringVar(path, rulesFlag, "", "YAML file with rules of your own, to check besides the built-in ones")
+}
+
+// loadRules returns nil when the flag is not given.
+func loadRules(cmd *cobra.Command, path string, errOut io.Writer) ([]audit.CustomRule, error) {
+	if !cmd.Flags().Changed(rulesFlag) {
+		return nil, nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("--%s: %w", rulesFlag, err)
+	}
+	rules, notes, err := audit.ParseRules(content)
+	if err != nil {
+		return nil, fmt.Errorf("--%s: %s: %w", rulesFlag, path, err)
+	}
+	for _, note := range notes {
+		fmt.Fprintf(errOut, "note: --%s: %s\n", rulesFlag, render.Sanitize(note))
+	}
+	return rules, nil
 }
 
 func printWarnings(errOut io.Writer, warnings []string) {
