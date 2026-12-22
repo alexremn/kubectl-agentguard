@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/labels"
@@ -23,6 +24,7 @@ const nodeNote = "note: audit does not follow a privileged pod to its node and t
 const (
 	agentLabelFlag = "agent-label"
 	baselineFlag   = "baseline"
+	exceptionsFlag = "exceptions"
 )
 
 type auditOptions struct {
@@ -37,6 +39,7 @@ type auditOptions struct {
 	iamDir        string
 	failOn        string
 	baseline      string
+	exceptions    string
 	strict        bool
 	output        string
 }
@@ -65,7 +68,8 @@ func newAuditCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	addIAMDirFlag(cmd, &o.iamDir)
 	flags.StringVar(&o.failOn, "fail-on", "low", "Lowest severity that makes the exit code 2: low|medium|high|critical")
 	flags.StringVar(&o.baseline, baselineFlag, "", "Output of an earlier audit -o json: leave its findings out, and report only those that are new or more severe now")
-	flags.BoolVar(&o.strict, "strict", false, "Exit with 1 when there is a warning: something in the input could not be audited")
+	flags.StringVar(&o.exceptions, exceptionsFlag, "", "YAML file with findings that are accepted, each with a reason: leave them out as long as their grants stay the same")
+	flags.BoolVar(&o.strict, "strict", false, "Exit with 1 when there is a warning: something in the input could not be audited, or an exception does not hold")
 	addOutputFlag(cmd, &o.output, "table", "json", "yaml", "sarif")
 	return cmd
 }
@@ -85,6 +89,12 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 			return fmt.Errorf("--%s: %w", baselineFlag, err)
 		}
 	}
+	var exceptions []render.Exception
+	if cmd.Flags().Changed(exceptionsFlag) {
+		if exceptions, err = readExceptions(o.exceptions); err != nil {
+			return fmt.Errorf("--%s: %w", exceptionsFlag, err)
+		}
+	}
 	live := kube.LiveOptions{Namespace: opts.Namespace}
 	if len(opts.Subjects) > 0 {
 		live = liveOptionsFor(opts.Subjects...)
@@ -101,14 +111,49 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	accepted := render.ApplyExceptions(report, exceptions, time.Now(), func(rule string, s audit.Subject) bool {
+		return isAudited(report, opts, iam != nil, rule, s)
+	})
+	for i := range accepted {
+		fmt.Fprintf(o.streams.ErrOut, "accepted: %s\n", render.Sanitize(accepted[i].String()))
+	}
 	if known := baseline.RemoveFrom(report); known > 0 {
 		fmt.Fprintf(o.streams.ErrOut, "findings of the baseline left out: %d\n", known)
 	}
 	failed := slices.ContainsFunc(report.Findings, func(f audit.Finding) bool { return f.Severity.AtLeast(failOn) })
-	if err := o.print(report, failOn, failed); err != nil {
+	if err := o.print(report, render.AuditMeta{FailOn: failOn, Failed: failed, Accepted: accepted}); err != nil {
 		return err
 	}
 	return o.verdict(failed, len(report.Warnings))
+}
+
+// isAudited reports whether the report would have a finding of the rule for the subject if there was one. The subject can
+// be gone from the input: then only what was selected can tell.
+func isAudited(report *audit.Report, opts audit.Options, hasIAM bool, rule string, s audit.Subject) bool {
+	switch {
+	case !hasIAM && (rule == "AG007" || rule == "AG009"):
+		return false
+	case slices.ContainsFunc(report.Subjects, func(r audit.SubjectResult) bool { return r.Subject == s }):
+		return true
+	case len(opts.Subjects) > 0:
+		return false
+	case s.Kind == audit.KindIAMRole || s.Kind == audit.KindIAMPolicy:
+		return true // audited whatever is selected
+	default:
+		return opts.AllSubjects && (opts.Namespace == "" || s.Kind == audit.KindServiceAccount && s.Namespace == opts.Namespace)
+	}
+}
+
+func readExceptions(path string) ([]render.Exception, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	exceptions, err := render.ParseExceptions(content)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return exceptions, nil
 }
 
 func readBaseline(path string) (render.Baseline, error) {
@@ -125,15 +170,19 @@ func readBaseline(path string) (render.Baseline, error) {
 
 // verdict decides the exit code. Findings win over --strict: exit code 2 says more than 1.
 func (o *auditOptions) verdict(failed bool, warnings int) error {
+	reason := "the input was not fully audited"
+	if o.exceptions != "" {
+		reason += " or an exception does not hold"
+	}
 	switch {
 	case failed:
 		return &ExitError{Code: 2}
 	case !o.strict || warnings == 0:
 		return nil
 	case warnings == 1:
-		return errors.New("--strict: 1 warning: the input was not fully audited")
+		return errors.New("--strict: 1 warning: " + reason)
 	default:
-		return fmt.Errorf("--strict: %d warnings: the input was not fully audited", warnings)
+		return fmt.Errorf("--strict: %d warnings: %s", warnings, reason)
 	}
 }
 
@@ -170,8 +219,8 @@ func (o *auditOptions) namespace() (string, error) {
 	}
 }
 
-func (o *auditOptions) print(report *audit.Report, failOn audit.Severity, failed bool) error {
-	meta := render.AuditMeta{Mode: "live", FailOn: failOn, Failed: failed}
+func (o *auditOptions) print(report *audit.Report, meta render.AuditMeta) error {
+	meta.Mode = "live"
 	if o.offline() {
 		meta.Mode = "offline"
 	}

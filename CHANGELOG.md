@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## Unreleased
 
+### Added
+
+- `audit --exceptions` takes a YAML file with findings that are accepted, each with a reason and, if you want, a last day. A finding is left out only as long as its grants stay what was accepted. An exception that has expired, no longer fits or matches nothing is a warning. The Action has the input `exceptions`.
+
 ### Fixed
 
 - AG007 and AG009 now report every statement of a role that is reached through another role. Several statements about the same action in one policy were reported as one, so `--baseline` did not see a wider one that was added.

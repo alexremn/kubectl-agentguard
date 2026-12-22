@@ -80,6 +80,9 @@ func isContent(line []byte) bool {
 	return len(trimmed) > 0 && trimmed[0] != '#' && line[0] != '%'
 }
 
+// YAMLToJSON converts a file that must hold one document, without duplicate keys.
+func YAMLToJSON(content []byte) ([]byte, error) { return yamlToJSON(document{text: content, line: 1}) }
+
 // yamlToJSON converts one document. Duplicate keys are an error. Line numbers in errors are those of the file.
 func yamlToJSON(doc document) ([]byte, error) {
 	raw, err := yaml.YAMLToJSONStrict(doc.text)

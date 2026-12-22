@@ -41,7 +41,8 @@ the proposal before you do.
 ### Offline mode: untrusted manifests, no network
 
 With `-f`, the tool reads only the files and directories given to `-f` and
-`--iam-dir`. It does not load a kubeconfig and makes no network calls.
+`--iam-dir`, and the files given to `--baseline` and `--exceptions`, which it
+trusts: they decide which findings are left out. It does not load a kubeconfig and makes no network calls.
 
 Those files are treated as hostile, because in a pull request anyone can write
 them:

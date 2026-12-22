@@ -55,6 +55,10 @@ parse_inputs() {
     check_read_path iam-dir "$AGENTGUARD_IAM_DIR"
     args+=(--iam-dir "$AGENTGUARD_IAM_DIR")
   fi
+  if [[ -n "$AGENTGUARD_EXCEPTIONS" ]]; then
+    check_read_path exceptions "$AGENTGUARD_EXCEPTIONS"
+    args+=(--exceptions "$AGENTGUARD_EXCEPTIONS")
+  fi
   [[ -z "$AGENTGUARD_NAMESPACE" ]] || args+=(-n "$AGENTGUARD_NAMESPACE")
 
   boolean all-subjects "$AGENTGUARD_ALL_SUBJECTS"

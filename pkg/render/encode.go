@@ -20,6 +20,8 @@ type AuditMeta struct {
 	Mode   string // "offline" or "live"
 	FailOn audit.Severity
 	Failed bool
+
+	Accepted []Accepted // findings that exceptions took out of the report
 }
 
 type auditEnvelope struct {
@@ -31,6 +33,7 @@ type auditEnvelope struct {
 	Summary       auditSummary          `json:"summary"`
 	Subjects      []audit.SubjectResult `json:"subjects"`
 	Findings      []audit.Finding       `json:"findings"`
+	Accepted      []Accepted            `json:"accepted,omitempty"`
 	Warnings      []string              `json:"warnings"`
 }
 
@@ -84,7 +87,7 @@ func newAuditEnvelope(r *audit.Report, m AuditMeta) auditEnvelope {
 	return auditEnvelope{
 		SchemaVersion: SchemaVersion, Command: "audit", Mode: m.Mode, FailOn: m.FailOn, Failed: m.Failed,
 		Summary:  auditSummary{Subjects: len(r.Subjects), Skipped: r.Skipped, Findings: countBySeverity(r.Findings)},
-		Subjects: orEmpty(r.Subjects), Findings: completeFindings(r.Findings), Warnings: orEmpty(r.Warnings),
+		Subjects: orEmpty(r.Subjects), Findings: completeFindings(r.Findings), Accepted: m.Accepted, Warnings: orEmpty(r.Warnings),
 	}
 }
 

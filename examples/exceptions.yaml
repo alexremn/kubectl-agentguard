@@ -1,0 +1,7 @@
+# Findings of vulnerable-agent.yaml that somebody has looked at and accepted.
+exceptions:
+- rule: AG006
+  subject: agents/cleanup
+  reason: The nightly job deletes the volumes of closed test environments.
+  grants: g1-db13f40ba03cb8e66ac2e0dd54d20daf # printed by the tool; it changes when the grants do
+  expires: 2099-12-31

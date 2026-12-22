@@ -112,7 +112,8 @@ Reports every finding for the selected subjects.
 | `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007 and AG009. |
 | `--fail-on` | Lowest severity that makes the exit code 2: `low` (default), `medium`, `high`, `critical`. Findings below it are still printed. |
 | `--baseline` | Output of an earlier `audit -o json`. Its findings are left out, so only new ones are reported and fail the run. See [A baseline](#a-baseline). |
-| `--strict` | Exit with 1 when there is a warning, which means that some input could not be audited. |
+| `--exceptions` | YAML file with findings that are accepted, each with a reason. They are left out as long as their grants stay the same. See [Exceptions](#exceptions). |
+| `--strict` | Exit with 1 when there is a warning, which means that some input could not be audited or an exception does not hold. |
 | `-o`, `--output` | `table` (default), `json`, `yaml`, `sarif`. |
 
 `--subject`, `--agent-label` and `--all-subjects` exclude each other.
@@ -125,6 +126,31 @@ kubectl agentguard audit -f manifests/ --all-subjects --baseline baseline.json
 ```
 
 A finding is known when the baseline has the same rule and subject with the same grants, and at least the same severity. A grant that became wider is a new finding, also when it is the `Resource` or a condition of an IAM statement, a `Deny` of the same policy, or the trust policy of the role or of one that leads to it (a value that only Terraform knows is not seen, except a reference to a role), and so is one that now reaches more severe power. An AG010 that reaches one more ServiceAccount without a higher severity is not, but the finding that this ServiceAccount has itself is new. Use `--all-subjects`, so that it is audited. Standard error says how many findings were left out. The output of a run with `--baseline` has only the new ones, so do not use it as the next baseline. In a gate, take the file from the target branch: whoever can change it can hide a finding.
+
+#### Exceptions
+
+A baseline hides what was there before. An exception says why one finding is accepted, and for how long:
+
+```yaml
+exceptions:
+- rule: AG006
+  subject: agents/cleanup
+  reason: The nightly job deletes the volumes of closed test environments.
+  grants: g1-db13f40ba03cb8e66ac2e0dd54d20daf
+  expires: 2099-12-31
+```
+
+```sh
+kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects --exceptions examples/exceptions.yaml
+```
+
+- `rule`, `subject` and `reason` are required. The subject is written as in [Subjects](#subjects) or as a finding shows it, such as `IAMRole/deployer`.
+- `grants` is a code for the grants that were accepted and the severity of the finding. Leave it out at first: the finding stays, and a warning gives the code for the present grants. When a grant becomes wider, or changes in any other way that a [baseline](#a-baseline) sees, the code no longer fits and the finding is back. A new version of the tool can also change it. An accepted AG010 also covers one more ServiceAccount of the same severity that the subject can run pods as. That ServiceAccount has a finding of its own, so use `--all-subjects`.
+- `expires` is optional: the last day, in UTC, on which the exception holds. After it the finding is back, unless a baseline has it.
+
+Every accepted finding is printed on standard error with its reason, and is in the list `accepted` of the JSON and YAML output. SARIF does not have it. An exception that has expired, that no longer fits or that matches no finding is a warning, so `--strict` fails on it. There is no warning when the rule or the subject was not audited in this run. A ServiceAccount that is gone or misspelt is only noticed with `--all-subjects`, and a user or group only without `-n` too. Whatever is wrong with the file, such as a misspelt field or a missing reason, is an error. The code depends on the input, so use the same `-f` and `--iam-dir` as in the run that printed it. Exceptions are applied before a baseline.
+
+Whoever can change the file can hide a finding. In a gate, take it from the target branch, or list it in `CODEOWNERS` and require the review of code owners in the branch protection.
 
 ### explain
 
@@ -490,7 +516,8 @@ Use the latest release in place of `v0.4.0`. Only v0.1.0 has the Action at anoth
 | `fail-on` | `low` | Lowest severity that fails the job. |
 | `all-subjects` | `true` | Audit every subject. `false` uses the keyword heuristic. |
 | `agent-label` | | Label selector of the ServiceAccounts to audit. When set, `all-subjects` is ignored. |
-| `strict` | `false` | Also fail the job, with exit code 1, when the audit has warnings. |
+| `exceptions` | | YAML file with [accepted findings](#exceptions). |
+| `strict` | `false` | Also fail the job, with exit code 1, when the audit has warnings, also about an exception that does not hold. |
 | `sarif-file` | `agentguard.sarif` | Where to write the SARIF. The directory must exist; an existing file is replaced. |
 | `version` | the ref of the Action | Release to install. Set it when you reference the Action by commit SHA or branch. |
 | `binary` | | Path of an existing `kubectl-agentguard`; skips the download. |
@@ -509,7 +536,7 @@ Use the latest release in place of `v0.4.0`. Only v0.1.0 has the Action at anoth
 - On `pull_request`, GitHub runs the workflow file of the pull request, so its author can edit the gate away. Run it from a workflow that the pull request cannot rewrite, such as one that an organization ruleset requires, or make the check required and require a review by the owners of `.github/workflows`.
 - Set `strict: 'true'` if your manifests resolve without warnings. Otherwise a reference to a role that is not in the files passes. Setting `namespace` avoids the warning about objects without one. A ServiceAccount with an IAM role annotation gives a warning unless `iam-dir` is set.
 - Render Helm charts in an earlier step and name the rendered files in `paths`.
-- `paths` and `iam-dir` may not contain `..`, and may not lead out of the workspace through a symbolic link. A link given as the path itself is refused wherever it leads.
+- `paths`, `iam-dir` and `exceptions` may not contain `..`, and may not lead out of the workspace through a symbolic link. A link given as `paths` or `iam-dir` itself is refused wherever it leads.
 - Linux and macOS runners are supported, X64 and ARM64. Windows runners are not.
 - The archive is checked against the `checksums.txt` of the same release. That detects a corrupted or swapped archive, not a compromised release.
 

@@ -32,8 +32,12 @@ inputs:
     description: Label selector of the ServiceAccounts to audit, matched on their own labels and on those of their workloads, such as app.kubernetes.io/component=agent. When set, it wins and all-subjects is ignored.
     required: false
     default: ''
+  exceptions:
+    description: YAML file with findings that are accepted, each with a reason. The path may not contain '..' or leave the workspace through a symbolic link.
+    required: false
+    default: ''
   strict:
-    description: "'true' fails the job, with exit code 1, when the audit has warnings, meaning that some input could not be fully audited; otherwise warnings are only printed and never fail the job. Set namespace to avoid the warning about objects without one."
+    description: "'true' fails the job, with exit code 1, when the audit has warnings, meaning that some input could not be fully audited or an exception does not hold; otherwise warnings are only printed and never fail the job. Set namespace to avoid the warning about objects without one."
     required: false
     default: 'false'
   sarif-file:
@@ -74,6 +78,7 @@ runs:
         AGENTGUARD_FAIL_ON: ${{ inputs.fail-on }}
         AGENTGUARD_ALL_SUBJECTS: ${{ inputs.all-subjects }}
         AGENTGUARD_AGENT_LABEL: ${{ inputs.agent-label }}
+        AGENTGUARD_EXCEPTIONS: ${{ inputs.exceptions }}
         AGENTGUARD_STRICT: ${{ inputs.strict }}
         AGENTGUARD_SARIF_FILE: ${{ inputs.sarif-file }}
         AGENTGUARD_VERSION: ${{ inputs.version }}

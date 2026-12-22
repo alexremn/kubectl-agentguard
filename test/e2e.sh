@@ -70,6 +70,9 @@ same "paths prints the expected output" examples/expected/paths.txt paths.txt
 check "who-can exits 0" 0 who-can.txt who-can delete pvc -n agents -f "$vulnerable"
 same "who-can prints the expected output" examples/expected/who-can.txt who-can.txt
 check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"
+check "the example of an exception leaves the other findings" 2 exceptions.txt "${audit[@]}" --exceptions examples/exceptions.yaml
+has "the accepted finding is named" exceptions.txt.stderr "accepted: AG006 ServiceAccount/agents/cleanup until 2099-12-31: "
+has "only that one is left out" exceptions.txt "11 findings ("
 
 check "the fixed example exits 0" 0 fixed.txt audit -f "$fixed" --all-subjects
 check "--fail-on critical passes a HIGH finding" 0 high.txt audit -f "$vulnerable" --subject agents/cleanup --fail-on critical
