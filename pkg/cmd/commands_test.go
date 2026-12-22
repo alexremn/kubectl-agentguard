@@ -572,7 +572,7 @@ resource "aws_iam_role_policy" "admin" {
 		}
 		return dir
 	}
-	const pods, a, b = `{ Service = "pods.eks.amazonaws.com" }`, "aws_iam_role.a.arn", "aws_iam_role.b.arn"
+	const pods, a, b = `{ Service = "pods.eks.amazonaws.com" }`, `["arn:aws:iam::111111111111:role/${aws_iam_role.a.name}", aws_iam_role.a.arn]`, "aws_iam_role.b.arn"
 	before := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(a, pods), "-o", "json")
 	if !strings.Contains(before.stdout, `"via": [`) || strings.Contains(before.stdout, `u0000`) || !strings.Contains(before.stdout, `"aws_iam_role.a"`) {
 		t.Fatalf("want a finding through start with the address of role a, got %s", before.stdout)
@@ -587,10 +587,110 @@ resource "aws_iam_role_policy" "admin" {
 	}{
 		{"no change", policy(a, pods), 0},
 		{"another role", policy(b, pods), 2},
+		{"the same name in another account", policy(strings.Replace(a, "111111111111", "222222222222", 1), pods), 2},
 		{"everybody gets into the first role", policy(a, `{ Service = "pods.eks.amazonaws.com", AWS = "*" }`), 2},
 	} {
 		if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", tt.dir, "--baseline", baseline); r.code() != tt.code {
 			t.Errorf("%s: exit code %d, want %d; stdout %s", tt.name, r.code(), tt.code, r.stdout)
+		}
+	}
+}
+
+func TestAudit_BaselineSeesWhatAStatementLeavesOut(t *testing.T) {
+	policy := func(notResource, notPrincipal, denied string) string {
+		dir := t.TempDir()
+		document := fmt.Sprintf(`{"RoleDetailList":[{"RoleName":"admin","Arn":"arn:aws:iam::123456789012:role/admin","AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","NotPrincipal":{"AWS":%s},"Action":"sts:AssumeRole"}]},"RolePolicyList":[{"PolicyName":"p","PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"iam:PassRole","NotResource":%s},{"Effect":"Deny","Action":"iam:*","Resource":%s},{"Effect":"Deny","Action":"s3:*","Resource":"*"}]}}],"AttachedManagedPolicies":[]}]}`, notPrincipal, notResource, denied)
+		if err := os.WriteFile(filepath.Join(dir, "iam.json"), []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	const both, one = `["arn:aws:iam::123456789012:role/x","arn:aws:iam::123456789012:role/y"]`, `["arn:aws:iam::123456789012:role/x"]`
+	before := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(both, both, both), "-o", "json")
+	if !strings.Contains(before.stdout, `"ruleId": "AG007"`) {
+		t.Fatalf("want AG007 in the baseline, got %s", before.stdout)
+	}
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(before.stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		dir  string
+		code int
+	}{
+		"no change": {policy(both, both, both), 0}, "NotResource": {policy(one, both, both), 2}, "NotPrincipal": {policy(both, one, both), 2}, "Deny": {policy(both, both, one), 2},
+	} {
+		if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", tt.dir, "--baseline", baseline); r.code() != tt.code {
+			t.Errorf("%s: exit code %d, want %d; stdout %s", name, r.code(), tt.code, r.stdout)
+		}
+	}
+}
+
+func TestAudit_BaselineSeesMoreSecretsBehindPodAccess(t *testing.T) {
+	const input = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: r, namespace: ops}
+rules:
+- {apiGroups: [""], resources: [pods/exec], verbs: [create]}
+- {apiGroups: [""], resources: [secrets], resourceNames: [a], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: r, namespace: ops}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: r}
+subjects: [{kind: ServiceAccount, name: bot, namespace: ops}]
+`
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(run(t, input, "audit", "--all-subjects", "-f", "-", "-o", "json").stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, input, "audit", "--all-subjects", "-f", "-", "--baseline", baseline); r.code() != 0 {
+		t.Errorf("no change: exit code %d, stdout %s", r.code(), r.stdout)
+	}
+	if r := run(t, strings.Replace(input, "[a]", "[a, b]", 1), "audit", "--all-subjects", "-f", "-", "--baseline", baseline); r.code() != 2 || !strings.Contains(r.stdout, "AG002") {
+		t.Errorf("one more Secret: exit code %d, stdout %s", r.code(), r.stdout)
+	}
+}
+
+// The AG010 stays the same, so it is the finding of the ServiceAccount it now reaches as well that has to be new.
+func TestAudit_BaselineSeesOneMorePowerfulServiceAccount(t *testing.T) {
+	const second = `---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: second}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: second, namespace: ops}]
+`
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(run(t, deployer, "audit", "--all-subjects", "-f", "-", "-o", "json").stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, deployer+second, "audit", "--all-subjects", "-f", "-", "--baseline", baseline); r.code() != 2 || !strings.Contains(r.stdout, "ServiceAccount/ops/second") {
+		t.Errorf("exit code %d, stdout %s", r.code(), r.stdout)
+	}
+}
+
+func TestAudit_NamesTheTerraformRolesThatAStatementLeavesOut(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(`
+resource "aws_iam_role" "a" { name = "a" }
+resource "aws_iam_role" "r" {
+  name = "r"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", NotPrincipal = { AWS = aws_iam_role.a.arn } }] })
+}
+resource "aws_iam_role_policy" "r" {
+  name   = "r"
+  role   = aws_iam_role.r.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "iam:PassRole", NotResource = aws_iam_role.a.arn }] })
+}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", dir, "-o", "json")
+	for _, want := range []string{`"all but aws_iam_role.a"`, `to all but AWS [\"aws_iam_role.a\"]`} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("want %s in %s", want, r.stdout)
 		}
 	}
 }

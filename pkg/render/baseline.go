@@ -8,7 +8,8 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/audit"
 )
 
-// Baseline is what an earlier audit reported: the severity of each finding by its fingerprint.
+// Baseline is what an earlier audit reported: the severity of each finding by its hash. That includes the supporting facts,
+// because nobody looks at a finding that is left out.
 type Baseline map[string]audit.Severity
 
 // ParseBaseline reads the JSON output of an earlier audit.
@@ -26,7 +27,7 @@ func ParseBaseline(document []byte) (Baseline, error) {
 		if _, err := audit.ParseSeverity(string(f.Severity)); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		}
-		baseline[fingerprint(f)] = f.Severity
+		baseline[hashOf(f, true)] = f.Severity
 	}
 	return baseline, nil
 }
@@ -37,7 +38,7 @@ func (b Baseline) RemoveFrom(r *audit.Report) int {
 	known := map[audit.Subject]int{}
 	before := len(r.Findings)
 	r.Findings = slices.DeleteFunc(r.Findings, func(f audit.Finding) bool {
-		severity, found := b[fingerprint(&f)]
+		severity, found := b[hashOf(&f, true)]
 		if !found || !severity.AtLeast(f.Severity) {
 			return false
 		}

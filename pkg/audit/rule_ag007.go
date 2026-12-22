@@ -146,7 +146,7 @@ func compareViolations(a, b eks.Violation) int {
 
 func iamEvidence(v *eks.Violation) Evidence {
 	iam := &IAMEvidence{Policy: v.Policy, Sid: v.Sid, Actions: append([]string{}, v.Actions...), Missing: append([]string{}, v.Missing...), Trust: v.Trust,
-		Resources: slices.Clone(v.Resources), Conditions: slices.Clone(v.Conditions)}
+		Resources: slices.Clone(v.Resources), Conditions: slices.Clone(v.Conditions), Denies: slices.Clone(v.Denies)}
 	trust := "not linked to a role"
 	if v.Role != nil {
 		iam.Role, iam.Via = iamRoleName(v.Role), iamRoleNames(v.Via)

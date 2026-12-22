@@ -82,7 +82,7 @@ func checkPolicies(policies []*Document, role *Role, trust string) []Violation {
 			}
 			violations = append(violations, Violation{
 				Role: role, Policy: document.Name, Sid: s.Sid, Actions: allowed, Missing: missing, Trust: trust, Source: s.Source,
-				Resources: s.resourceTexts(), Conditions: s.conditionTexts(),
+				Resources: s.resourceTexts(), Conditions: s.conditionTexts(), Denies: document.denyTexts(allowed),
 			})
 		}
 	}

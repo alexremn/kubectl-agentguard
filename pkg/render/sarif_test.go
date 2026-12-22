@@ -316,6 +316,7 @@ func TestSARIF_FingerprintChangesWithTheGrant(t *testing.T) {
 		"IAM sid":          func(e *audit.IAMEvidence) { e.Sid = "Other" },
 		"IAM action":       func(e *audit.IAMEvidence) { e.Actions = []string{"eks:CreatePodIdentityAssociation", "iam:PassRole"} },
 		"IAM trust":        func(e *audit.IAMEvidence) { e.Trust = "none" },
+		"IAM Deny":         func(e *audit.IAMEvidence) { e.Denies = []string{"x"} },
 		"IAM trust policy": func(e *audit.IAMEvidence) { e.TrustPolicy = []string{"x"} },
 		"IAM resources":    func(e *audit.IAMEvidence) { e.Resources = []string{"*"} },
 		"IAM conditions":   func(e *audit.IAMEvidence) { e.Conditions = []string{"x"} },

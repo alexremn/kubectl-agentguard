@@ -313,8 +313,8 @@
             }
           ],
           "partialFingerprints": {
-            "agentguard/v3": "3afc03dfeba5cb5d3bdd698652aa2528ffd6f9f8a74f7eff0487ae925a819b63",
-            "primaryLocationLineHash": "3afc03dfeba5cb5d3bdd698652aa2528ffd6f9f8a74f7eff0487ae925a819b63:1"
+            "agentguard/v3": "479251dccb81f3e97732e82caf176857cec36c6d7fffe75573af705ddb8280dd",
+            "primaryLocationLineHash": "479251dccb81f3e97732e82caf176857cec36c6d7fffe75573af705ddb8280dd:1"
           },
           "properties": {
             "severity": "HIGH",
