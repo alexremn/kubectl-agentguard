@@ -99,7 +99,7 @@ type Violation struct {
 
 	Resources  []string // of the statement, as texts
 	Conditions []string // of the statement, as texts: none of them limits it enough
-	Denies     []string // the Deny statements of the policy about the same actions, as texts: none of them denies enough
+	Denies     []string // the Deny statements of the policy about the same actions, as texts: they leave some of it open
 }
 
 // RoleNameFromARN returns the role name of an IAM role ARN without its path:

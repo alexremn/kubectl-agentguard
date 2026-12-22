@@ -266,7 +266,7 @@ type IAMEvidence struct {
 
 	Resources  []string `json:"resources,omitempty"`  // of the statement
 	Conditions []string `json:"conditions,omitempty"` // of the statement: none of them limits it enough
-	Denies     []string `json:"denies,omitempty"`     // the Deny statements of the policy about the same actions: none of them denies enough
+	Denies     []string `json:"denies,omitempty"`     // the Deny statements of the policy about the same actions: they leave some of it open
 	// The statements of the trust policy of Role, and those of the roles in Via with their name in front.
 	TrustPolicy []string `json:"trustPolicy,omitempty"`
 }
