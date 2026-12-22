@@ -164,12 +164,13 @@ data "aws_iam_policy_document" "d" {
 	role := mustLoad(t, dir).Roles[0]
 
 	want := Statement{
-		Effect:     "Allow",
-		NotActions: []string{"iam:*"},
-		Resources:  []string{},
-		Principals: map[string][]string{"*": {"*"}, "AWS": {Unknown}},
-		Conditions: []Condition{{Operator: "StringLike", Key: "aws:PrincipalArn", Values: []string{"a-${aws:username}", "b-" + Unknown, "c"}}},
-		Source:     Source{File: filepath.ToSlash(filepath.Join(dir, "main.tf")), Line: 7},
+		Effect:       "Allow",
+		NotActions:   []string{"iam:*"},
+		Resources:    []string{},
+		Principals:   map[string][]string{"*": {"*"}, "AWS": {Unknown}},
+		NotResources: []string{"arn:x"},
+		Conditions:   []Condition{{Operator: "StringLike", Key: "aws:PrincipalArn", Values: []string{"a-${aws:username}", "b-" + Unknown, "c"}}},
+		Source:       Source{File: filepath.ToSlash(filepath.Join(dir, "main.tf")), Line: 7},
 	}
 	if got := role.Trust.Statements[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("statement =\n%+v, want\n%+v", got, want)

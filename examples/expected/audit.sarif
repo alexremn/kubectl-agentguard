@@ -270,8 +270,8 @@
             }
           ],
           "partialFingerprints": {
-            "agentguard/v3": "c99b961a1c25403fcae3d2bae9f779f568d482952d2bcc570b9d56b9e835fef9",
-            "primaryLocationLineHash": "c99b961a1c25403fcae3d2bae9f779f568d482952d2bcc570b9d56b9e835fef9:1"
+            "agentguard/v3": "541162bc20a91082e051b59664dcafc75f26e3bfdebbd8140e3415b597a20385",
+            "primaryLocationLineHash": "541162bc20a91082e051b59664dcafc75f26e3bfdebbd8140e3415b597a20385:1"
           },
           "properties": {
             "severity": "CRITICAL",
@@ -589,8 +589,8 @@
             }
           ],
           "partialFingerprints": {
-            "agentguard/v3": "0cbeb5764861102a772a2671390288f2e0675cc858104be842df3747a22a237d",
-            "primaryLocationLineHash": "0cbeb5764861102a772a2671390288f2e0675cc858104be842df3747a22a237d:1"
+            "agentguard/v3": "2c88d15d35824c5b20355c7cc6989608faae65781c826a12f328b55d23a98412",
+            "primaryLocationLineHash": "2c88d15d35824c5b20355c7cc6989608faae65781c826a12f328b55d23a98412:1"
           },
           "properties": {
             "severity": "HIGH",
@@ -624,8 +624,8 @@
             }
           ],
           "partialFingerprints": {
-            "agentguard/v3": "53faf4227620e23de861a3c2040ee22856cee873e9d645568aa5fad3fcff1001",
-            "primaryLocationLineHash": "53faf4227620e23de861a3c2040ee22856cee873e9d645568aa5fad3fcff1001:1"
+            "agentguard/v3": "446cc9f9709f8a5ba9e996d5cbd5e8bb49eb29a74419f0eeeb16111256720a58",
+            "primaryLocationLineHash": "446cc9f9709f8a5ba9e996d5cbd5e8bb49eb29a74419f0eeeb16111256720a58:1"
           },
           "properties": {
             "severity": "HIGH",

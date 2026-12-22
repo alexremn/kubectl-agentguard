@@ -28,7 +28,11 @@ type Statement struct {
 	Effect     string // "Allow" or "Deny"
 	Actions    []string
 	NotActions []string
-	Resources  []string            // Resource entries only (NotResource is not kept)
+	Resources  []string // Resource entries only
+
+	// The entries of NotResource and NotPrincipal as texts. No rule reads them, but changing them changes what is allowed.
+	NotResources, NotPrincipals []string
+
 	Principals map[string][]string // principal type ("Service", "Federated", "AWS", "*") -> identifiers; nil for identity policies
 	Conditions []Condition
 	Source     Source
@@ -95,6 +99,7 @@ type Violation struct {
 
 	Resources  []string // of the statement, as texts
 	Conditions []string // of the statement, as texts: none of them limits it enough
+	Denies     []string // the Deny statements of the policy about the same actions, as texts: none of them denies enough
 }
 
 // RoleNameFromARN returns the role name of an IAM role ARN without its path:

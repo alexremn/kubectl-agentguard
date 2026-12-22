@@ -116,21 +116,25 @@ func (a *adminCheck) statements(document *Document, role *Role, trust string) []
 		if len(allowed) > 0 {
 			violations = append(violations, Violation{
 				Role: role, Policy: document.Name, Sid: s.Sid, Actions: entriesFor(s, allowed), Trust: trust, Source: s.Source,
-				Resources: s.resourceTexts(), Conditions: s.conditionTexts(),
+				Resources: s.resourceTexts(), Conditions: s.conditionTexts(), Denies: document.denyTexts(actionsOf(allowed)),
 			})
 		}
 	}
 	return violations
 }
 
+func actionsOf(escalations []escalation) []string {
+	actions := make([]string, 0, len(escalations))
+	for _, e := range escalations {
+		actions = append(actions, e.action)
+	}
+	return actions
+}
+
 // entriesFor returns the Action entries that allow one of the escalations, or with NotAction the escalations.
 func entriesFor(s *Statement, allowed []escalation) []string {
 	if len(s.NotActions) > 0 {
-		actions := make([]string, 0, len(allowed))
-		for _, e := range allowed {
-			actions = append(actions, e.action)
-		}
-		return actions
+		return actionsOf(allowed)
 	}
 	entries := slices.DeleteFunc(slices.Clone(s.Actions), func(entry string) bool {
 		return !slices.ContainsFunc(allowed, func(e escalation) bool { return covers(&Statement{Actions: []string{entry}}, e.action) })
