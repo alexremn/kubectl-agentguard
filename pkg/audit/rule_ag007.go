@@ -100,7 +100,7 @@ func (r *resolver) roleARNs(subject Subject) []string {
 	return sortedUnique(arns)
 }
 
-// sortViolations sorts, and drops repetitions: a role that was read from several files starts the same way several times.
+// sortViolations sorts, and drops exact repetitions: a role that was read from several files starts the same way several times.
 func sortViolations(violations []eks.Violation) []eks.Violation {
 	sorted := slices.SortedFunc(slices.Values(violations), compareViolations)
 	return slices.CompactFunc(sorted, func(a, b eks.Violation) bool { return len(a.Via) > 0 && compareViolations(a, b) == 0 })
@@ -141,7 +141,23 @@ func compareViolations(a, b eks.Violation) int {
 		cmp.Compare(len(a.Via), len(b.Via)), slices.Compare(iamRoleNames(a.Via), iamRoleNames(b.Via)),
 		cmp.Compare(address(&a), address(&b)), cmp.Compare(a.Policy, b.Policy), cmp.Compare(a.Source.File, b.Source.File),
 		cmp.Compare(a.Source.Line, b.Source.Line), cmp.Compare(a.Sid, b.Sid), slices.Compare(a.Actions, b.Actions),
+		slices.Compare(a.Resources, b.Resources), slices.Compare(a.Conditions, b.Conditions), slices.Compare(a.Denies, b.Denies),
+		slices.Compare(a.Missing, b.Missing), slices.Compare(trustTexts(&a), trustTexts(&b)),
 	)
+}
+
+// trustTexts writes the trust policy of the role, and those of the roles that lead to it with their name in front.
+func trustTexts(v *eks.Violation) []string {
+	if v.Role == nil {
+		return nil
+	}
+	texts := slices.Clone(v.Role.Trust.Texts())
+	for _, role := range v.Via { // who gets into the first one gets to the last one
+		for _, text := range role.Trust.Texts() {
+			texts = append(texts, iamRoleName(role)+": "+text)
+		}
+	}
+	return texts
 }
 
 func iamEvidence(v *eks.Violation) Evidence {
@@ -151,12 +167,7 @@ func iamEvidence(v *eks.Violation) Evidence {
 	if v.Role != nil {
 		iam.Role, iam.Via = iamRoleName(v.Role), iamRoleNames(v.Via)
 		trust = "role trust policy: " + v.Trust
-		iam.TrustPolicy = slices.Clone(v.Role.Trust.Texts())
-		for _, role := range v.Via { // who gets into the first one gets to the last one
-			for _, text := range role.Trust.Texts() {
-				iam.TrustPolicy = append(iam.TrustPolicy, iamRoleName(role)+": "+text)
-			}
-		}
+		iam.TrustPolicy = trustTexts(v)
 	}
 	statement := ""
 	if v.Sid != "" {

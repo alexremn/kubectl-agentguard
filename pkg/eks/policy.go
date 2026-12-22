@@ -109,7 +109,7 @@ func (p *policyDocument) add(raw any, source Source) {
 	if byType, ok := withRoles["Principal"].(map[string]any); ok {
 		statement.principalRoles = referencedRoles(byType["AWS"])
 	}
-	statement.NotResources = entryTexts(stringList(fields["NotResource"]), referencedRoles(withRoles["NotResource"]))
+	statement.NotResources = plainTexts(stringList(fields["NotResource"]), referencedRoles(withRoles["NotResource"]))
 	statement.NotPrincipals = principalTexts(principals(fields["NotPrincipal"]), withRoles["NotPrincipal"])
 	statement.Source = source
 	p.statements = append(p.statements, statement)

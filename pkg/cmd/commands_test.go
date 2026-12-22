@@ -724,3 +724,61 @@ func TestAudit_BaselineSeesThatADenyOfAnEscalationIsGone(t *testing.T) {
 		t.Errorf("without the Deny: exit code %d, stdout %s", r.code(), r.stdout)
 	}
 }
+
+// iamOf has the role "agent" of ci/bot with the given policy, or, if chained, a role that "agent" can assume with it.
+func iamOf(t *testing.T, chained bool, statements string) string {
+	t.Helper()
+	const trust = `{"Statement": [{"Effect": "Allow", "Principal": {"Service": "pods.eks.amazonaws.com"}, "Action": "sts:AssumeRole"}]}`
+	const byAgent = `{"Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::123456789012:role/agent"}, "Action": "sts:AssumeRole"}]}`
+	policy := `"RolePolicyList": [{"PolicyName": "p", "PolicyDocument": {"Statement": [` + statements + `]}}]`
+	role := func(name, trust, more string) string {
+		return fmt.Sprintf(`{"RoleName": %q, "Arn": "arn:aws:iam::123456789012:role/%s", "AssumeRolePolicyDocument": %s%s}`, name, name, trust, more)
+	}
+	roles := role("agent", trust, ", "+policy)
+	if chained {
+		roles = role("agent", trust, "") + ", " + role("next", byAgent, ", "+policy)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "iam.json"), []byte(`{"RoleDetailList": [`+roles+`]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestAudit_AWiderIAMPolicyIsNotInTheBaseline(t *testing.T) {
+	const account = `
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: bot, namespace: ci, annotations: {eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/agent"}}
+`
+	const (
+		one     = `{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::123456789012:role/harmless"}`
+		all     = `{"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}`
+		allBut  = `{"Effect": "Allow", "Action": "iam:PassRole", "NotResource": [%s]}`
+		denied  = all + `, {"Effect": "Deny", "Action": "iam:PassRole", "Resource": [%s]}`
+		denyBut = all + `, {"Effect": "Deny", "Action": "iam:PassRole", %s: [%s]}`
+		two     = `"arn:aws:iam::123456789012:role/a", "arn:aws:iam::123456789012:role/b"`
+		joined  = `"arn:aws:iam::123456789012:role/a, arn:aws:iam::123456789012:role/b"` // one entry that no role has
+	)
+	for name, tt := range map[string]struct {
+		chained       bool
+		before, after string
+	}{
+		"one more statement of a role further on": {true, one, one + ", " + all},
+		"exclusions that became one entry":        {false, fmt.Sprintf(allBut, two), fmt.Sprintf(allBut, joined)},
+		"denied roles that became one entry":      {false, fmt.Sprintf(denied, two), fmt.Sprintf(denied, joined)},
+		"a Deny on all but one that reads alike": {false, fmt.Sprintf(denyBut, `"NotResource"`, `"arn:aws:iam::123456789012:role/a"`),
+			fmt.Sprintf(denyBut, `"Resource"`, `"all but arn:aws:iam::123456789012:role/a"`)},
+	} {
+		before, after := iamOf(t, tt.chained, tt.before), iamOf(t, tt.chained, tt.after)
+		baseline := filepath.Join(t.TempDir(), "baseline.json")
+		if err := os.WriteFile(baseline, []byte(run(t, account, "audit", "--all-subjects", "-f", "-", "--iam-dir", before, "-o", "json").stdout), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for dir, want := range map[string]int{before: 0, after: 2} {
+			if r := run(t, account, "audit", "--all-subjects", "-f", "-", "--iam-dir", dir, "--baseline", baseline); r.code() != want {
+				t.Errorf("%s: exit code %d, want %d", name, r.code(), want)
+			}
+		}
+	}
+}

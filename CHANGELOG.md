@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- AG007 and AG009 now report every statement of a role that is reached through another role. Several statements about the same action in one policy were reported as one, so `--baseline` did not see a wider one that was added.
+- A list in an IAM policy whose entry holds a comma or a space is no longer written like a list of several entries, which `--baseline` took for the same policy. Fingerprints change only for findings with such an entry or with the statements above.
+
 ## 0.4.0 - 2026-12-22
 
 ### Added

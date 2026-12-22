@@ -3,6 +3,7 @@ package eks
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -46,9 +47,9 @@ func (s *Statement) text() string {
 		principals = append(principals, "all but "+strings.Join(s.NotPrincipals, ", "))
 	}
 	slices.Sort(principals)
-	actions := strings.Join(entryTexts(s.Actions, nil), ", ")
+	actions := strings.Join(plainTexts(s.Actions, nil), ", ")
 	if len(s.NotActions) > 0 {
-		actions = "all but " + strings.Join(entryTexts(s.NotActions, nil), ", ")
+		actions = "all but " + strings.Join(plainTexts(s.NotActions, nil), ", ")
 	}
 	text := s.Effect + " " + actions
 	if len(principals) > 0 {
@@ -73,7 +74,7 @@ func (d *Document) denyTexts(actions []string) []string {
 }
 
 func (s *Statement) resourceTexts() []string {
-	texts := entryTexts(s.Resources, s.resourceRoles)
+	texts := plainTexts(s.Resources, s.resourceRoles)
 	if len(s.NotResources) > 0 {
 		texts = append(texts, "all but "+strings.Join(s.NotResources, ", "))
 	}
@@ -97,6 +98,21 @@ func entryTexts(entries, addresses []string) []string {
 	texts := make([]string, 0, len(entries))
 	for i, entry := range entries {
 		texts = append(texts, entryText(entry, at(addresses, i)))
+	}
+	slices.Sort(texts)
+	return texts
+}
+
+// plainTexts is entryTexts for a list that is joined without quotes. An entry that would read like more than one, or like
+// the words around it, is quoted.
+func plainTexts(entries, addresses []string) []string {
+	texts := make([]string, 0, len(entries))
+	for i, entry := range entries {
+		text := entryText(entry, at(addresses, i))
+		if strings.ContainsAny(entry, " ,\"") {
+			text = strconv.Quote(text)
+		}
+		texts = append(texts, text)
 	}
 	slices.Sort(texts)
 	return texts
