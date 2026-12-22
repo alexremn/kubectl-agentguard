@@ -148,13 +148,18 @@ type step struct {
 	hit   hit
 	// It gives no credentials of the subject it leads to: impersonation of anybody but system:masters, who can run pods.
 	actsOnly bool
-	shown    *Evidence // set for an IAM role from the start, for a grant once a path needs it
+
+	over         *kube.Workload // the pod whose node the step leads over, if it is one that runs already
+	changesLabel bool           // the subject can change what Pod Security forbids in the namespace
+
+	shown *Evidence // set for an IAM role from the start, for a grant once a path needs it
 }
 
 // reach is the graph of all steps, by where they lead: a goal, a subject, or a set of subjects such as the ServiceAccounts
 // of a namespace. The sets keep it linear in the grants of all subjects, also when everybody reaches everybody.
 type reach struct {
 	into     map[string][]*step
+	onNodes  map[Subject]bool // see isOnNode, with the groups of their namespaces
 	warnings []string
 
 	isImpersonationAsked bool // the goal is a permission to impersonate
@@ -199,9 +204,9 @@ func fullControl(scope string) []string {
 	case clusterScope:
 		return []string{GoalClusterAdmin, GoalSecrets, accountsOf(clusterScope), anyUser, anyGroup}
 	case systemNamespace:
-		return []string{GoalSecrets, accountsOf(scope), controlOf(scope), controlOf(someNamespace)}
-	default:
-		return []string{accountsOf(scope), controlOf(scope), controlOf(someNamespace)}
+		return []string{GoalSecrets, accountsOf(scope), controlOf(scope), controlOf(someNamespace), onNodes}
+	default: // it can change the labels of the namespace, and so what Pod Security forbids there
+		return []string{accountsOf(scope), controlOf(scope), controlOf(someNamespace), onNodes}
 	}
 }
 
@@ -223,10 +228,19 @@ func goalKeys(goal string, access *Access) []string {
 }
 
 func (r *resolver) newReach(access *Access) *reach {
-	g := &reach{into: map[string][]*step{}}
+	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}}
+	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef]*kube.Workload{}}
+	for _, s := range r.byScope[clusterScope] {
+		pods.add(s.Namespace, r.workloads[s])
+		if r.isOnNode(s) {
+			g.onNodes[s] = true
+			g.onNodes[Subject{Kind: KindGroup, Name: groupServiceAccounts + ":" + s.Namespace}] = true
+		}
+	}
 	for _, s := range r.subjects {
 		grants := r.grants(s)
-		add := func(kind string, h *hit, keys ...string) {
+		addStep := func(proto step, keys ...string) {
+			kind := proto.kind
 			actsOnly := kind == impersonateStep && keys[0] != GoalClusterAdmin
 			var e *step
 			put := func(key string) {
@@ -237,7 +251,8 @@ func (r *resolver) newReach(access *Access) *reach {
 					}
 				}
 				if e == nil {
-					e = &step{kind: kind, from: s, grant: grants[h.grant], hit: *h, actsOnly: actsOnly}
+					proto.from, proto.grant, proto.actsOnly = s, grants[proto.hit.grant], actsOnly
+					e = &proto
 				}
 				g.into[key] = append(g.into[key], e)
 			}
@@ -248,6 +263,7 @@ func (r *resolver) newReach(access *Access) *reach {
 				put(anyAccount)
 			}
 		}
+		add := func(kind string, h *hit, keys ...string) { addStep(step{kind: kind, hit: *h}, keys...) }
 		each := func(hits []hit, visit func(h *hit, scope string)) {
 			for i := range hits {
 				visit(&hits[i], grants[hits[i].grant].scope())
@@ -277,14 +293,19 @@ func (r *resolver) newReach(access *Access) *reach {
 				add("run-as", h, theAccess)
 			}
 		})
-		each(scan(grants, slices.Concat(podCommandProbes, servedInjectionProbes, podImageProbes)), func(h *hit, scope string) {
-			add("exec-into", h, accountsOf(scope))
-		})
+		each(scan(grants, intoPodProbes), func(h *hit, scope string) { add("exec-into", h, accountsOf(scope)) })
 		each(scan(grants, tokenProbes), func(h *hit, scope string) {
 			add("mint-token", h, accountKeys(scope, grants[h.grant].rule.ResourceNames)...)
 		})
+		certain, others := r.nodeSteps(grants, pods)
+		for i := range certain {
+			addStep(certain[i], onNodes)
+		}
 		addImpersonation(grants, add)
 		addBypass(grants, add)
+		for i := range others {
+			addStep(others[i], maybeOnNodes)
+		}
 		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
 		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
 			evidence := adminEvidence(&violations[0])
@@ -300,6 +321,7 @@ func (r *resolver) newReach(access *Access) *reach {
 }
 
 var (
+	intoPodProbes         = slices.Concat(podCommandProbes, servedInjectionProbes, podImageProbes)
 	mutatingWebhookProbes = []probe{{group: admissionGroup, resource: "mutatingwebhookconfigurations", verbs: writeVerbs, clusterScoped: true}}
 
 	impersonateAccountProbes = []probe{{resource: "serviceaccounts", verbs: []string{"impersonate"}}}
@@ -442,8 +464,16 @@ type place struct {
 
 // onward is the next step on a shortest way, and the place it leads to; none when it leads to the goal.
 type onward struct {
-	step *step
-	to   *place
+	step   *step
+	to     *place
+	key    string // that the step was found under
+	length int    // of the whole way, in steps
+}
+
+// ways are the shortest ways to a goal.
+type ways struct {
+	next     map[place]onward // by where they start
+	fromNode *place           // the first place on the one from a node, or nil
 }
 
 func (g *reach) needsCredentials(e *step) bool {
@@ -452,8 +482,9 @@ func (g *reach) needsCredentials(e *step) bool {
 
 // backwardsFrom returns the first step of a shortest way to the goal for every place that has one. target is the goal when
 // it is a subject.
-func (g *reach) backwardsFrom(goals []string, target *Subject) map[place]onward {
+func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 	next := map[place]onward{}
+	var fromNode *place
 	type visit struct {
 		key      string
 		actsOnly bool
@@ -466,6 +497,10 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) map[place]onward 
 			return
 		}
 		seen[v] = true
+		length := 1
+		if to != nil {
+			length += next[*to].length
+		}
 		for _, e := range g.into[key] {
 			if to != nil && to.actsOnly != e.actsOnly || target != nil && e.from == *target {
 				continue
@@ -474,7 +509,7 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) map[place]onward 
 				if _, known := next[from]; known || from.actsOnly && g.needsCredentials(e) {
 					continue
 				}
-				next[from] = onward{e, to}
+				next[from] = onward{e, to, key, length}
 				queue = append(queue, from)
 			}
 		}
@@ -486,28 +521,55 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) map[place]onward 
 	} else {
 		queue = append(queue, place{*target, false}, place{*target, true})
 	}
-	for i := 0; i < len(queue); i++ {
-		to := queue[i]
-		for _, key := range setsOf(to.subject) {
-			arrive(key, &to)
+	for len(queue) > 0 { // all places of one length at a time
+		level := queue
+		queue = nil
+		for _, to := range level {
+			for _, key := range setsOf(to.subject) {
+				arrive(key, &to)
+			}
+			if g.onNodes[to.subject] {
+				arrive(onNodes, &to)
+				if fromNode == nil && !to.actsOnly {
+					fromNode = &to
+				}
+			}
+		}
+		for _, to := range level {
+			if g.onNodes[to.subject] {
+				arrive(maybeOnNodes, &to)
+			}
 		}
 	}
-	return next
+	return &ways{next, fromNode}
 }
 
 // follow writes down the way from s to the goal, or nothing when there is none.
-func (r *resolver) follow(next map[place]onward, s Subject, goal string) []PathStep {
+func (r *resolver) follow(w *ways, s Subject, goal string) []PathStep {
 	var steps []PathStep
-	for at := (place{subject: s}); ; {
-		n, known := next[at]
+	at := place{subject: s}
+	if own := r.hostPodOf(s); own != nil && w.fromNode != nil && w.fromNode.subject != s {
+		if direct := w.next[at].length; direct == 0 || direct > 1+w.next[*w.fromNode].length {
+			steps = append(steps, r.throughOwnPod(own, w.fromNode.subject, w.next[*w.fromNode].step))
+			at = *w.fromNode
+		}
+	}
+	for {
+		n, known := w.next[at]
 		if !known {
 			return steps
 		}
 		out := PathStep{Kind: n.step.kind, To: goal, Evidence: n.step.evidence()}
 		if n.to != nil {
 			out.To = n.to.subject.String()
-			if n.step.kind == "exec-into" {
-				out.Note = r.execNote(n.to.subject, next[*n.to].step)
+			then, isOverNode := w.next[*n.to].step, n.key == onNodes || n.key == maybeOnNodes
+			switch {
+			case isOverNode && n.to.subject.Kind == KindServiceAccount:
+				out.Note = joinNotes(r.nodeNote(n.step), r.execNote(n.to.subject, then))
+			case isOverNode: // the group of a ServiceAccount that is there
+				out.Note = r.nodeNote(n.step)
+			case n.step.kind == "exec-into":
+				out.Note = r.execNote(n.to.subject, then)
 			}
 		}
 		if out.Evidence.IAM != nil {

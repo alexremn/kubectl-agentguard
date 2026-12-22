@@ -225,8 +225,8 @@ func TestAudit_IAMDirAddsAG007(t *testing.T) {
 }
 
 func TestAudit_WarningsGoToStderrOnlyWhenTheFormatCannotCarryThem(t *testing.T) {
-	for _, format := range []string{"table", "sarif"} {
-		if r := run(t, manifest, "audit", "-f", "-", "-o", format); r.stderr != "warning: "+unresolved+"\n" || strings.Contains(r.stdout, "gone") {
+	for format, note := range map[string]string{"table": nodeNote + "\n", "sarif": ""} {
+		if r := run(t, manifest, "audit", "-f", "-", "-o", format); r.stderr != "warning: "+unresolved+"\n"+note || strings.Contains(r.stdout, "gone") {
 			t.Errorf("%s: stderr = %q", format, r.stderr)
 		}
 	}
@@ -298,7 +298,7 @@ func TestCommands_WarningsQuoteHostileNamesOnOneLine(t *testing.T) {
 	for _, args := range [][]string{{"audit"}, {"audit", "-o", "sarif"}, {"explain", "agents/ai-agent"}, {"suggest", "agents/ai-agent"},
 		{"paths", "agents/ai-agent"}, {"who-can", "get", "secrets"}} {
 		r := run(t, "", append(args, "-f", dir)...)
-		lines := strings.Split(strings.TrimSuffix(r.stderr, "\n"), "\n")
+		lines := strings.Split(strings.TrimSuffix(strings.TrimSuffix(r.stderr, nodeNote+"\n"), "\n"), "\n")
 		if len(lines) != 2 || strings.Count(r.stderr, "x?[2J??::error title=pwned::") != 2 {
 			t.Errorf("%v: want one line for the role and one for the link, got %q", args, r.stderr)
 		}

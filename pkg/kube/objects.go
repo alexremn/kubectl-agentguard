@@ -72,6 +72,10 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		return l.loadItems(kind, fields["items"], itemType, depth+1, source)
 	}
 	gk := groupKind(apiVersion, kind)
+	if gk == (schema.GroupKind{Kind: "Namespace"}) {
+		l.snap.addNamespaceManifest(raw)
+		return nil
+	}
 	newObject, isWorkload := workloadKinds[gk]
 	if !isWorkload {
 		newObject = accessKinds[gk]
@@ -144,6 +148,8 @@ type collector struct {
 func (c *collector) add(obj metav1.Object) {
 	s := c.snap
 	switch o := obj.(type) {
+	case *corev1.Namespace:
+		s.addNamespace(o.Name, o.Labels)
 	case *corev1.ServiceAccount:
 		s.ServiceAccounts = append(s.ServiceAccounts, *o)
 	case *rbacv1.Role:

@@ -38,6 +38,8 @@ type Workload struct {
 	// SecretNames is sorted and unique: volumes[].secret.secretName, volumes[].projected.sources[].secret.name,
 	// (init)containers[].env[].valueFrom.secretKeyRef.name, (init)containers[].envFrom[].secretRef.name.
 	SecretNames []string
+
+	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 
 // Snapshot is everything one audit reads, from files or from a cluster.
@@ -49,6 +51,7 @@ type Snapshot struct {
 	RoleBindings        []rbacv1.RoleBinding
 	ClusterRoleBindings []rbacv1.ClusterRoleBinding
 	Workloads           []Workload
+	ForbidsHostAccess   map[string]bool      // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
 	Sources             map[ObjectRef]Source // offline only; the first definition of an object wins
 	Warnings            []string
 }

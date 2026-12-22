@@ -26,7 +26,7 @@ func (p *pathFlags) add(cmd *cobra.Command) {
 
 func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...string) error {
 	// Every namespace: a way may lead through any of them.
-	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{})
+	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{PodSecurity: true})
 	if err != nil {
 		return err
 	}
@@ -56,8 +56,8 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	cmd := &cobra.Command{
 		Use:   "paths [<namespace/serviceaccount>] [--to <goal>]",
 		Short: "Show how an identity gets to more power, over any number of steps",
-		Long: "Show how an identity gets to more power, over any number of steps: through pods, tokens, impersonation and\n" +
-			"RBAC, and with --iam-dir on through IAM roles to AWS. With a subject it shows what that one reaches, with --to\n" +
+		Long: "Show how an identity gets to more power, over any number of steps: through pods and their nodes, tokens,\n" +
+			"impersonation and RBAC, and with --iam-dir on through IAM roles to AWS. With a subject it shows what that one reaches, with --to\n" +
 			"who reaches a goal: cluster-admin, secrets, aws-admin (needs --iam-dir), or a subject. It informs: paths do not\n" +
 			"change the exit code.",
 		Example: "  kubectl agentguard paths agents/ai-agent\n" +

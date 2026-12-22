@@ -16,6 +16,7 @@ import (
 type LiveOptions struct {
 	Namespace     string // namespace for ServiceAccounts and workloads; "" = all namespaces. RBAC objects are always listed cluster-wide.
 	SkipWorkloads bool
+	PodSecurity   bool // also list the namespaces, for Snapshot.ForbidsHostAccess
 }
 
 const pageSize = 500
@@ -45,6 +46,15 @@ func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions
 			case err != nil:
 				return nil, fmt.Errorf("cannot list %s: %w", l.resource, err)
 			}
+		}
+	}
+	if opts.PodSecurity {
+		err := c.list(ctx, listing{"namespaces", page(client.CoreV1().Namespaces().List)})
+		switch {
+		case apierrors.IsForbidden(err):
+			c.snap.Warnings = append(c.snap.Warnings, "cannot list namespaces: it is not known where Pod Security forbids privileged pods")
+		case err != nil:
+			return nil, fmt.Errorf("cannot list namespaces: %w", err)
 		}
 	}
 	c.finish()

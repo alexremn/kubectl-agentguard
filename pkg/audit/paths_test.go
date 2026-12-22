@@ -174,8 +174,30 @@ var randomRules = []rbacv1.PolicyRule{
 	rule("", "serviceaccounts/token", "create", "s1"), rbacRule("clusterroles,clusterrolebindings", "bind,create"), everything, rule("", "configmaps", "get"),
 }
 
+// randomPods say which subjects have a pod, which of these pods are privileged, and where Pod Security forbids more of them.
+type randomPods struct {
+	runs, isPrivileged map[Subject]bool
+	forbids            map[string]bool
+}
+
+func (p *randomPods) getToNodes(g randomGrant) bool {
+	switch g.rule {
+	case 0:
+		return !p.forbids[g.scope]
+	case 1:
+		for s := range p.isPrivileged {
+			if s.Namespace == g.scope {
+				return true
+			}
+		}
+		return false
+	default:
+		return g.rule == 6
+	}
+}
+
 // fewestSteps searches forwards, by the meaning of each rule alone: the judge of the graph.
-func fewestSteps(grants []randomGrant, subjects []Subject, awsAdmin, from Subject) map[string]int {
+func fewestSteps(grants []randomGrant, pods *randomPods, subjects []Subject, awsAdmin, from Subject) map[string]int {
 	type state struct {
 		subject  Subject
 		actsOnly bool
@@ -192,6 +214,17 @@ func fewestSteps(grants []randomGrant, subjects []Subject, awsAdmin, from Subjec
 		}
 		if at == (state{awsAdmin, false}) {
 			goal(GoalAWSAdmin)
+		}
+		visit := func(to state) {
+			if _, known := steps[to]; !known {
+				steps[to] = next
+				queue = append(queue, to)
+			}
+		}
+		if next == 1 && pods.isPrivileged[from] {
+			for s := range pods.runs {
+				visit(state{s, false})
+			}
 		}
 		for _, g := range grants {
 			isCluster := g.scope == clusterScope
@@ -212,10 +245,8 @@ func fewestSteps(grants []randomGrant, subjects []Subject, awsAdmin, from Subjec
 				}
 			}
 			for _, s := range subjects {
-				to := state{s, g.rule == 2}
-				if _, known := steps[to]; !known && isReached(s) && g.rule != 3 && g.rule != 7 && (g.rule != 5 || isCluster) {
-					steps[to] = next
-					queue = append(queue, to)
+				if isReached(s) && g.rule != 3 && g.rule != 7 && (g.rule != 5 || isCluster) || !isCluster && pods.runs[s] && pods.getToNodes(g) {
+					visit(state{s, g.rule == 2})
 				}
 			}
 		}
@@ -226,7 +257,7 @@ func fewestSteps(grants []randomGrant, subjects []Subject, awsAdmin, from Subjec
 func TestPaths_AreTheShortestOnRandomClusters(t *testing.T) {
 	iam := &eks.Inventory{Roles: []*eks.Role{{Name: "admin", Trust: onlyAgent(), Policies: []*eks.Document{adminPolicy("p")}}}}
 	found := map[string]int{}
-	for seed := range uint64(300) {
+	for seed := range uint64(600) {
 		random := rand.New(rand.NewPCG(seed, 1))
 		subjects := make([]Subject, 0, 6)
 		opts, grants := make([]option, 0, 12), make([]randomGrant, 0, 6)
@@ -236,6 +267,21 @@ func TestPaths_AreTheShortestOnRandomClusters(t *testing.T) {
 				opts = append(opts, serviceAccount(subjects[i], irsa("arn:aws:iam::123456789012:role/admin")))
 			} else {
 				opts = append(opts, serviceAccount(subjects[i], nil))
+			}
+		}
+		pods := &randomPods{map[Subject]bool{}, map[Subject]bool{}, map[string]bool{}}
+		for i, s := range subjects {
+			switch random.IntN(6) {
+			case 0:
+				pods.runs[s] = true
+				opts = append(opts, workload("Deployment", "d", s, nil, nil))
+			case 1:
+				pods.runs[s], pods.isPrivileged[s] = true, true
+				opts = append(opts, hostPod("ds", s))
+			}
+			if i < 3 {
+				pods.forbids[s.Namespace] = random.IntN(2) == 0
+				opts = append(opts, podSecurity(pods.forbids[s.Namespace], s.Namespace))
 			}
 		}
 		for range 6 {
@@ -257,15 +303,18 @@ func TestPaths_AreTheShortestOnRandomClusters(t *testing.T) {
 			}
 			got[p.From][p.Goal] = len(p.Steps)
 			found[p.Goal]++
+			for j := range p.Steps {
+				found[p.Steps[j].Kind]++
+			}
 		}
 		for _, s := range subjects {
-			if want := fewestSteps(grants, subjects, subjects[5], s); !maps.Equal(got[s], want) {
+			if want := fewestSteps(grants, pods, subjects, subjects[5], s); !maps.Equal(got[s], want) {
 				t.Fatalf("seed %d, %s: %v, want %v; grants %+v", seed, s, got[s], want, grants)
 			}
 		}
 	}
-	if len(found) != 3 || min(found[GoalClusterAdmin], found[GoalSecrets], found[GoalAWSAdmin]) < 100 {
-		t.Errorf("paths by goal = %v: too few to prove anything", found)
+	if min(found[GoalClusterAdmin], found[GoalSecrets], found[GoalAWSAdmin]) < 100 || min(found["run-privileged"], found["privileged-pod"]) < 30 {
+		t.Errorf("paths by goal and steps by kind = %v: too few to prove anything", found)
 	}
 }
 

@@ -184,7 +184,20 @@ aws-admin: reached by 1 of 1 subject
 | `aws-admin` | An IAM role that AG009 reports, its own or one that it can assume. Needs `--iam-dir`. |
 | a subject | Acting as it, written as in [Subjects](#subjects). |
 
-The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, and IAM roles. Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, and IAM roles. Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+
+A privileged pod on a Linux node reads the tokens of all pods there, of whichever namespace. Three steps lead over a node:
+
+- `run-privileged`: whoever can run pods in a namespace can run a privileged one, and choose its node by naming it in the pod. So it gets to every ServiceAccount that a pod in the input runs as, unless Pod Security forbids privileged pods in that namespace (`pod-security.kubernetes.io/enforce` with `baseline` or `restricted`) and the subject cannot change the label. Full control of a namespace can change it. If the labels are not known, the step says `unless Pod Security forbids privileged pods`.
+  Whoever may only add ephemeral containers (`pods/ephemeralcontainers`) gets the same step in a pod that runs already, so not on a node of its choice.
+- `exec-into` a pod that has access to its node already. Pod Security does not stop a command in it (`pods/exec`), but it does stop a change of such a pod, so for that its label counts too.
+- `privileged-pod`: a pod of the subject itself has that access. Somebody who only has a token of the subject does not get this step.
+
+From a pod that runs already the way leads only to pods on the same node. The tool does not look at which node a pod is on, so these steps say `if a pod of the next one is on the same node`. A pod has access to its node if one of its containers
+
+- is privileged and may run as root,
+- mounts the directory of the kubelet's pods, the socket of the container engine, or a directory above them, and may run as root or in the group of root, which is what a container with only `runAsUser` or `runAsNonRoot` gets, or
+- sees the processes of the node, through `hostPID` or a mounted `/proc`, and may run as root. The exception is one that drops all capabilities and does not add `SYS_PTRACE` or `SYS_ADMIN`.
 
 Flags: `-f`, `--iam-dir`, `--to`, `-o table|json|yaml`.
 
@@ -288,7 +301,7 @@ rules:
   resources: [roles, rolebindings, clusterroles, clusterrolebindings]
   verbs: [list]
 - apiGroups: [""]
-  resources: [serviceaccounts, pods]
+  resources: [serviceaccounts, pods, namespaces]
   verbs: [list]
 - apiGroups: [apps]
   resources: [deployments, statefulsets, daemonsets, replicasets]
@@ -301,6 +314,7 @@ rules:
 The integration tests run the tool as a user that has exactly these permissions, against Kubernetes 1.34 and 1.37.
 
 - RBAC objects are always listed in the whole cluster. ServiceAccounts and workloads are listed in the audited namespace only, or everywhere with `-A`. If any of the RBAC objects or the ServiceAccounts cannot be listed, the audit stops with exit code 1.
+- Access to namespaces is optional, and only `paths` and `who-can` ask for it. Without it there is a warning, and the steps that Pod Security could forbid say so.
 - Access to workloads is optional. Without it there is a warning, AG008 is incomplete, and subjects are not recognized by their workloads.
 - Without `-A` and `-n`, the namespace of the kubeconfig context is audited.
 
@@ -521,7 +535,8 @@ General:
 - What cannot be resolved is a warning, and a warning changes the exit code only with `--strict`.
 - The keyword heuristic, the database names of AG006 and the recognition of Kubernetes' own identities in a live `--all-subjects` audit are heuristics on names and labels. They can miss and they can match too much.
 - The blast radius follows escalation paths for one step only; `paths` follows them all the way.
-- `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace, and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), the way from a privileged pod to its node and the other pods on it, or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
+- `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace (only the way over a node goes by the name of the pod), and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
+- Of a node, `paths` and `who-can` know only the tokens of the ServiceAccounts and IAM roles of the pods on it. They do not know the Secrets that these pods mount, the identity of the kubelet, or what a control plane node has: there it is cluster-admin. They read the Pod Security labels, but not other admission policies (such as Kyverno, Gatekeeper or ValidatingAdmissionPolicy), the defaults and exemptions in the configuration of the API server, or node types that run no privileged pods, such as EKS Fargate. They miss a pod whose way to the node is a PersistentVolume, an ephemeral container that it already has, or a Windows HostProcess container, and somebody who runs pods with one identity and changes the Pod Security label with another. A pod that is over counts like one that runs. `audit`, `explain` and `suggest` do not follow a pod to its node at all; `audit` says so in a note.
 - `paths` stops with an error when the result would have more than 100,000 steps and resource names. Name a subject then.
 - A pod that belongs to a controller in the input is folded into it. Labels and Secret names that only the pod has are lost, so a label on such a pod alone does not select its ServiceAccount by the heuristic or by `--agent-label`. `--all-subjects` is not affected.
 - `pods/dynamic` is alpha in Kubernetes 1.38, and envtest had no API server for 1.38 when this was written. AG001 is tested as an RBAC grant, not against the live subresource. The integration tests are set up for Kubernetes 1.34 and 1.37.

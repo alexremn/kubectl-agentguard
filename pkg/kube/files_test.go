@@ -56,8 +56,8 @@ func wantError(t *testing.T, err error, parts ...string) {
 // refs lists every object of the snapshot as "Kind/namespace/name", in the snapshot's order.
 func refs(snap *Snapshot) []string {
 	workloads := make([]string, 0, len(snap.Workloads))
-	for _, w := range snap.Workloads {
-		workloads = append(workloads, w.Ref.String())
+	for i := range snap.Workloads {
+		workloads = append(workloads, snap.Workloads[i].Ref.String())
 	}
 	return slices.Concat(
 		refsOf("ServiceAccount", snap.ServiceAccounts),

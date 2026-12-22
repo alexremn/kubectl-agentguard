@@ -49,8 +49,8 @@ func TestExamples_ExpectedFilesAreWhatTheCommandsPrint(t *testing.T) {
 	} {
 		t.Run(tt.file, func(t *testing.T) {
 			r := run(t, "", tt.args...)
-			if r.code() != tt.code || r.stderr != "" {
-				t.Errorf("exit code = %d (%v), want %d; stderr = %q, want none", r.code(), r.err, tt.code, r.stderr)
+			if r.code() != tt.code || strings.TrimSuffix(r.stderr, nodeNote+"\n") != "" {
+				t.Errorf("exit code = %d (%v), want %d; stderr = %q, want no warning", r.code(), r.err, tt.code, r.stderr)
 			}
 			path := filepath.Join("examples", "expected", tt.file)
 			if *update {

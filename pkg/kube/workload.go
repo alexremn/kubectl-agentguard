@@ -27,6 +27,7 @@ func newWorkload(obj metav1.Object) Workload {
 		ProjectsToken:  slices.ContainsFunc(template.Spec.Volumes, func(v corev1.Volume) bool { return hasToken(&v) }),
 		Labels:         labels,
 		SecretNames:    secretNames(&template.Spec),
+		HostAccess:     hostAccess(&template.Spec),
 	}
 }
 
@@ -143,7 +144,8 @@ type identity struct {
 // (AG008) depends on. Labels and SecretNames are left out on purpose. The labels of a genuine child are a superset
 // of its template's (pod-template-hash), so comparing them would stop real children from collapsing, and both
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
-// server adds a token volume to live pods: the kept workload takes it over from what it stands for.
+// server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
+// HostAccess of pods, which an admission webhook can add. An old ReplicaSet may have no pods, so its own does not count.
 func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) {
 	loaded := make(map[identity]bool, len(workloads))
 	for i := range workloads {
@@ -173,10 +175,13 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			}
 		}
 	}
-	projectsToken := map[identity]bool{} // by root
+	projectsToken, hostAccess := map[identity]bool{}, map[identity]string{} // by root
 	for i := range workloads {
-		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped && workloads[i].ProjectsToken {
-			projectsToken[root] = true
+		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
+			projectsToken[root] = projectsToken[root] || workloads[i].ProjectsToken
+			if workloads[i].Ref.Kind == "Pod" {
+				hostAccess[root] = cmp.Or(hostAccess[root], workloads[i].HostAccess)
+			}
 		}
 	}
 	isKept := map[ObjectRef]bool{}
@@ -184,6 +189,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 		w := workloads[i]
 		if _, isDropped := rootOf[w.ownerIdentity()]; !isDropped {
 			w.ProjectsToken = w.ProjectsToken || projectsToken[w.identity()]
+			w.HostAccess = cmp.Or(w.HostAccess, hostAccess[w.identity()])
 			kept = append(kept, w.Workload)
 			isKept[w.Ref] = true
 		}

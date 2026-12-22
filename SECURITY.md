@@ -24,15 +24,16 @@ remediation plan or fix timeline follows shortly after triage.
 Without `-f`, every command that reads a cluster sends only `list` requests, and
 only to the API server named in your kubeconfig: Roles, ClusterRoles,
 RoleBindings, ClusterRoleBindings, ServiceAccounts, Pods, Deployments,
-StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs. No command reads
-Secrets or creates, changes or deletes anything. There is no telemetry and
-no background service. A credential plugin configured in your kubeconfig runs
-as it does for `kubectl`.
+StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs, and for `paths` and
+`who-can` Namespaces. No command reads Secrets or creates, changes or deletes
+anything. There is no telemetry and no background service. A credential plugin
+configured in your kubeconfig runs as it does for `kubectl`.
 
 The ServiceAccount or user that runs a live audit needs `list` on these
 resources and nothing else; the README has the ClusterRole. If RBAC objects or
 ServiceAccounts cannot be listed, the audit fails. If a workload kind cannot be
-listed, the audit goes on with a warning and AG008 is incomplete.
+listed, the audit goes on with a warning and AG008 is incomplete. If namespaces
+cannot be listed, `paths` and `who-can` go on with a warning.
 
 `suggest` prints a proposed role to standard output. It applies nothing; review
 the proposal before you do.

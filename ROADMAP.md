@@ -19,7 +19,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 ### v0.3: attack paths, as in [kubesplaining](https://github.com/0hardik1/kubesplaining)
 
 - [x] Paths of several steps from one identity to a target: cluster-admin, the Secrets of `kube-system`, another subject, administrator access in AWS.
-- [ ] The step from a privileged pod to its node and to the other pods there, unless Pod Security forbids it.
+- [x] The step from a privileged pod to its node and to the other pods there, unless Pod Security forbids it.
 - [ ] More targets: root on a node, the identity of a node, the traffic of a Service.
 - [x] Both directions: what can this identity reach, and who can reach this target.
 - [ ] Steps through workload controllers and operators such as Argo CD, Flux and cert-manager.

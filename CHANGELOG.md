@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow a privileged pod to its node and to the ServiceAccounts and IAM roles of the other pods there. That is open to whoever can run pods in a namespace or add ephemeral containers to those there, unless Pod Security forbids privileged pods and the subject cannot change the label of the namespace, to whoever gets into a pod that has access to its node, and to such a pod itself. They find more paths than before.
+- For this they also ask for `list` on namespaces. It is optional: without it there is a warning, and the steps that Pod Security could forbid say so.
+- `audit` does not follow this step, so its verdicts and exit codes stay as they are. With the table output it says so in a note on stderr.
+
 ## 0.3.1 - 2026-12-22
 
 ### Fixed

@@ -247,7 +247,7 @@ type Evidence struct {
 	ResourceNames []string        `json:"resourceNames,omitempty"` // the rule's resourceNames, if any
 	Context       bool            `json:"context,omitempty"`       // supporting fact (AG002: the secrets grant), not the grant to remove
 
-	Workload *kube.ObjectRef `json:"workload,omitempty"` // AG008
+	Workload *kube.ObjectRef `json:"workload,omitempty"` // AG008, and the step privileged-pod of a path
 	IAM      *IAMEvidence    `json:"iam,omitempty"`      // AG007, AG009
 
 	Source        *kube.Source `json:"source,omitempty"`        // where the role, workload or IAM statement is defined

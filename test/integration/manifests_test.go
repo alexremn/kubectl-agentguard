@@ -19,7 +19,7 @@ rules:
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [roles, rolebindings, clusterroles, clusterrolebindings]
   verbs: [list]
-- {apiGroups: [""], resources: [serviceaccounts, pods], verbs: [list]}
+- {apiGroups: [""], resources: [serviceaccounts, pods, namespaces], verbs: [list]}
 - {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets, replicasets], verbs: [list]}
 - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [list]}
 ---
@@ -54,6 +54,59 @@ kind: ClusterRoleBinding
 metadata: {name: agentguard-without-workloads}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: agentguard-without-workloads}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agentguard-without-workloads}]
+`
+
+// podCreators are roles with different power over pods and the namespace. The pod that is worth reaching runs elsewhere.
+const podCreators = `
+apiVersion: v1
+kind: Namespace
+metadata: {name: node-target}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: strong, namespace: node-target}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: strong, namespace: node-target}
+spec: {serviceAccountName: strong, containers: [{name: c, image: example.com/c}]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: node-creator}
+rules: [{apiGroups: [""], resources: [pods], verbs: [create]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: node-labeller}
+rules: [{apiGroups: [""], resources: [pods], verbs: [create]}, {apiGroups: [""], resources: [namespaces], verbs: [patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: node-owner}
+rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: node-reader}
+rules: [{apiGroups: [""], resources: [pods, namespaces], verbs: [get, list]}]
+`
+
+// podCreator takes a namespace, what Pod Security enforces there, and one of these roles.
+const podCreator = `
+apiVersion: v1
+kind: Namespace
+metadata: {name: %[1]s, labels: {pod-security.kubernetes.io/enforce: %[2]s}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: agent, namespace: %[1]s}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: agent, namespace: %[1]s}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: %[3]s}
+subjects: [{kind: ServiceAccount, name: agent, namespace: %[1]s}]
 `
 
 // secretReader has one HIGH finding, AG005.

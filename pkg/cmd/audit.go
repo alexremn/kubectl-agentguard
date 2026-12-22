@@ -17,6 +17,9 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/render"
 )
 
+// nodeNote is what a reader of a clean audit would otherwise not think of. It is no warning: --strict does not count it.
+const nodeNote = "note: audit does not follow a privileged pod to its node and the other pods there; kubectl agentguard paths does"
+
 const (
 	agentLabelFlag = "agent-label"
 	baselineFlag   = "baseline"
@@ -183,5 +186,6 @@ func (o *auditOptions) print(report *audit.Report, failOn audit.Severity, failed
 	if o.output == "sarif" {
 		return render.SARIF(out, report, buildinfo.Version)
 	}
+	fmt.Fprintln(o.streams.ErrOut, nodeNote)
 	return render.AuditTable(out, report, render.UseColor(o.global.noColor, out))
 }

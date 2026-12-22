@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -404,6 +406,72 @@ func TestPaths_InARealCluster(t *testing.T) {
 	r := decode[audit.PathReport](t, runAs(t, listers, "paths", "agents/ai-agent", "--to", "cluster-admin", "-o", "json"))
 	if len(r.Paths) != 1 || len(r.Paths[0].Steps) != 2 || r.Paths[0].Steps[0].Kind != "exec-into" {
 		t.Errorf("paths = %+v, want one through the pods of another ServiceAccount", r.Paths)
+	}
+}
+
+// The API server is the judge: paths leads over a node exactly for those who can start a privileged pod in their namespace,
+// if need be after they have changed its label. The ClusterRole admin is not among them: no controller fills it here.
+func TestPaths_PodSecurityStopsWhomTheAPIServerRefuses(t *testing.T) {
+	mustCreate(t, podCreators)
+	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigOf(t, "system:masters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached := 0
+	for _, level := range []string{"privileged", "baseline"} {
+		for _, role := range []string{"node-creator", "node-labeller", "node-owner", "node-reader"} {
+			namespace := level + "-" + role
+			mustCreate(t, fmt.Sprintf(podCreator, namespace, level, role))
+
+			r := decode[audit.PathReport](t, runAs(t, listers, "paths", namespace+"/agent", "--to", "node-target/strong", "-o", "json"))
+
+			as := rest.CopyConfig(config)
+			as.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + namespace + ":agent"}
+			c, err := client.New(as, client.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := canRunPrivileged(t, c, namespace)
+			if got := len(r.Paths) == 1; got != want {
+				t.Errorf("%s: paths leads over a node = %v, the API server lets it run a privileged pod = %v", namespace, got, want)
+			}
+			if want {
+				reached++
+			}
+			if len(r.Paths) == 1 && strings.Contains(r.Paths[0].Steps[0].Note, "not known") {
+				t.Errorf("%s: note %q, though the labels can be read", namespace, r.Paths[0].Steps[0].Note)
+			}
+		}
+	}
+	if reached == 0 || reached == 8 {
+		t.Errorf("%d of 8 can run a privileged pod: the test proves nothing", reached)
+	}
+}
+
+// canRunPrivileged tries it, after an attempt to let the namespace allow it.
+func canRunPrivileged(t *testing.T, c client.Client, namespace string) bool {
+	t.Helper()
+	labelErr := c.Patch(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}},
+		client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}`)))
+	if labelErr != nil && !apierrors.IsForbidden(labelErr) {
+		t.Fatal(labelErr)
+	}
+	privileged := true
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		err := c.Create(t.Context(), &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "privileged", Namespace: namespace},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name: "c", Image: "example.com/c", SecurityContext: &corev1.SecurityContext{Privileged: &privileged},
+			}}},
+		}, client.DryRunAll)
+		if err != nil && !apierrors.IsForbidden(err) {
+			t.Fatal(err)
+		}
+		// Pod Security reads the label from a cache, which may still have the old one.
+		isStale := err != nil && labelErr == nil && strings.Contains(err.Error(), "violates PodSecurity")
+		if !isStale || time.Now().After(deadline) {
+			return err == nil
+		}
 	}
 }
 
