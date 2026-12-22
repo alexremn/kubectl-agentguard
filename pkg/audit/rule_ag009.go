@@ -25,12 +25,16 @@ func adminFinding(subject Subject, violations []eks.Violation) Finding {
 	f := newFinding("AG009", subject, "")
 	sorted := sortViolations(violations)
 	for i := range sorted {
-		e := iamEvidence(&sorted[i])
-		e.Summary = adminSummary(&sorted[i])
-		f.Evidence = append(f.Evidence, e)
+		f.Evidence = append(f.Evidence, adminEvidence(&sorted[i]))
 	}
 	f.Message = iamMessage(&f)
 	return f
+}
+
+func adminEvidence(v *eks.Violation) Evidence {
+	e := iamEvidence(v)
+	e.Summary = adminSummary(v)
+	return e
 }
 
 func adminSummary(v *eks.Violation) string {

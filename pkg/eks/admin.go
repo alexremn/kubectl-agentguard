@@ -116,6 +116,7 @@ func (a *adminCheck) statements(document *Document, role *Role, trust string) []
 		if len(allowed) > 0 {
 			violations = append(violations, Violation{
 				Role: role, Policy: document.Name, Sid: s.Sid, Actions: entriesFor(s, allowed), Trust: trust, Source: s.Source,
+				Resources: s.resourceTexts(), Conditions: s.conditionTexts(),
 			})
 		}
 	}

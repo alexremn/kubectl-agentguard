@@ -18,6 +18,8 @@ kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/ia
 kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects -o yaml    # audit.yaml, exit code 2
 kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects -o sarif   # audit.sarif, exit code 2
 kubectl agentguard explain agents/ai-agent -f examples/vulnerable-agent.yaml                                # explain.txt, exit code 0
+kubectl agentguard paths agents/ai-agent -f examples/vulnerable-agent.yaml --iam-dir examples/iam            # paths.txt, exit code 0
+kubectl agentguard who-can delete pvc -n agents -f examples/vulnerable-agent.yaml                           # who-can.txt, exit code 0
 kubectl agentguard suggest agents/ai-agent -f examples/vulnerable-agent.yaml                                # suggest.yaml, exit code 0
 ```
 

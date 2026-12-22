@@ -1,0 +1,562 @@
+package audit
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	rbacv1 "k8s.io/api/rbac/v1"
+
+	"github.com/alexremn/kubectl-agentguard/pkg/eks"
+	"github.com/alexremn/kubectl-agentguard/pkg/kube"
+)
+
+// The goals of a path, besides a subject.
+const (
+	GoalClusterAdmin = "cluster-admin" // full control of the cluster
+	GoalAWSAdmin     = "aws-admin"     // an IAM role that AG009 reports
+	GoalSecrets      = "secrets"       // reading every Secret, or those of kube-system
+)
+
+const systemNamespace = "kube-system"
+
+// maxSize bounds the output, in steps and the resource names in them: the paths of a chain of n subjects have n*n/2 steps.
+const maxSize = 100_000
+
+// PathOptions select the paths to look for. Without From they start at every subject, without Goal they end at every goal.
+type PathOptions struct {
+	From *Subject
+	Goal string // one of the goals above, or a subject as ParseSubject reads it
+
+	Access *Access // the goal is a permission; instead of Goal
+}
+
+// PathStep is one step of a Path: what its holder can do, and which identity or goal that leads to.
+type PathStep struct {
+	Kind     string   `json:"kind"` // a kind of EscalationPath, read-secrets, iam-role or holds
+	To       string   `json:"to"`
+	Evidence Evidence `json:"evidence"`
+	Note     string   `json:"note,omitempty"`
+}
+
+// Path is a shortest way from a subject to a goal.
+type Path struct {
+	From  Subject    `json:"from"`
+	Goal  string     `json:"goal"`
+	Steps []PathStep `json:"steps"`
+}
+
+// PathReport is the result of Paths. No path to a goal means that none of the steps this package knows leads there.
+type PathReport struct {
+	Goals    []string `json:"goals"` // what was looked for
+	Paths    []Path   `json:"paths"` // by goal, the shortest first
+	Subjects int      `json:"subjects"`
+	Skipped  int      `json:"skipped"` // Kubernetes' own identities
+	Warnings []string `json:"warnings"`
+}
+
+// Paths returns how subjects get to more power over any number of steps. iam may be nil. The error wraps
+// ErrSubjectNotFound when snap does not contain a subject that opts names.
+func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathReport, error) {
+	r, err := newResolver(snap, iam)
+	if err != nil {
+		return nil, err
+	}
+	report := &PathReport{Goals: []string{GoalClusterAdmin, GoalSecrets}, Paths: []Path{}}
+	if iam != nil {
+		report.Goals = append(report.Goals, GoalAWSAdmin)
+	}
+	var target *Subject
+	if opts.Goal != "" {
+		if target, err = r.goalSubject(opts.Goal, iam != nil); err != nil {
+			return nil, err
+		}
+		report.Goals = []string{opts.Goal}
+		if target != nil {
+			report.Goals[0] = target.String()
+		}
+	}
+	if opts.Access != nil {
+		report.Goals = []string{opts.Access.String()}
+	}
+	candidates := slices.DeleteFunc(slices.Clone(r.subjects), func(s Subject) bool { return target != nil && s == *target })
+	sources := slices.DeleteFunc(slices.Clone(candidates), r.isBootstrapIdentity)
+	report.Skipped = len(candidates) - len(sources)
+	if opts.From != nil {
+		if !r.has(*opts.From) {
+			return nil, fmt.Errorf("%w: %s", ErrSubjectNotFound, *opts.From)
+		}
+		sources, report.Skipped = []Subject{*opts.From}, 0
+	}
+	report.Subjects = len(sources)
+	g := r.newReach(opts.Access)
+	size := 0
+	for _, goal := range report.Goals {
+		next := g.backwardsFrom(goalKeys(goal, opts.Access), target)
+		paths := make([]Path, 0, len(sources))
+		for _, s := range sources {
+			if steps := r.follow(next, s, goal); len(steps) > 0 {
+				paths = append(paths, Path{From: s, Goal: goal, Steps: steps})
+				for i := range steps {
+					size += 1 + len(steps[i].Evidence.ResourceNames)
+				}
+			}
+			if size > maxSize {
+				return nil, fmt.Errorf("the paths have more than %d steps and resource names: name a subject", maxSize)
+			}
+		}
+		slices.SortStableFunc(paths, func(a, b Path) int { return cmp.Compare(len(a.Steps), len(b.Steps)) })
+		report.Paths = append(report.Paths, paths...)
+	}
+	var iamWarnings []string
+	if opts.Access == nil && (opts.Goal == "" || opts.Goal == GoalAWSAdmin) { // no other goal has to do with IAM
+		iamWarnings = r.iamWarnings(iam, r.byScope[clusterScope])
+	}
+	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings)
+	return report, nil
+}
+
+// goalSubject returns the subject that goal names, or nil for one of the constant goals.
+func (r *resolver) goalSubject(goal string, hasIAM bool) (*Subject, error) {
+	switch goal {
+	case GoalClusterAdmin, GoalSecrets:
+		return nil, nil
+	case GoalAWSAdmin:
+		if !hasIAM {
+			return nil, errors.New("the goal " + GoalAWSAdmin + " needs --iam-dir")
+		}
+		return nil, nil
+	}
+	subject, err := ParseSubject(goal)
+	if err != nil {
+		return nil, fmt.Errorf("unknown goal %q: want %s, %s, %s or a subject: %w", goal, GoalClusterAdmin, GoalSecrets, GoalAWSAdmin, err)
+	}
+	if !r.has(subject) {
+		return nil, fmt.Errorf("%w: %s", ErrSubjectNotFound, subject)
+	}
+	return &subject, nil
+}
+
+// step is an edge of the graph: what one subject can do. The evidence is made only for the steps of a result.
+type step struct {
+	kind  string
+	from  Subject
+	grant grant
+	hit   hit
+	// It gives no credentials of the subject it leads to: impersonation of anybody but system:masters, who can run pods.
+	actsOnly bool
+	shown    *Evidence // set for an IAM role from the start, for a grant once a path needs it
+}
+
+// reach is the graph of all steps, by where they lead: a goal, a subject, or a set of subjects such as the ServiceAccounts
+// of a namespace. The sets keep it linear in the grants of all subjects, also when everybody reaches everybody.
+type reach struct {
+	into     map[string][]*step
+	warnings []string
+
+	isImpersonationAsked bool // the goal is a permission to impersonate
+}
+
+// The keys of the sets of subjects.
+const (
+	anyUser    = "every user" // not the ServiceAccounts: the API server wants "impersonate" on serviceaccounts for their usernames
+	anyGroup   = "every group"
+	anyAccount = "some account" // of any namespace: what leads to a set of ServiceAccounts leads to the groups they are all in
+	anyDefault = "some default" // the ServiceAccount "default" of any namespace
+	theAccess  = "the access"   // that PathOptions ask for
+)
+
+func accountsOf(scope string) string { return "accounts of " + scope }
+func accountsNamed(n string) string  { return "accounts named " + n }
+func controlOf(scope string) string  { return "control of " + scope }
+
+// setsOf returns the keys under which the steps to s are.
+func setsOf(s Subject) []string {
+	switch s.Kind {
+	case KindServiceAccount:
+		return []string{s.String(), accountsOf(s.Namespace), accountsOf(clusterScope), accountsNamed(s.Name)}
+	case KindUser:
+		return []string{s.String(), anyUser}
+	}
+	keys := []string{s.String(), anyGroup}
+	// Every namespace has the ServiceAccount "default", which the input may not name. It is a member of these.
+	switch namespace, isOfNamespace := strings.CutPrefix(s.Name, groupServiceAccounts+":"); {
+	case isOfNamespace:
+		keys = append(keys, accountsOf(namespace), accountsOf(clusterScope), accountsNamed(defaultAccount),
+			Subject{Kind: KindServiceAccount, Namespace: namespace, Name: defaultAccount}.String())
+	case s.Name == groupServiceAccounts || s.Name == groupAuthenticated:
+		keys = append(keys, anyAccount, anyDefault)
+	}
+	return keys
+}
+
+// fullControl are the keys of what full control of a scope leads to.
+func fullControl(scope string) []string {
+	switch scope {
+	case clusterScope:
+		return []string{GoalClusterAdmin, GoalSecrets, accountsOf(clusterScope), anyUser, anyGroup}
+	case systemNamespace:
+		return []string{GoalSecrets, accountsOf(scope), controlOf(scope), controlOf(someNamespace)}
+	default:
+		return []string{accountsOf(scope), controlOf(scope), controlOf(someNamespace)}
+	}
+}
+
+const someNamespace = "some namespace"
+
+// goalKeys returns the keys that the last step to a goal is under. Whoever controls the scope of a permission can give it to
+// itself.
+func goalKeys(goal string, access *Access) []string {
+	switch {
+	case access == nil:
+		return []string{goal}
+	case access.clusterScoped:
+		return []string{theAccess, GoalClusterAdmin}
+	case access.Namespace != "":
+		return []string{theAccess, GoalClusterAdmin, controlOf(access.Namespace), controlOf(clusterScope)}
+	default:
+		return []string{theAccess, GoalClusterAdmin, controlOf(someNamespace)}
+	}
+}
+
+func (r *resolver) newReach(access *Access) *reach {
+	g := &reach{into: map[string][]*step{}}
+	for _, s := range r.subjects {
+		grants := r.grants(s)
+		add := func(kind string, h *hit, keys ...string) {
+			actsOnly := kind == impersonateStep && keys[0] != GoalClusterAdmin
+			var e *step
+			put := func(key string) {
+				// The search takes the first step that it can use. Those that lead to the same place in the same way are never used.
+				for i := len(g.into[key]) - 1; i >= 0 && g.into[key][i].from == s; i-- {
+					if other := g.into[key][i]; other.actsOnly == actsOnly && (other.kind == impersonateStep) == (kind == impersonateStep) {
+						return
+					}
+				}
+				if e == nil {
+					e = &step{kind: kind, from: s, grant: grants[h.grant], hit: *h, actsOnly: actsOnly}
+				}
+				g.into[key] = append(g.into[key], e)
+			}
+			for _, key := range keys {
+				put(key)
+			}
+			if slices.ContainsFunc(keys, func(key string) bool { return strings.HasPrefix(key, accountsOf("")) }) {
+				put(anyAccount)
+			}
+		}
+		each := func(hits []hit, visit func(h *hit, scope string)) {
+			for i := range hits {
+				visit(&hits[i], grants[hits[i].grant].scope())
+			}
+		}
+		if access != nil {
+			each(access.hits(grants), func(h *hit, _ string) { add("holds", h, theAccess) })
+			g.isImpersonationAsked = access.isImpersonation()
+		}
+		each(fullWildcards(grants), func(h *hit, scope string) {
+			rule := grants[h.grant].rule
+			h.apiGroups, h.resources, h.verbs = rule.APIGroups, rule.Resources, rule.Verbs
+			add("full-control", h, fullControl(scope)...)
+		})
+		each(scan(grants, unscopedSecretProbes), func(h *hit, scope string) {
+			if scope == clusterScope || scope == systemNamespace {
+				add("read-secrets", h, GoalSecrets)
+			}
+		})
+		each(runPodHits(grants), func(h *hit, scope string) {
+			add("run-as", h, accountsOf(scope))
+			// The pod can mount what the namespace has.
+			if scope == clusterScope || scope == systemNamespace {
+				add("run-as", h, GoalSecrets)
+			}
+			if access != nil && access.isMountedIn(scope) {
+				add("run-as", h, theAccess)
+			}
+		})
+		each(scan(grants, slices.Concat(podCommandProbes, servedInjectionProbes, podImageProbes)), func(h *hit, scope string) {
+			add("exec-into", h, accountsOf(scope))
+		})
+		each(scan(grants, tokenProbes), func(h *hit, scope string) {
+			add("mint-token", h, accountKeys(scope, grants[h.grant].rule.ResourceNames)...)
+		})
+		addImpersonation(grants, add)
+		addBypass(grants, add)
+		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
+		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
+			evidence := adminEvidence(&violations[0])
+			g.into[GoalAWSAdmin] = append(g.into[GoalAWSAdmin], &step{kind: iamRoleStep, from: s, shown: &evidence})
+		}
+		direct := slices.DeleteFunc(slices.Clone(grants), func(g grant) bool { return g.via != "" }) // a group has its own warning
+		if hits := scan(direct, constrainedImpersonationProbes); len(hits) > 0 {
+			g.warnings = append(g.warnings, fmt.Sprintf("%s holds a constrained impersonation permission (%s): paths do not follow it",
+				s, strings.Join(hits[0].verbs, ", ")))
+		}
+	}
+	return g
+}
+
+var (
+	mutatingWebhookProbes = []probe{{group: admissionGroup, resource: "mutatingwebhookconfigurations", verbs: writeVerbs, clusterScoped: true}}
+
+	impersonateAccountProbes = []probe{{resource: "serviceaccounts", verbs: []string{"impersonate"}}}
+	impersonateUserProbes    = []probe{{resource: "users", verbs: []string{"impersonate"}, clusterScoped: true}}
+	impersonateGroupProbes   = []probe{{resource: "groups", verbs: []string{"impersonate"}, clusterScoped: true}}
+
+	constrainedImpersonationProbes = slices.DeleteFunc(slices.Clone(impersonationProbes), func(p probe) bool { return p.group == "" })
+)
+
+// defaultAccount is the ServiceAccount that Kubernetes creates in every namespace.
+const defaultAccount = "default"
+
+// accountKeys are the keys of the ServiceAccounts in a scope, or of the named ones.
+func accountKeys(scope string, names []string) []string {
+	if len(names) == 0 {
+		return []string{accountsOf(scope)}
+	}
+	keys := make([]string, 0, len(names))
+	for _, name := range names {
+		if name == defaultAccount {
+			keys = append(keys, anyDefault)
+		}
+		if scope == clusterScope {
+			keys = append(keys, accountsNamed(name))
+		} else {
+			keys = append(keys, Subject{Kind: KindServiceAccount, Namespace: scope, Name: name}.String())
+		}
+	}
+	return keys
+}
+
+type addStep func(kind string, h *hit, keys ...string)
+
+// addImpersonation adds whom grants can impersonate. A request that impersonates a group must impersonate a user too.
+func addImpersonation(grants []grant, add addStep) {
+	accounts, users := scan(grants, impersonateAccountProbes), scan(grants, impersonateUserProbes)
+	for i := range accounts {
+		g := &grants[accounts[i].grant]
+		add(impersonateStep, &accounts[i], accountKeys(g.scope(), g.rule.ResourceNames)...)
+	}
+	for i := range users {
+		names := grants[users[i].grant].rule.ResourceNames
+		if len(names) == 0 {
+			add(impersonateStep, &users[i], anyUser)
+		}
+		for _, name := range names {
+			add(impersonateStep, &users[i], Subject{Kind: KindUser, Name: name}.String()) // for that of a ServiceAccount there is no such subject
+		}
+	}
+	// Full control of a namespace is not in scan, and is one of its ServiceAccounts too.
+	if len(accounts)+len(users) == 0 && !slices.ContainsFunc(grants, func(g grant) bool { return g.isFullWildcard() }) {
+		return
+	}
+	groups := scan(grants, impersonateGroupProbes)
+	for i := range groups {
+		names := grants[groups[i].grant].rule.ResourceNames
+		if len(names) == 0 || slices.Contains(names, groupMasters) {
+			add(impersonateStep, &groups[i], fullControl(clusterScope)...)
+		}
+		for _, name := range names {
+			if name != groupMasters {
+				add(impersonateStep, &groups[i], Subject{Kind: KindGroup, Name: name}.String())
+			}
+		}
+	}
+}
+
+// addBypass adds where grants can give their holder more permissions: with bind and a binding to write, or with escalate and
+// a role to change. Creating a role is not enough for the second: nobody is bound to it. Which names the written objects may have is not looked at.
+func addBypass(grants []grant, add addStep) {
+	rbacProbe := func(resource string, isClusterScoped bool, verbs ...string) []probe {
+		return []probe{{group: rbacv1.GroupName, resource: resource, verbs: verbs, clusterScoped: isClusterScoped}}
+	}
+	for _, way := range []struct {
+		bypass, write []probe
+		isCluster     bool // the way leads to the whole cluster
+	}{
+		{rbacProbe("clusterroles", false, "bind"), rbacProbe("clusterrolebindings", true, writeVerbs...), true},
+		{rbacProbe("clusterroles", true, "escalate"), rbacProbe("clusterroles", true, "patch", "update"), true},
+		{rbacProbe("clusterroles", false, "bind"), rbacProbe("rolebindings", false, writeVerbs...), false},
+		{rbacProbe("roles", false, "escalate"), rbacProbe("roles", false, "patch", "update"), false},
+	} {
+		writes := map[string]bool{} // by scope
+		for _, i := range grantsOf(scan(grants, way.write)) {
+			writes[grants[i].scope()] = true
+		}
+		if len(writes) == 0 {
+			continue
+		}
+		hits, isEverywhereDone := scan(grants, way.bypass), false
+		for i := range hits {
+			g := &grants[hits[i].grant]
+			names := g.rule.ResourceNames
+			if way.bypass[0].verbs[0] == "bind" && len(names) > 0 && !slices.Contains(names, clusterAdmin) {
+				continue // the power of other roles is not looked at; explain shows the grant
+			}
+			switch {
+			case way.isCluster && g.scope() == clusterScope:
+				add("rbac-escalate", &hits[i], fullControl(clusterScope)...)
+			case way.isCluster:
+			case g.scope() != clusterScope:
+				if writes[g.scope()] || writes[clusterScope] {
+					add("rbac-escalate", &hits[i], fullControl(g.scope())...)
+				}
+			case isEverywhereDone: // all grants for the whole cluster lead to the same places
+			case writes[clusterScope]: // every namespace, one at a time
+				add("rbac-escalate", &hits[i], accountsOf(clusterScope), GoalSecrets, controlOf(clusterScope), controlOf(someNamespace))
+				isEverywhereDone = true
+			default:
+				isEverywhereDone = true
+				for _, scope := range slices.Sorted(maps.Keys(writes)) {
+					add("rbac-escalate", &hits[i], fullControl(scope)...)
+				}
+			}
+		}
+	}
+}
+
+func grantsOf(hits []hit) []int {
+	indexes := make([]int, 0, len(hits))
+	for i := range hits {
+		indexes = append(indexes, hits[i].grant)
+	}
+	return indexes
+}
+
+// The kinds of step that matter to the search.
+const (
+	impersonateStep = "impersonate"
+	iamRoleStep     = "iam-role"
+)
+
+// place is where a way can be: a subject whose credentials it has, or one that it only acts as. Impersonation gives no token,
+// so it does not lead on to an IAM role. Nor to another impersonation, because the API server asks for the permission of the
+// one who sends the request.
+type place struct {
+	subject  Subject
+	actsOnly bool
+}
+
+// onward is the next step on a shortest way, and the place it leads to; none when it leads to the goal.
+type onward struct {
+	step *step
+	to   *place
+}
+
+func (g *reach) needsCredentials(e *step) bool {
+	return e.kind == iamRoleStep || e.kind == impersonateStep || e.kind == "holds" && g.isImpersonationAsked
+}
+
+// backwardsFrom returns the first step of a shortest way to the goal for every place that has one. target is the goal when
+// it is a subject.
+func (g *reach) backwardsFrom(goals []string, target *Subject) map[place]onward {
+	next := map[place]onward{}
+	type visit struct {
+		key      string
+		actsOnly bool
+	}
+	seen := map[visit]bool{}
+	var queue []place
+	arrive := func(key string, to *place) {
+		v := visit{key, to != nil && to.actsOnly}
+		if seen[v] {
+			return
+		}
+		seen[v] = true
+		for _, e := range g.into[key] {
+			if to != nil && to.actsOnly != e.actsOnly || target != nil && e.from == *target {
+				continue
+			}
+			for _, from := range []place{{e.from, false}, {e.from, true}} {
+				if _, known := next[from]; known || from.actsOnly && g.needsCredentials(e) {
+					continue
+				}
+				next[from] = onward{e, to}
+				queue = append(queue, from)
+			}
+		}
+	}
+	if target == nil {
+		for _, key := range goals {
+			arrive(key, nil)
+		}
+	} else {
+		queue = append(queue, place{*target, false}, place{*target, true})
+	}
+	for i := 0; i < len(queue); i++ {
+		to := queue[i]
+		for _, key := range setsOf(to.subject) {
+			arrive(key, &to)
+		}
+	}
+	return next
+}
+
+// follow writes down the way from s to the goal, or nothing when there is none.
+func (r *resolver) follow(next map[place]onward, s Subject, goal string) []PathStep {
+	var steps []PathStep
+	for at := (place{subject: s}); ; {
+		n, known := next[at]
+		if !known {
+			return steps
+		}
+		out := PathStep{Kind: n.step.kind, To: goal, Evidence: n.step.evidence()}
+		if n.to != nil {
+			out.To = n.to.subject.String()
+			if n.step.kind == "exec-into" {
+				out.Note = r.execNote(n.to.subject, next[*n.to].step)
+			}
+		}
+		if out.Evidence.IAM != nil {
+			out.Note = roleNote(out.Evidence.IAM, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")
+		}
+		steps = append(steps, out)
+		if n.to == nil {
+			return steps
+		}
+		at = *n.to
+	}
+}
+
+// execNote says what getting into a pod of the subject depends on. then is the step after that, or nil. For an IAM role the pod
+// has another token, which EKS mounts whatever the pod says about that of the ServiceAccount.
+func (r *resolver) execNote(s Subject, then *step) string {
+	switch {
+	case s.Kind == KindGroup:
+		return "if a pod runs as a member"
+	case len(r.workloads[s]) == 0:
+		return "if a pod runs as it: the input has none"
+	case len(r.mountingWorkloads(s)) == 0 && (then == nil || then.kind != iamRoleStep):
+		return "if a pod has its token: none in the input mounts it"
+	default:
+		return ""
+	}
+}
+
+// roleNote says what getting an IAM role depends on. AG009 reports a role whatever its trust policy says.
+func roleNote(iam *IAMEvidence, isMinted bool) string {
+	switch {
+	case len(iam.Via) > 0 && isMinted:
+		return "unless the first role comes from EKS Pod Identity, which takes only a token that is bound to a pod"
+	case len(iam.Via) > 0:
+		return ""
+	case iam.Trust == "other" || iam.Trust == "none":
+		return "if its trust policy lets the ServiceAccount: it does not name EKS"
+	case iam.Trust == "pod-identity" && isMinted:
+		return "EKS Pod Identity takes only a token that is bound to a pod"
+	default:
+		return ""
+	}
+}
+
+func (e *step) evidence() Evidence {
+	if e.shown == nil {
+		h := e.hit
+		h.grant = 0
+		e.shown = &itemsOf([]grant{e.grant}, []hit{h})[0].Evidence
+	}
+	return *e.shown
+}

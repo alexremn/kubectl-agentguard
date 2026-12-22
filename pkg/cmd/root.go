@@ -43,6 +43,8 @@ func NewRootCmd(streams genericiooptions.IOStreams) *cobra.Command {
 	root.AddCommand(newAuditCmd(configFlags, g, streams))
 	root.AddCommand(newExplainCmd(configFlags, g, streams))
 	root.AddCommand(newSuggestCmd(configFlags, streams))
+	root.AddCommand(newPathsCmd(configFlags, streams))
+	root.AddCommand(newWhoCanCmd(configFlags, streams))
 	// cobra auto-adds `completion` via ExecuteC(); do NOT add it here.
 	return root
 }

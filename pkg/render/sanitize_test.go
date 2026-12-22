@@ -62,3 +62,9 @@ func TestSanitize_ReplacesOnlyCharactersThatDriveATerminalOrBreakALine(t *testin
 		})
 	}
 }
+
+func TestSanitize_BreaksUpCommandsOfAGitHubRunner(t *testing.T) {
+	if got := render.Sanitize("User/##[error]forged"); got != "User/#?[error]forged" {
+		t.Errorf("got %q", got)
+	}
+}

@@ -65,6 +65,11 @@ check "explain exits 0" 0 explain.txt explain agents/ai-agent -f "$vulnerable"
 same "explain prints the expected output" examples/expected/explain.txt explain.txt
 check "suggest exits 0" 0 suggest.yaml suggest agents/ai-agent -f "$vulnerable"
 same "suggest prints the expected output" examples/expected/suggest.yaml suggest.yaml
+check "paths exits 0" 0 paths.txt paths agents/ai-agent -f "$vulnerable" --iam-dir examples/iam
+same "paths prints the expected output" examples/expected/paths.txt paths.txt
+check "who-can exits 0" 0 who-can.txt who-can delete pvc -n agents -f "$vulnerable"
+same "who-can prints the expected output" examples/expected/who-can.txt who-can.txt
+check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"
 
 check "the fixed example exits 0" 0 fixed.txt audit -f "$fixed" --all-subjects
 check "--fail-on critical passes a HIGH finding" 0 high.txt audit -f "$vulnerable" --subject agents/cleanup --fail-on critical

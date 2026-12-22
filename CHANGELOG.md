@@ -6,9 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `paths`: how an identity gets to cluster-admin, to every Secret, to administrator access in AWS or to another subject, over any number of steps, with the grant behind each step. `paths --to` answers the reverse, who reaches it.
+- `who-can`: who has a permission, and who can get to it over other identities.
+- `audit --baseline`: leaves out the findings of an earlier audit, so only new or more severe ones fail the run.
+- The evidence of AG007 and AG009 has the resources and conditions of the IAM statement and the trust policy of the role in JSON and YAML.
 - `suggest --iam-dir`: with the IAM files, `suggest` also removes the pod and workload access that AG010 flags because of the AWS role of another ServiceAccount. In 0.2.2 it kept that access, and the entry below that rebinding leaves no finding was wrong for it. Without `--iam-dir` the notes say that those roles were not checked, and a bound ServiceAccount is a warning.
 - A warning when a Pod Identity association has a `target_role_arn` that is not statically known, is known only after apply, names no role of `--iam-dir`, or could also be a powerful role of another directory. The pod gets the credentials of that role, and before it was left out without a word. With `--strict` the warning makes the exit code 1 where it was 0.
 - A target role that trusts its whole account is followed also when the files do not show the policy that allows the step, because the association proves it. An audit can therefore fail where it passed.
+
+### Changed
+
+- The SARIF fingerprint of AG007 and AG009 includes the trust policy, the resources and the conditions, so a dismissed alert no longer hides a widened statement. GitHub opens the alerts of these two rules once more. The key is now `agentguard/v3`.
 
 ### Fixed
 

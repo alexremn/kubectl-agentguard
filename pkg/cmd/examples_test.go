@@ -43,6 +43,8 @@ func TestExamples_ExpectedFilesAreWhatTheCommandsPrint(t *testing.T) {
 		{"audit.yaml", append(slices.Clone(auditAll), "yaml"), 2},
 		{"audit.sarif", append(slices.Clone(auditAll), "sarif"), 2},
 		{"explain.txt", []string{"explain", "agents/ai-agent", "-f", vulnerable}, 0},
+		{"paths.txt", []string{"paths", "agents/ai-agent", "-f", vulnerable, "--iam-dir", "examples/iam"}, 0},
+		{"who-can.txt", []string{"who-can", "delete", "pvc", "-n", "agents", "-f", vulnerable}, 0},
 		{"suggest.yaml", []string{"suggest", "agents/ai-agent", "-f", vulnerable}, 0},
 	} {
 		t.Run(tt.file, func(t *testing.T) {

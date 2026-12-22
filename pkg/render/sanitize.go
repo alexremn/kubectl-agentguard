@@ -8,7 +8,9 @@ import (
 // Sanitize replaces with "?" every character that a reader cannot see or cannot tell from an ordinary space,
 // so that names taken from manifests cannot drive a terminal, pass for another name or break out of a YAML
 // comment.
+// It also breaks up "##[", which starts a workflow command of a GitHub runner anywhere in a line.
 func Sanitize(s string) string {
+	s = strings.ReplaceAll(s, "##[", "#?[")
 	return strings.Map(func(r rune) rune {
 		if isUnsafe(r) {
 			return '?'

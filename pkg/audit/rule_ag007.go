@@ -145,11 +145,18 @@ func compareViolations(a, b eks.Violation) int {
 }
 
 func iamEvidence(v *eks.Violation) Evidence {
-	iam := &IAMEvidence{Policy: v.Policy, Sid: v.Sid, Actions: append([]string{}, v.Actions...), Missing: append([]string{}, v.Missing...), Trust: v.Trust}
+	iam := &IAMEvidence{Policy: v.Policy, Sid: v.Sid, Actions: append([]string{}, v.Actions...), Missing: append([]string{}, v.Missing...), Trust: v.Trust,
+		Resources: slices.Clone(v.Resources), Conditions: slices.Clone(v.Conditions)}
 	trust := "not linked to a role"
 	if v.Role != nil {
 		iam.Role, iam.Via = iamRoleName(v.Role), iamRoleNames(v.Via)
 		trust = "role trust policy: " + v.Trust
+		iam.TrustPolicy = slices.Clone(v.Role.Trust.Texts())
+		for _, role := range v.Via { // who gets into the first one gets to the last one
+			for _, text := range role.Trust.Texts() {
+				iam.TrustPolicy = append(iam.TrustPolicy, iamRoleName(role)+": "+text)
+			}
+		}
 	}
 	statement := ""
 	if v.Sid != "" {

@@ -12,7 +12,7 @@ import (
 )
 
 // fingerprintKey names the recipe of fingerprint. Change its version with the recipe.
-const fingerprintKey = "agentguard/v2"
+const fingerprintKey = "agentguard/v3"
 
 // gitHubFingerprintKey is the only key that GitHub code scanning reads. Without it GitHub's uploader hashes the
 // source line instead, and a widened grant on the same line would match a dismissed alert. The value takes the
@@ -37,7 +37,8 @@ func fingerprint(f *audit.Finding) string {
 func encodeGrant(e *audit.Evidence) string {
 	iam := ""
 	if e.IAM != nil {
-		iam = encodeFields(e.IAM.Role, policyInFile(e.IAM.Policy), e.IAM.Sid, encodeSet(e.IAM.Actions), encodeSet(e.IAM.Missing))
+		iam = encodeFields(e.IAM.Role, policyInFile(e.IAM.Policy), e.IAM.Sid, encodeSet(e.IAM.Actions), encodeSet(e.IAM.Missing),
+			e.IAM.Trust, encodeSet(e.IAM.Resources), encodeSet(e.IAM.Conditions), encodeSet(e.IAM.TrustPolicy))
 	}
 	return encodeFields(e.Scope, encodeRef(e.Binding), encodeRef(e.Role),
 		encodeSet(e.APIGroups), encodeSet(e.Resources), encodeSet(e.Verbs), encodeSet(e.ResourceNames),

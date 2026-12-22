@@ -21,11 +21,11 @@ remediation plan or fix timeline follows shortly after triage.
 
 ### Live mode: list requests only
 
-Without `-f`, `audit`, `explain` and `suggest` send only `list` requests, and
+Without `-f`, every command that reads a cluster sends only `list` requests, and
 only to the API server named in your kubeconfig: Roles, ClusterRoles,
 RoleBindings, ClusterRoleBindings, ServiceAccounts, Pods, Deployments,
-StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs. They never read
-Secrets and never create, change or delete anything. There is no telemetry and
+StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs. No command reads
+Secrets or creates, changes or deletes anything. There is no telemetry and
 no background service. A credential plugin configured in your kubeconfig runs
 as it does for `kubectl`.
 

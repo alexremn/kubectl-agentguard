@@ -143,3 +143,60 @@ spec:
         image: registry.example.com/worker:1
         envFrom: [{secretRef: {name: llm-key}}]
 `
+
+const impersonators = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-users}
+rules: [{apiGroups: [""], resources: [users], verbs: [impersonate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: imp-users}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-users}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: imp-users}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-accounts}
+rules: [{apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: imp-accounts}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-accounts}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: imp-accounts}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-groups}
+rules: [{apiGroups: [""], resources: [groups], verbs: [impersonate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: imp-groups}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-groups}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: imp-groups}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-users-groups}
+rules: [{apiGroups: [""], resources: [users, groups], verbs: [impersonate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: imp-users-groups}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-users-groups}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: imp-users-groups}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: imp-accounts-groups}
+rules: [{apiGroups: [""], resources: [serviceaccounts, groups], verbs: [impersonate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: imp-accounts-groups}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: imp-accounts-groups}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: imp-accounts-groups}]
+`

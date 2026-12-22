@@ -263,6 +263,11 @@ type IAMEvidence struct {
 	Actions []string `json:"actions"`
 	Missing []string `json:"missing"`
 	Trust   string   `json:"trust"`
+
+	Resources  []string `json:"resources,omitempty"`  // of the statement
+	Conditions []string `json:"conditions,omitempty"` // of the statement: none of them limits it enough
+	// The statements of the trust policy of Role, and those of the roles in Via with their name in front.
+	TrustPolicy []string `json:"trustPolicy,omitempty"`
 }
 
 // Finding is one rule that fired for one subject, with every fact that made it fire.

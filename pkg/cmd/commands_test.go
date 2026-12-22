@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -294,7 +295,8 @@ func TestCommands_WarningsQuoteHostileNamesOnOneLine(t *testing.T) {
 	if err := os.Symlink("manifest.yaml", filepath.Join(dir, hostileText+".yaml")); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"audit"}, {"audit", "-o", "sarif"}, {"explain", "agents/ai-agent"}, {"suggest", "agents/ai-agent"}} {
+	for _, args := range [][]string{{"audit"}, {"audit", "-o", "sarif"}, {"explain", "agents/ai-agent"}, {"suggest", "agents/ai-agent"},
+		{"paths", "agents/ai-agent"}, {"who-can", "get", "secrets"}} {
 		r := run(t, "", append(args, "-f", dir)...)
 		lines := strings.Split(strings.TrimSuffix(r.stderr, "\n"), "\n")
 		if len(lines) != 2 || strings.Count(r.stderr, "x?[2J??::error title=pwned::") != 2 {
@@ -331,10 +333,20 @@ func TestCommands_RejectInvalidUsage(t *testing.T) {
 		{[]string{"suggest", "agents/ai-agent", "-f", "-", "--iam-dir", "does-not-exist"}, "does-not-exist"},
 		{[]string{"audit", "-f", "-", "--iam-dir", ""}, "IAM"},
 		{[]string{"audit", "-f", "does-not-exist.yaml"}, "does-not-exist.yaml"},
+		{[]string{"audit", "-f", "-", "--baseline", ""}, "--baseline"},
+		{[]string{"audit", "-f", "-", "--baseline", "does-not-exist.json"}, "does-not-exist.json"},
+		{[]string{"audit", "-f", "-", "--baseline", "commands_test.go"}, "audit -o json"},
 		{[]string{"audit", "-f", ""}, "no such file"},
 		{[]string{"audit", "-f", "-", "--subject", "agents/nobody"}, "subject not found: ServiceAccount/agents/nobody"},
 		{[]string{"explain", "-f", "-", "agents/nobody"}, "subject not found: ServiceAccount/agents/nobody"},
 		{[]string{"suggest", "-f", "-", "agents/nobody"}, "subject not found: ServiceAccount/agents/nobody"},
+		{[]string{"paths", "-f", "-", "agents/nobody"}, "subject not found: ServiceAccount/agents/nobody"},
+		{[]string{"paths", "-f", "-"}, "--to"},
+		{[]string{"paths", "-f", "-", "--to", "root"}, "cluster-admin"},
+		{[]string{"paths", "-f", "-", "--to", "aws-admin"}, "--iam-dir"},
+		{[]string{"paths", "-f", "-", "agents/ai-agent", "-o", "sarif"}, "table|json|yaml"},
+		{[]string{"who-can", "-f", "-", "get"}, "2 arg"},
+		{[]string{"who-can", "-f", "-", "get", "pods/"}, "TYPE"},
 	} {
 		r := run(t, manifest, tt.args...)
 		if r.code() != 1 || !strings.Contains(r.err.Error(), tt.want) {
@@ -391,5 +403,194 @@ func TestSuggest_JSONCarriesTheWarnings(t *testing.T) {
 	r := mustRun(t, manifest, "suggest", "agents/ai-agent", "-f", "-", "-o", "json")
 	if got := decode[audit.Suggestion](t, r.stdout); len(got.Roles) != 1 || !slices.Equal(got.Warnings, []string{unresolved}) || r.stderr != "" {
 		t.Errorf("got %+v, stderr %q", got, r.stderr)
+	}
+}
+
+const deployer = `
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: admin, namespace: ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: admin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: admin, namespace: ops}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: deploy, namespace: ops}
+rules: [{apiGroups: [apps], resources: [deployments], verbs: [patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: deploy, namespace: ops}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: deploy}
+subjects: [{kind: ServiceAccount, name: bot, namespace: ci}]
+`
+
+func TestPaths_PrintsEveryStep(t *testing.T) {
+	const want = `cluster-admin: reached by 1 of 1 subject
+  ServiceAccount/ci/bot, 2 steps
+    1. run-as -> ServiceAccount/ops/admin: patch on deployments (API group apps) in namespace ops, through RoleBinding/ops/deploy to Role/ops/deploy
+    2. full-control -> cluster-admin: * on * (API group *) cluster-wide, through ClusterRoleBinding/admin to ClusterRole/cluster-admin
+`
+	if r := mustRun(t, deployer, "paths", "ci/bot", "--to", "cluster-admin", "-f", "-"); r.stdout != want {
+		t.Errorf("stdout = %s, want %s", r.stdout, want)
+	}
+	if r := mustRun(t, deployer, "paths", "--to", "ci/bot", "-f", "-"); !strings.Contains(r.stdout, "ServiceAccount/ci/bot: reached by 1 of 1 subject") {
+		t.Errorf("stdout = %s, want the cluster-admin", r.stdout)
+	}
+	if r := mustRun(t, manifest, "paths", "agents/ai-agent", "--to", "cluster-admin", "-f", "-"); !strings.Contains(r.stdout, "not proof of safety") {
+		t.Errorf("stdout = %s, want to hear that no path is no proof", r.stdout)
+	}
+}
+
+func TestWhoCan_ListsThoseThatGetThereIndirectly(t *testing.T) {
+	r := mustRun(t, deployer, "who-can", "get", "secret", "-n", "shop", "-f", "-", "-o", "json")
+	var out struct {
+		SchemaVersion, Command string
+		Goals                  []string
+		Paths                  []audit.Path
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.stdout, `"warnings": []`) {
+		t.Errorf("want an empty list of warnings, not null: %s", r.stdout)
+	}
+	if out.SchemaVersion == "" || out.Command != "who-can" || len(out.Goals) != 1 || out.Goals[0] != "get secrets in namespace shop" {
+		t.Errorf("envelope = %+v", out)
+	}
+	if len(out.Paths) != 2 || len(out.Paths[0].Steps) != 1 || len(out.Paths[1].Steps) != 2 || out.Paths[1].From.Name != "bot" {
+		t.Errorf("paths = %+v, want the holder and then the one that gets to it", out.Paths)
+	}
+	if r := run(t, deployer, "who-can", "get", "secretz", "-f", "-"); !strings.Contains(r.stderr, "secretz") {
+		t.Errorf("stderr = %q, want a warning about the unknown type", r.stderr)
+	}
+}
+
+func TestAudit_BaselineLeavesOnlyWhatIsNewOrWorse(t *testing.T) {
+	audited := func(input string, more ...string) result {
+		return run(t, input, append([]string{"audit", "--all-subjects", "-f", "-"}, more...)...)
+	}
+	dir := t.TempDir()
+	save := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	full := audited(deployer, "-o", "json")
+	if full.code() != 2 {
+		t.Fatalf("exit code %d, want findings", full.code())
+	}
+	baseline := save("all.json", full.stdout)
+
+	if r := audited(deployer, "--baseline", baseline); r.code() != 0 || !strings.Contains(r.stdout, "No findings") || !strings.Contains(r.stderr, "baseline left out: 2") {
+		t.Errorf("nothing new: exit code %d, stdout %s, stderr %s", r.code(), r.stdout, r.stderr)
+	}
+	if r := audited(deployer, "--baseline", save("lower.json", strings.ReplaceAll(full.stdout, `"CRITICAL"`, `"HIGH"`))); r.code() != 2 {
+		t.Errorf("more severe than in the baseline: exit code %d, want 2", r.code())
+	}
+	wider := strings.Replace(deployer, "verbs: [patch]", "verbs: [patch, create]", 1)
+	if r := audited(wider, "--baseline", baseline); r.code() != 2 || !strings.Contains(r.stdout, "AG010") || !strings.Contains(r.stdout, "1 finding (") {
+		t.Errorf("a wider grant: exit code %d, stdout %s, want AG010 alone", r.code(), r.stdout)
+	}
+	for name, content := range map[string]string{
+		"explain.json": mustRun(t, deployer, "explain", "ci/bot", "-f", "-", "-o", "json").stdout,
+		"empty.json":   "{}", "severity.json": strings.ReplaceAll(full.stdout, `"CRITICAL"`, `"WORST"`),
+	} {
+		if r := audited(deployer, "--baseline", save(name, content)); r.code() != 1 {
+			t.Errorf("%s: exit code %d, want 1", name, r.code())
+		}
+	}
+}
+
+func TestAudit_BaselineDoesNotHideAWidenedIAMStatement(t *testing.T) {
+	policy := func(trusted, resource string) string {
+		dir := t.TempDir()
+		document := fmt.Sprintf(`{"RoleDetailList":[{"RoleName":"admin","Arn":"arn:aws:iam::123456789012:role/admin","AssumeRolePolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com","AWS":%s},"Action":"sts:AssumeRole"}]},"RolePolicyList":[{"PolicyName":"p","PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"iam:PassRole","Resource":%q}]}}],"AttachedManagedPolicies":[]}]}`, trusted, resource)
+		if err := os.WriteFile(filepath.Join(dir, "iam.json"), []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	const narrow, app = `["arn:aws:iam::123456789012:role/x","arn:aws:iam::123456789012:role/y"]`, "arn:aws:iam::123456789012:role/app"
+	before := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(narrow, app), "-o", "json")
+	if !strings.Contains(before.stdout, `"ruleId": "AG007"`) {
+		t.Fatalf("want AG007 in the baseline, got %s", before.stdout)
+	}
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(before.stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, dir string
+		code      int
+	}{
+		{"no change", policy(narrow, app), 0},
+		{"another order", policy(`["arn:aws:iam::123456789012:role/y","arn:aws:iam::123456789012:role/x"]`, app), 0},
+		{"every resource", policy(narrow, "*"), 2},
+		{"everybody trusted", policy(`"*"`, app), 2},
+	} {
+		if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", tt.dir, "--baseline", baseline); r.code() != tt.code {
+			t.Errorf("%s: exit code %d, want %d; stdout %s", tt.name, r.code(), tt.code, r.stdout)
+		}
+	}
+}
+
+// The files name neither ARN, and who gets into the first role of a chain gets to the last one.
+func TestAudit_BaselineSeesTheRolesThatTerraformRefersTo(t *testing.T) {
+	policy := func(passed, trusted string) string {
+		dir := t.TempDir()
+		files := fmt.Sprintf(`
+resource "aws_iam_role" "a" { name = "a" }
+resource "aws_iam_role" "b" { name = "b" }
+resource "aws_iam_role" "start" {
+  name = "start"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = %s }] })
+}
+resource "aws_iam_role_policy" "start" {
+  name   = "start"
+  role   = aws_iam_role.start.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Resource = aws_iam_role.admin.arn }] })
+}
+resource "aws_iam_role" "admin" {
+  name = "admin"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["sts:AssumeRole", "sts:TagSession"], Principal = { AWS = aws_iam_role.start.arn } }] })
+}
+resource "aws_iam_role_policy" "admin" {
+  name   = "admin"
+  role   = aws_iam_role.admin.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = ["iam:PassRole", "iam:CreateRole", "iam:AttachRolePolicy"], Resource = %s }] })
+}
+`, trusted, passed)
+		if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(files), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	const pods, a, b = `{ Service = "pods.eks.amazonaws.com" }`, "aws_iam_role.a.arn", "aws_iam_role.b.arn"
+	before := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", policy(a, pods), "-o", "json")
+	if !strings.Contains(before.stdout, `"via": [`) || strings.Contains(before.stdout, `u0000`) || !strings.Contains(before.stdout, `"aws_iam_role.a"`) {
+		t.Fatalf("want a finding through start with the address of role a, got %s", before.stdout)
+	}
+	baseline := filepath.Join(t.TempDir(), "baseline.json")
+	if err := os.WriteFile(baseline, []byte(before.stdout), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, dir string
+		code      int
+	}{
+		{"no change", policy(a, pods), 0},
+		{"another role", policy(b, pods), 2},
+		{"everybody gets into the first role", policy(a, `{ Service = "pods.eks.amazonaws.com", AWS = "*" }`), 2},
+	} {
+		if r := run(t, deployer, "audit", "--all-subjects", "-f", "-", "--iam-dir", tt.dir, "--baseline", baseline); r.code() != tt.code {
+			t.Errorf("%s: exit code %d, want %d; stdout %s", tt.name, r.code(), tt.code, r.stdout)
+		}
 	}
 }
