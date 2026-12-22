@@ -12,8 +12,12 @@ import (
 	"sync"
 	"testing"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -319,5 +323,124 @@ func TestFilename_AuditsWithoutACluster(t *testing.T) {
 	live := summarize(decode[auditOutput](t, runAs(t, listers, "audit", "-n", "agents", "--all-subjects", "-o", "json")).Findings)
 	if !slices.Equal(offline, live) {
 		t.Errorf("the files give\n  %s\nand the cluster gives\n  %s", strings.Join(offline, "\n  "), strings.Join(live, "\n  "))
+	}
+}
+
+// The API server is the judge: who-can names as holders exactly the ServiceAccounts that a SubjectAccessReview allows.
+func TestWhoCan_AgreesWithTheAPIServer(t *testing.T) {
+	needVulnerable(t)
+	var accounts corev1.ServiceAccountList
+	if err := admin.List(t.Context(), &accounts, client.InNamespace("agents")); err != nil {
+		t.Fatal(err)
+	}
+	holders := 0
+	for _, ask := range []authorizationv1.ResourceAttributes{
+		{Verb: "get", Resource: "secrets"},
+		{Verb: "get", Resource: "secrets", Name: "some-name"},
+		{Verb: "list", Resource: "secrets", Namespace: "default"},
+		{Verb: "create", Resource: "pods", Subresource: "exec"},
+		{Verb: "patch", Resource: "pods", Subresource: "dynamic"},
+		{Verb: "delete", Resource: "persistentvolumeclaims"},
+		{Verb: "create", Group: "apps", Resource: "deployments"},
+		{Verb: "delete", Group: "apps", Resource: "statefulsets"},
+		{Verb: "impersonate", Resource: "groups", Namespace: "-"},
+		{Verb: "get", Resource: "nodes", Namespace: "-"},
+		{Verb: "escalate", Group: "rbac.authorization.k8s.io", Resource: "clusterroles", Namespace: "-"},
+		{Verb: "get", Group: "example.com", Resource: "widgets"},
+	} {
+		args := []string{"who-can", ask.Verb, ask.Resource, "-o", "json"}
+		if ask.Group != "" {
+			args[2] += "." + ask.Group
+		}
+		if ask.Name != "" {
+			args[2] += "/" + ask.Name
+		}
+		if ask.Subresource != "" {
+			args = append(args, "--subresource", ask.Subresource)
+		}
+		switch ask.Namespace {
+		case "-": // the type has none
+			ask.Namespace = ""
+		case "":
+			ask.Namespace = "agents"
+			fallthrough
+		default:
+			args = append(args, "-n", ask.Namespace)
+		}
+		var want, got []string
+		for i := range accounts.Items {
+			name := accounts.Items[i].Name
+			review := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
+				User:               "system:serviceaccount:agents:" + name,
+				Groups:             []string{"system:serviceaccounts", "system:serviceaccounts:agents", "system:authenticated"},
+				ResourceAttributes: &ask,
+			}}
+			if err := admin.Create(t.Context(), review); err != nil {
+				t.Fatal(err)
+			}
+			if review.Status.Allowed {
+				want = append(want, name)
+			}
+		}
+		for _, p := range decode[audit.PathReport](t, runAs(t, listers, args...)).Paths {
+			if p.From.Namespace == "agents" && p.Steps[0].Kind == "holds" {
+				got = append(got, p.From.Name)
+			}
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%v: who-can says %v, the API server %v", args, got, want)
+		}
+		holders += len(want)
+	}
+	if holders < 12 {
+		t.Errorf("only %d holders: the questions prove little", holders)
+	}
+}
+
+func TestPaths_InARealCluster(t *testing.T) {
+	needVulnerable(t)
+	r := decode[audit.PathReport](t, runAs(t, listers, "paths", "agents/ai-agent", "--to", "cluster-admin", "-o", "json"))
+	if len(r.Paths) != 1 || len(r.Paths[0].Steps) != 2 || r.Paths[0].Steps[0].Kind != "exec-into" {
+		t.Errorf("paths = %+v, want one through the pods of another ServiceAccount", r.Paths)
+	}
+}
+
+// What paths takes from impersonation: "users" does not open the ServiceAccounts, and a group needs a user or a
+// ServiceAccount with it.
+func TestImpersonation_WhatTheAPIServerAllows(t *testing.T) {
+	mustCreate(t, impersonators)
+	for _, tt := range []struct {
+		group string
+		as    rest.ImpersonationConfig
+		want  bool
+	}{
+		{"imp-users", rest.ImpersonationConfig{UserName: "alice"}, true},
+		{"imp-users", rest.ImpersonationConfig{UserName: "system:serviceaccount:agents:ops-agent"}, false},
+		{"imp-accounts", rest.ImpersonationConfig{UserName: "system:serviceaccount:agents:ops-agent"}, true},
+		{"imp-groups", rest.ImpersonationConfig{UserName: "alice", Groups: []string{"system:masters"}}, false},
+		{"imp-users-groups", rest.ImpersonationConfig{UserName: "alice", Groups: []string{"system:masters"}}, true},
+		{"imp-accounts-groups", rest.ImpersonationConfig{UserName: "system:serviceaccount:agents:ops-agent", Groups: []string{"system:masters"}}, true},
+	} {
+		config, err := clientcmd.BuildConfigFromFlags("", kubeconfigOf(t, tt.group))
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.Impersonate = tt.as
+		c, err := client.New(config, client.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Every authenticated user may create one, so a refusal is about the impersonation.
+		err = c.Create(t.Context(), &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{Verb: "get", Resource: "pods"},
+		}})
+		if err != nil && !apierrors.IsForbidden(err) {
+			t.Fatal(err)
+		}
+		if got := err == nil; got != tt.want {
+			t.Errorf("%s as %+v: allowed = %v (%v), want %v", tt.group, tt.as, got, err, tt.want)
+		}
 	}
 }

@@ -217,9 +217,9 @@ func TestSARIF_WritesPathsAsURIs(t *testing.T) {
 func fingerprint(t *testing.T, f audit.Finding) string {
 	t.Helper()
 	got := sarif(t, &audit.Report{Findings: []audit.Finding{f}}).Runs[0].Results[0].PartialFingerprints
-	value := got["agentguard/v2"]
+	value := got["agentguard/v3"]
 	if value == "" || len(got) != 2 || got["primaryLocationLineHash"] != value+":1" {
-		t.Fatalf("want the same hash under agentguard/v2 and, for GitHub, primaryLocationLineHash, got %v", got)
+		t.Fatalf("want the same hash under agentguard/v3 and, for GitHub, primaryLocationLineHash, got %v", got)
 	}
 	return value
 }
@@ -315,6 +315,10 @@ func TestSARIF_FingerprintChangesWithTheGrant(t *testing.T) {
 		"IAM policy":       func(e *audit.IAMEvidence) { e.Policy = "aws_iam_policy.other" },
 		"IAM sid":          func(e *audit.IAMEvidence) { e.Sid = "Other" },
 		"IAM action":       func(e *audit.IAMEvidence) { e.Actions = []string{"eks:CreatePodIdentityAssociation", "iam:PassRole"} },
+		"IAM trust":        func(e *audit.IAMEvidence) { e.Trust = "none" },
+		"IAM trust policy": func(e *audit.IAMEvidence) { e.TrustPolicy = []string{"x"} },
+		"IAM resources":    func(e *audit.IAMEvidence) { e.Resources = []string{"*"} },
+		"IAM conditions":   func(e *audit.IAMEvidence) { e.Conditions = []string{"x"} },
 		"IAM missing tags": func(e *audit.IAMEvidence) { e.Missing = []string{"eks-cluster-name"} },
 	} {
 		f := iamFinding()

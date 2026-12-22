@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -16,7 +17,10 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/render"
 )
 
-const agentLabelFlag = "agent-label"
+const (
+	agentLabelFlag = "agent-label"
+	baselineFlag   = "baseline"
+)
 
 type auditOptions struct {
 	inputOptions
@@ -29,6 +33,7 @@ type auditOptions struct {
 	allSubjects   bool
 	iamDir        string
 	failOn        string
+	baseline      string
 	strict        bool
 	output        string
 }
@@ -56,6 +61,7 @@ func newAuditCmd(cf *genericclioptions.ConfigFlags, g *globalOptions, streams ge
 	cmd.MarkFlagsMutuallyExclusive("subject", agentLabelFlag, "all-subjects")
 	addIAMDirFlag(cmd, &o.iamDir)
 	flags.StringVar(&o.failOn, "fail-on", "low", "Lowest severity that makes the exit code 2: low|medium|high|critical")
+	flags.StringVar(&o.baseline, baselineFlag, "", "Output of an earlier audit -o json: leave its findings out, and report only those that are new or more severe now")
 	flags.BoolVar(&o.strict, "strict", false, "Exit with 1 when there is a warning: something in the input could not be audited")
 	addOutputFlag(cmd, &o.output, "table", "json", "yaml", "sarif")
 	return cmd
@@ -69,6 +75,12 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	opts, err := o.selection(cmd)
 	if err != nil {
 		return err
+	}
+	var baseline render.Baseline
+	if cmd.Flags().Changed(baselineFlag) {
+		if baseline, err = readBaseline(o.baseline); err != nil {
+			return fmt.Errorf("--%s: %w", baselineFlag, err)
+		}
 	}
 	live := kube.LiveOptions{Namespace: opts.Namespace}
 	if len(opts.Subjects) > 0 {
@@ -86,11 +98,26 @@ func (o *auditOptions) run(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	if known := baseline.RemoveFrom(report); known > 0 {
+		fmt.Fprintf(o.streams.ErrOut, "findings of the baseline left out: %d\n", known)
+	}
 	failed := slices.ContainsFunc(report.Findings, func(f audit.Finding) bool { return f.Severity.AtLeast(failOn) })
 	if err := o.print(report, failOn, failed); err != nil {
 		return err
 	}
 	return o.verdict(failed, len(report.Warnings))
+}
+
+func readBaseline(path string) (render.Baseline, error) {
+	document, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	baseline, err := render.ParseBaseline(document)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return baseline, nil
 }
 
 // verdict decides the exit code. Findings win over --strict: exit code 2 says more than 1.

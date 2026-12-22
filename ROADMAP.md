@@ -18,8 +18,10 @@ The goal is that one tool answers these questions for an agent's identity. The l
 
 ### v0.3: attack paths, as in [kubesplaining](https://github.com/0hardik1/kubesplaining)
 
-- [ ] Paths of several steps from one identity to a target: cluster-admin, `system:masters`, Secrets of `kube-system`, all of a namespace, minting tokens, root on a node, the identity of a node, an AWS role, the traffic of a Service.
-- [ ] Both directions: what can this identity reach, and who can reach this target.
+- [x] Paths of several steps from one identity to a target: cluster-admin, the Secrets of `kube-system`, another subject, administrator access in AWS.
+- [ ] The step from a privileged pod to its node and to the other pods there, unless Pod Security forbids it.
+- [ ] More targets: root on a node, the identity of a node, the traffic of a Service.
+- [x] Both directions: what can this identity reach, and who can reach this target.
 - [ ] Steps through workload controllers and operators such as Argo CD, Flux and cert-manager.
 - [ ] What-if: which paths a manifest would add or remove.
 - [ ] RBAC rules that are missing here: `nodes/proxy`, approving and signing certificates, mutating admission policies, node changes.
@@ -33,7 +35,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 
 ### v0.5: queries and unused permissions, as in [rbac-tool](https://github.com/alcideio/rbac-tool), [kubectl-rbac-map](https://github.com/hrishin/kubectl-rbacmap) and kubesplaining
 
-- [ ] Who can do this: the subjects that have a verb on a resource.
+- [x] Who can do this: the subjects that have a verb on a resource.
 - [ ] Permissions that are granted and not used, from the audit log of the API server, and a `suggest` that leaves them out.
 - [ ] A role from the audit log alone, for an identity that has none yet.
 - [ ] Roles without wildcards, written out from the resources that the cluster has.
@@ -45,7 +47,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 ### v0.6: use in large clusters and in CI, as in kubesplaining
 
 - [ ] Save the state of a cluster to a file without Secret values, and audit the file later.
-- [ ] A baseline: fail only on findings that are new.
+- [x] A baseline: fail only on findings that are new.
 - [ ] Exceptions with a reason, and your own rules.
 - [ ] A patch, and a Kyverno or Gatekeeper policy, for each finding.
 - [ ] References to CIS, the NSA hardening guide and MITRE ATT&CK.

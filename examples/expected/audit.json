@@ -120,7 +120,13 @@
               "*"
             ],
             "missing": [],
-            "trust": "pod-identity"
+            "trust": "pod-identity",
+            "resources": [
+              "*"
+            ],
+            "trustPolicy": [
+              "Allow sts:AssumeRole, sts:TagSession to Service [\"pods.eks.amazonaws.com\"] if StringEquals aws:RequestTag/eks-cluster-name [\"production\"] if StringEquals aws:RequestTag/kubernetes-namespace [\"agents\"]"
+            ]
           },
           "source": {
             "file": "examples/iam/main.tf",
@@ -544,7 +550,13 @@
               "eks-cluster-name",
               "kubernetes-namespace"
             ],
-            "trust": "irsa"
+            "trust": "irsa",
+            "resources": [
+              "*"
+            ],
+            "trustPolicy": [
+              "Allow sts:AssumeRoleWithWebIdentity to Federated [\"arn:aws:iam::123456789012:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE\"] if StringLike oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE:sub [\"system:serviceaccount:*:*\"]"
+            ]
           },
           "source": {
             "file": "examples/iam/irsa-role.json",
@@ -580,7 +592,13 @@
               "eks-cluster-name",
               "kubernetes-namespace"
             ],
-            "trust": "pod-identity"
+            "trust": "pod-identity",
+            "resources": [
+              "*"
+            ],
+            "trustPolicy": [
+              "Allow sts:AssumeRole, sts:TagSession to Service [\"pods.eks.amazonaws.com\"]"
+            ]
           },
           "source": {
             "file": "examples/iam/main.tf",

@@ -1,0 +1,16 @@
+delete persistentvolumeclaims in namespace agents: reached by 6 of 9 subjects
+  ServiceAccount/agents/cleanup, 1 step
+    1. holds -> delete persistentvolumeclaims in namespace agents: delete on persistentvolumeclaims in namespace agents, through RoleBinding/agents/ag006-delete-databases to Role/agents/ag006-delete-databases
+  ServiceAccount/agents/gitops-bot, 1 step
+    1. impersonate -> delete persistentvolumeclaims in namespace agents: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+  ServiceAccount/agents/ops-agent, 1 step
+    1. holds -> delete persistentvolumeclaims in namespace agents: * on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/cleanup: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods (if a pod runs as it: the input has none)
+    2. holds -> delete persistentvolumeclaims in namespace agents: delete on persistentvolumeclaims in namespace agents, through RoleBinding/agents/ag006-delete-databases to Role/agents/ag006-delete-databases
+  ServiceAccount/agents/debug-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/cleanup: patch, update on pods/dynamic in namespace agents, through RoleBinding/agents/ag001-inject-containers to Role/agents/ag001-inject-containers (if a pod runs as it: the input has none)
+    2. holds -> delete persistentvolumeclaims in namespace agents: delete on persistentvolumeclaims in namespace agents, through RoleBinding/agents/ag006-delete-databases to Role/agents/ag006-delete-databases
+  ServiceAccount/agents/deploy-agent, 2 steps
+    1. run-as -> ServiceAccount/agents/cleanup: create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything
+    2. holds -> delete persistentvolumeclaims in namespace agents: delete on persistentvolumeclaims in namespace agents, through RoleBinding/agents/ag006-delete-databases to Role/agents/ag006-delete-databases

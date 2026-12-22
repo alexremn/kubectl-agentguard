@@ -1,0 +1,14 @@
+cluster-admin: reached by 1 of 1 subject
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/gitops-bot: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods (if a pod runs as it: the input has none)
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+
+secrets: reached by 1 of 1 subject
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/gitops-bot: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods (if a pod runs as it: the input has none)
+    2. impersonate -> secrets: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+
+aws-admin: reached by 1 of 1 subject
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/ag009-aws-admin-agent: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods (if a pod runs as it: the input has none)
+    2. iam-role -> aws-admin: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to administrator access (role trust policy: pod-identity)

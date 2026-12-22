@@ -8,8 +8,14 @@ findings:
       - '*'
       missing: []
       policy: arn:aws:iam::aws:policy/AdministratorAccess
+      resources:
+      - '*'
       role: ag009-aws-admin-agent
       trust: pod-identity
+      trustPolicy:
+      - Allow sts:AssumeRole, sts:TagSession to Service ["pods.eks.amazonaws.com"]
+        if StringEquals aws:RequestTag/eks-cluster-name ["production"] if StringEquals
+        aws:RequestTag/kubernetes-namespace ["agents"]
     source:
       file: examples/iam/main.tf
       line: 71
@@ -377,9 +383,14 @@ findings:
       - eks-cluster-name
       - kubernetes-namespace
       policy: examples/iam/irsa-role.json#$.RoleDetailList[0].RolePolicyList[0].PolicyDocument
+      resources:
+      - '*'
       role: ag007-irsa-agent
       sid: PassAnyRole
       trust: irsa
+      trustPolicy:
+      - Allow sts:AssumeRoleWithWebIdentity to Federated ["arn:aws:iam::123456789012:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE"]
+        if StringLike oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE:sub ["system:serviceaccount:*:*"]
     source:
       file: examples/iam/irsa-role.json
       line: 1
@@ -415,9 +426,13 @@ findings:
       - eks-cluster-name
       - kubernetes-namespace
       policy: aws_iam_role_policy.ag007_pod_identity
+      resources:
+      - '*'
       role: ag007-pod-identity-agent
       sid: ProvisionAgents
       trust: pod-identity
+      trustPolicy:
+      - Allow sts:AssumeRole, sts:TagSession to Service ["pods.eks.amazonaws.com"]
     source:
       file: examples/iam/main.tf
       line: 85

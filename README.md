@@ -2,7 +2,7 @@
 
 Audit Kubernetes RBAC and EKS IAM for what a prompt-injected or buggy AI agent could do with the permissions it holds.
 
-`kubectl agentguard` reads ServiceAccounts, roles, bindings and workloads, from a cluster or from local manifests, and reports grants that let an identity read Secrets, run commands in pods, escalate its own privileges or delete stateful resources. It explains where a permission comes from and proposes a narrower role.
+`kubectl agentguard` reads ServiceAccounts, roles, bindings and workloads, from a cluster or from local manifests, and reports grants that let an identity read Secrets, run commands in pods, escalate its own privileges or delete stateful resources. It explains where a permission comes from, shows who gets to it or to an administrator in Kubernetes and AWS over several steps, and proposes a narrower role.
 
 What it is:
 
@@ -111,10 +111,20 @@ Reports every finding for the selected subjects.
 | `--subject` | Audit only this subject. Repeatable. |
 | `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007 and AG009. |
 | `--fail-on` | Lowest severity that makes the exit code 2: `low` (default), `medium`, `high`, `critical`. Findings below it are still printed. |
+| `--baseline` | Output of an earlier `audit -o json`. Its findings are left out, so only new ones are reported and fail the run. See [A baseline](#a-baseline). |
 | `--strict` | Exit with 1 when there is a warning, which means that some input could not be audited. |
 | `-o`, `--output` | `table` (default), `json`, `yaml`, `sarif`. |
 
 `--subject`, `--agent-label` and `--all-subjects` exclude each other.
+
+#### A baseline
+
+```sh
+kubectl agentguard audit -f manifests/ --all-subjects -o json > baseline.json || [ $? -eq 2 ]
+kubectl agentguard audit -f manifests/ --all-subjects --baseline baseline.json
+```
+
+A finding is known when the baseline has the same rule and subject with the same grants, and at least the same severity. A grant that became wider is a new finding, also when it is the `Resource` or a condition of an IAM statement, or the trust policy of the role or of one that leads to it (a changed `NotResource` or `NotPrincipal` is not seen, and neither is a value that only Terraform knows, except a reference to a role), and so is one that now reaches more severe power. An AG010 that reaches another ServiceAccount without a higher severity is not. Standard error says how many findings were left out. The output of a run with `--baseline` has only the new ones, so do not use it as the next baseline. In a gate, take the file from the target branch: whoever can change it can hide a finding.
 
 ### explain
 
@@ -150,6 +160,43 @@ The blast radius is the highest of three things: the severity of the subject's f
 A subject without any of these gets no level but the line `no rule matched, which is not proof of safety`. In JSON and YAML its `blastRadius` is `LOW`, which means the same: nothing matched, not that the subject is harmless. For a ServiceAccount with an IAM role there is a line `IAM role:` that says whether the role was checked for AG007 and AG009, or why not; in JSON and YAML that is `iamRoles`.
 
 Flags: `-f`, `--iam-dir`, `-o table|json|yaml`.
+
+### paths
+
+```sh
+kubectl agentguard paths agents/ai-agent -f examples/vulnerable-agent.yaml --iam-dir examples/iam
+kubectl agentguard paths --to cluster-admin
+```
+
+Shows how an identity gets to more power over any number of steps, with the grant behind each step. With a subject it shows what that one reaches, with `--to` who reaches a goal, with both only that. From the output of the first command:
+
+```
+aws-admin: reached by 1 of 1 subject
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/ag009-aws-admin-agent: create on pods/exec in namespace agents, through [...]
+    2. iam-role -> aws-admin: policy arn:aws:iam::aws:policy/AdministratorAccess allows *, which is or leads to [...]
+```
+
+| Goal | Meaning |
+|---|---|
+| `cluster-admin` | Full control of the cluster. |
+| `secrets` | Reading every Secret, or those of `kube-system`, also by running a pod that mounts them. |
+| `aws-admin` | An IAM role that AG009 reports, its own or one that it can assume. Needs `--iam-dir`. |
+| a subject | Acting as it, written as in [Subjects](#subjects). |
+
+The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, and IAM roles. Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+
+Flags: `-f`, `--iam-dir`, `--to`, `-o table|json|yaml`.
+
+### who-can
+
+```sh
+kubectl agentguard who-can delete persistentvolumeclaims -n agents -f examples/vulnerable-agent.yaml
+```
+
+Shows who has a permission, and who can get to it over other identities, with the steps. `holds` marks those that have it themselves. Whoever can run a pod where a Secret or ConfigMap is can mount it, so that counts for `get` on these. Types are written as for `kubectl`, `TYPE[.GROUP][/NAME]`; give the group for custom resources, which are taken to belong to a namespace. `-n` asks about one namespace, without it any namespace counts.
+
+Flags: `-f`, `-n`, `--subresource`, `-o table|json|yaml`.
 
 ### suggest
 
@@ -196,7 +243,7 @@ The standard `kubectl` connection flags work on every command, such as `--kubeco
 | `2` | `audit` only: findings at or above `--fail-on`. Wins over `--strict`. |
 | `1` | An error: bad usage, unreadable input, no access to the cluster. Also `audit --strict` with warnings and no such findings. |
 
-`explain` and `suggest` exit with 0 or 1, whatever they find.
+`explain`, `paths`, `who-can` and `suggest` exit with 0 or 1, whatever they find.
 
 A warning means that the tool could not resolve something: a role that is not in the files, a policy that Terraform computes, a symbolic link that was not followed. Without `--strict` a warning does not change the exit code, so whatever causes one is a way past a gate.
 
@@ -473,7 +520,9 @@ General:
 - Exec, attach or port-forward in a single namespace without access to Secrets is not a finding. `explain` shows exec and attach as an escalation path.
 - What cannot be resolved is a warning, and a warning changes the exit code only with `--strict`.
 - The keyword heuristic, the database names of AG006 and the recognition of Kubernetes' own identities in a live `--all-subjects` audit are heuristics on names and labels. They can miss and they can match too much.
-- The blast radius follows escalation paths for one step only.
+- The blast radius follows escalation paths for one step only; `paths` follows them all the way.
+- `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace, and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), the way from a privileged pod to its node and the other pods on it, or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
+- `paths` stops with an error when the result would have more than 100,000 steps and resource names. Name a subject then.
 - A pod that belongs to a controller in the input is folded into it. Labels and Secret names that only the pod has are lost, so a label on such a pod alone does not select its ServiceAccount by the heuristic or by `--agent-label`. `--all-subjects` is not affected.
 - `pods/dynamic` is alpha in Kubernetes 1.38, and envtest had no API server for 1.38 when this was written. AG001 is tested as an RBAC grant, not against the live subresource. The integration tests are set up for Kubernetes 1.34 and 1.37.
 
@@ -519,7 +568,7 @@ Output:
 - Warnings do not fail a run unless `--strict` is set.
 - The blast radius counts what the escalation paths reach, which can make it higher than the severity of any finding.
 - `suggest` narrows only what a rule flags and never guesses what is unused.
-- `explain` and `suggest` do not use exit code 2.
+- `explain`, `paths`, `who-can` and `suggest` do not use exit code 2.
 - Windows binaries are built, although the Action does not support Windows runners.
 
 ## Development

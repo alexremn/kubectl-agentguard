@@ -92,6 +92,9 @@ type Violation struct {
 	Missing []string // subset of "eks-cluster-name", "kubernetes-namespace" that no accepted condition pins, sorted
 	Trust   string   // "pod-identity", "irsa", "other" or "none": what the role's trust policy is; never pinned when a Violation exists
 	Source  Source
+
+	Resources  []string // of the statement, as texts
+	Conditions []string // of the statement, as texts: none of them limits it enough
 }
 
 // RoleNameFromARN returns the role name of an IAM role ARN without its path:

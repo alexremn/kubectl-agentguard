@@ -68,6 +68,10 @@ A subject has at most one finding per rule, with all the evidence in it. A findi
 
 Escalation paths answer what the subject could do next: take full control, run a pod as another ServiceAccount, run commands in its pods, mint its token, impersonate, get around the RBAC escalation check, or change admission webhooks. The first four list the ServiceAccounts they reach whose blast radius is HIGH or above. The blast radius of a subject is the highest of its findings, MEDIUM if it has a path, and the highest finding, from HIGH up and other than AG008, of the reached accounts, one step deep. It is information: the exit code depends on findings only.
 
+## paths and who-can
+
+`Paths` builds one graph of all steps and searches it backwards from the goal, breadth first, so the way it finds is a shortest one. A step does not lead to every ServiceAccount of a namespace but to one key that stands for them. That keeps the graph linear in the grants and the subjects, also where everybody reaches everybody. A new kind of step belongs in `newReach`. `who-can` is the same search with a permission as the goal; an integration test compares its direct holders with the answers of the API server.
+
 ## suggest
 
 `suggest` has no opinion of its own about what is dangerous. It starts with the direct grants of the subject and asks the same functions that `audit` uses, `evaluateRBAC` and then `runAsFinding` for AG010, what they flag. For the IAM roles that AG010 looks at it needs `--iam-dir`, as `audit` does. It removes exactly that evidence, or replaces it with a narrower grant, and asks again until no finding is left. Wildcards go first, because what they stand for is known only once they are gone. The loop is bounded, and not converging is an error, not a result with findings in it.
@@ -92,7 +96,7 @@ A new rule among AG001-AG006 is therefore covered by `suggest` without a change 
 
 Output is deterministic: everything is sorted, so the same input gives the same bytes. `examples/expected` holds the output for the examples, and a test compares it.
 
-SARIF results carry two fingerprints with the same hash of the rule, the subject and the grants: `agentguard/v2`, and `primaryLocationLineHash`, which is the one GitHub reads. A grant that becomes wider is a new alert, also where the old one was dismissed. Moving a role to another line or file is not.
+SARIF results carry two fingerprints with the same hash of the rule, the subject and the grants: `agentguard/v3`, and `primaryLocationLineHash`, which is the one GitHub reads. A grant that becomes wider is a new alert, also where the old one was dismissed. Moving a role to another line or file is not.
 
 ## Exit codes
 
