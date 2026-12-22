@@ -87,14 +87,31 @@ func trustsOnlyServices(s *Statement) bool {
 
 // warnUntagged names the roles with power that a pod gets only if an association turns the session tags off, when the
 // files do not tell.
-func (inv *Inventory) warnUntagged(graph *roleGraph, reached map[*Role]bool, isPowerful func(*Role) bool) {
+func (inv *Inventory) warnUntagged(graph *roleGraph, reached map[*Role]bool, consequence string, isPowerful func(*Role) bool) {
 	origins := slices.DeleteFunc(graph.origins(), func(role *Role) bool { return graph.tags[role] != hasTagsByDefault })
 	graph.walk(origins, false, func(role *Role, via func() []*Role) {
 		if reached[role] || !isPowerful(role) {
 			return
 		}
 		origin := via()[0]
-		inv.warnf("%s:%d: role %q can be reached from role %q if a Pod Identity association of that role turns the session tags off, which the files do not tell; not followed",
-			role.Source.File, role.Source.Line, cmp.Or(role.Name, role.Address), cmp.Or(origin.Name, origin.Address))
+		inv.warnf("%s:%d: role %q can be reached from role %q if a Pod Identity association of that role turns the session tags off, which the files do not tell; %s",
+			role.Source.File, role.Source.Line, cmp.Or(role.Name, role.Address), cmp.Or(origin.Name, origin.Address), consequence)
+	})
+}
+
+// warnRequestTags does the same for the roles that only AG007 leaves out, because their trust policy pins the tags of the
+// request. A session without tags can choose those. followed has the roles that are reached when nothing is pinned.
+func (inv *Inventory) warnRequestTags(followed map[*Role]bool) {
+	graph := newRoleGraph(inv, unpinned)
+	isDone := map[*Role]bool{}
+	for _, role := range inv.Roles {
+		isDone[role] = !followed[role] // warnUntagged has seen it
+	}
+	for _, isTagged := range []bool{false, true} {
+		origins := slices.DeleteFunc(graph.origins(), func(role *Role) bool { return (graph.tags[role] != mayLackTags) != isTagged })
+		graph.walk(origins, isTagged, func(role *Role, _ func() []*Role) { isDone[role] = true })
+	}
+	inv.warnUntagged(graph, isDone, "AG007 does not follow it", func(role *Role) bool {
+		return len(checkPolicies(slices.Concat(role.Policies, role.Attached), role, trustOther)) > 0
 	})
 }

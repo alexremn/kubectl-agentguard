@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- AG007 reported the target role of a Pod Identity association, or another further role, although its trust policy pins the cluster and the namespace by `aws:RequestTag/...`, as the documentation of EKS shows it. AWS refuses other namespaces there, which a run on a real cluster confirmed. The finding stays when the session has no session tags, because its caller can choose them. If the files do not tell whether the tags are on, it is now a warning.
+
 ## 0.3.0 - 2026-12-22
 
 ### Added

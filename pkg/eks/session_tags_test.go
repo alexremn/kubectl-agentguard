@@ -1,6 +1,7 @@
 package eks
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,73 @@ func TestChecks_FollowASessionWithTagsOnlyWhereTheTrustPolicyAllowsTags(t *testi
 				t.Errorf("warnings = %q, want one with %q", inv.Warnings, want)
 			}
 		})
+	}
+}
+
+// AWS refuses a caller that passes a session tag which its session already has, and EKS sets the tags itself when it assumes
+// the target of an association. Tried with target_role_arn on EKS on 2026-12-22: a pod of another namespace is refused.
+func TestCheck_RequestTagsPinTheNextRoleOnlyForASessionWithTags(t *testing.T) {
+	pinnedBy := func(statement, conditions string) string {
+		return strings.Replace(statement, "{ Effect", "{ Condition = { StringEquals = { "+conditions+" } }, Effect", 1)
+	}
+	const (
+		namespace = `"aws:RequestTag/kubernetes-namespace" = "a"`
+		both      = namespace + `, "aws:RequestTag/eks-cluster-name" = "c"`
+		followed  = "followed"
+		warned    = "warned"
+		stopped   = "stopped"
+	)
+	first := roleHCL("first", "sts:AssumeRole", trustHCL(assumeAndTag, podsOfEKS))
+	noStep := roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS))
+	last := func(trust ...string) string { return roleHCL("last", "iam:PassRole", trust...) }
+	pinned := pinnedBy(trustHCL(assumeAndTag, byFirst), both)
+	withTarget := strings.Replace(withTags, "\n}", "\n  target_role_arn = aws_iam_role.last.arn\n}", 1)
+	turnedOff := strings.Replace(withTarget, "\n}", "\n  disable_session_tags = true\n}", 1)
+	for name, tt := range map[string]struct{ terraform, want string }{
+		"target of an association":       {withTarget + first + last(pinned), stopped},
+		"no target":                      {withTags + first + last(pinned), stopped},
+		"cluster by its ARN":             {withTags + first + last(pinnedBy(trustHCL(assumeAndTag, byFirst), namespace+`, "aws:RequestTag/eks-cluster-arn" = "x"`)), stopped},
+		"cluster as a principal tag":     {withTags + first + last(pinnedBy(trustHCL(assumeAndTag, byFirst), namespace+`, "aws:PrincipalTag/eks-cluster-name" = "c"`)), stopped},
+		"target that trusts the account": {withTarget + first + last(pinnedBy(trustHCL(assumeAndTag, accountRoot), both)), stopped},
+		"trusts everybody":               {withTags + first + last(pinnedBy(trustHCL(assumeAndTag, `"*"`), both)), stopped},
+		"an open statement for another":  {withTags + first + roleHCL("ci", "s3:GetObject", trustHCL(onlyAssume, `{ Service = "codebuild.amazonaws.com" }`)) + last(pinned, trustHCL(assumeAndTag, `{ AWS = aws_iam_role.ci.arn }`)), stopped},
+		"an open statement for the role": {withTags + first + last(pinned, trustHCL(assumeAndTag, byFirst)), followed},
+		"only the namespace":             {withTags + first + last(pinnedBy(trustHCL(assumeAndTag, byFirst), namespace)), followed},
+		"any namespace":                  {withTags + first + last(strings.NewReplacer("StringEquals", "StringLike", `= "a"`, `= "*"`).Replace(pinned)), followed},
+		"tags turned off":                {turnedOff + first + last(pinned), followed},
+		"tags turned off, and only the association shows the step": {turnedOff + noStep + last(pinnedBy(trustHCL(assumeAndTag, accountRoot), both)), followed},
+		"tags turned on, and only the association shows the step":  {withTarget + noStep + last(pinnedBy(trustHCL(assumeAndTag, accountRoot), both)), stopped},
+		"IRSA":                            {roleHCL("first", "s3:GetObject", trustHCL(`"sts:AssumeRoleWithWebIdentity"`, serviceOfIRSA)) + last(pinned), followed},
+		"association is not in the files": {first + last(pinned), warned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": tt.terraform}))
+
+			isFollowed := false
+			for _, v := range Check(inv) {
+				isFollowed = isFollowed || v.Role.Name == "last" && len(v.Via) > 0
+			}
+			if isFollowed != (tt.want == followed) {
+				t.Errorf("followed = %v, want it %s", isFollowed, tt.want)
+			}
+			const text = `role "last" can be reached from role "first" if a Pod Identity association of that role turns the session tags off, which the files do not tell; AG007 does not follow it`
+			isWarned := len(inv.Warnings) == 1 && strings.Contains(inv.Warnings[0], text)
+			if isWarned != (tt.want == warned) || !isWarned && len(inv.Warnings) != 0 {
+				t.Errorf("warnings = %q, want it %s", inv.Warnings, tt.want)
+			}
+		})
+	}
+}
+
+// What a role can do in AWS does not depend on who gets it, so AG009 follows the step anyway.
+func TestCheckAdmin_FollowsAStepThatRequestTagsPin(t *testing.T) {
+	pinned := `{ Condition = { StringEquals = { "aws:RequestTag/kubernetes-namespace" = "a", "aws:RequestTag/eks-cluster-name" = "c" } }, Effect`
+	inv := mustLoad(t, writeFiles(t, map[string]string{"main.tf": withTags + roleHCL("first", "s3:GetObject", trustHCL(assumeAndTag, podsOfEKS)) +
+		strings.Replace(roleHCL("last", "iam:*", trustHCL(assumeAndTag, byFirst)), "{ Effect", pinned, 1)}))
+
+	const want = "last <- first: aws_iam_role_policy.last"
+	if got := chainSummaries(CheckAdmin(inv)); !slices.Contains(got, want) {
+		t.Errorf("violations = %q, want one that is %q", got, want)
 	}
 }
 

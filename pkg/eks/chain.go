@@ -30,10 +30,8 @@ type roleGraph struct {
 	byAddress map[string][]*Role // by directory and Terraform address
 
 	// By what the trust policy of a role says. For unpinned, statements that pin the session tags do not count.
-	trustsAnyone  []*Role
-	trustsAccount map[*Role]bool    // or something that is not statically known: a policy of the caller must allow it too
-	trustsCaller  map[*Role][]*Role // by the caller that it names, which is enough
-	trustsUnknown map[*Role]Source  // where it names something that is not statically known; it is in trustsAccount too
+	trusts        [2]trusts        // for sessions without and with session tags
+	trustsUnknown map[*Role]Source // where it names something that is not statically known; it is in trusts.account too
 	doubts        []doubt
 
 	// For walk: the place of every role in roles, what assumableBy returned for it without and with session tags, and the
@@ -42,6 +40,13 @@ type roleGraph struct {
 	next  [2][][]*Role
 	seen  []int
 	walks int
+}
+
+// trusts has the roles by whom their trust policies let in.
+type trusts struct {
+	anyone  []*Role
+	account map[*Role]bool    // or something that is not statically known: a policy of the caller must allow it too
+	caller  map[*Role][]*Role // by the caller that it names, which is enough
 }
 
 // doubt is a name in the trust policy of role that may mean other callers than the ones it was taken for.
@@ -55,8 +60,11 @@ func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
 	roles := inv.Roles
 	g := &roleGraph{
 		which: which, roles: roles, tags: map[*Role]sessionTags{}, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
-		trustsAccount: map[*Role]bool{}, trustsCaller: map[*Role][]*Role{}, trustsUnknown: map[*Role]Source{},
-		index: map[*Role]int{}, next: [2][][]*Role{make([][]*Role, len(roles)), make([][]*Role, len(roles))}, seen: make([]int, len(roles)),
+		trustsUnknown: map[*Role]Source{},
+		index:         map[*Role]int{}, next: [2][][]*Role{make([][]*Role, len(roles)), make([][]*Role, len(roles))}, seen: make([]int, len(roles)),
+	}
+	for i := range g.trusts {
+		g.trusts[i] = trusts{account: map[*Role]bool{}, caller: map[*Role][]*Role{}}
 	}
 	for i, role := range roles {
 		g.index[role] = i
@@ -70,15 +78,23 @@ func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
 			continue
 		}
 		for i := range role.Trust.Statements {
-			if s := &role.Trust.Statements[i]; s.Effect == "Allow" && covers(s, assumeRole) && (which == everySession || !pinsPrincipalTags(s)) {
-				g.addTrust(role, s)
+			s := &role.Trust.Statements[i]
+			if s.Effect != "Allow" || !covers(s, assumeRole) || which == unpinned && pinsSession(s, false) {
+				continue
+			}
+			if which == unpinned && pinsSession(s, true) {
+				g.addTrust(role, s, g.trusts[:1])
+			} else {
+				g.addTrust(role, s, g.trusts[:])
 			}
 		}
 	}
 	for caller, targets := range inv.assumed {
 		for _, role := range targets {
-			if role.Trust == nil || role.Trust.Incomplete || g.trustsAccount[role] { // else AWS refuses it, or it is pinned
-				g.trustsCaller[caller] = append(g.trustsCaller[caller], role)
+			for _, t := range g.trusts {
+				if role.Trust == nil || role.Trust.Incomplete || t.account[role] { // else AWS refuses it, or it is pinned
+					t.caller[caller] = append(t.caller[caller], role)
+				}
 			}
 		}
 	}
@@ -90,10 +106,20 @@ func addressKey(source Source, address string) string {
 	return path.Dir(source.File) + "\x00" + address
 }
 
-// addTrust records whom a statement of the trust policy of role lets in.
-func (g *roleGraph) addTrust(role *Role, s *Statement) {
+// addTrust records in every one of into whom a statement of the trust policy of role lets in.
+func (g *roleGraph) addTrust(role *Role, s *Statement, into []trusts) {
+	trustAnyone := func() {
+		for i := range into {
+			into[i].anyone = append(into[i].anyone, role)
+		}
+	}
+	trustAccount := func() {
+		for _, t := range into {
+			t.account[role] = true
+		}
+	}
 	if len(s.Principals["*"]) > 0 {
-		g.trustsAnyone = append(g.trustsAnyone, role)
+		trustAnyone()
 	}
 	for i, principal := range s.Principals["AWS"] {
 		target := roleTarget{text: principal, address: at(s.principalRoles, i), source: s.Source}
@@ -101,13 +127,14 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 		var callers, possible []*Role
 		switch {
 		case principal == "*":
-			g.trustsAnyone = append(g.trustsAnyone, role)
+			trustAnyone()
 		case target.address != "":
 			callers, _ = g.named(target)
 		case !isKnown(resourceOf(principal)):
-			g.trustsAccount[role], g.trustsUnknown[role] = true, s.Source
+			trustAccount()
+			g.trustsUnknown[role] = s.Source
 		case isAccount(principal):
-			g.trustsAccount[role] = true
+			trustAccount()
 		case isSession: // has the name of the role without its path
 			name, _, _ := strings.Cut(session, "/")
 			target.role, target.isAnyPath = "role/"+name, true
@@ -119,7 +146,9 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 			g.doubts = append(g.doubts, doubt{role: role, target: target, taken: callers, possible: possible})
 		}
 		for _, caller := range callers {
-			g.trustsCaller[caller] = append(g.trustsCaller[caller], role)
+			for _, t := range into {
+				t.caller[caller] = append(t.caller[caller], role)
+			}
 		}
 	}
 }
@@ -127,18 +156,18 @@ func (g *roleGraph) addTrust(role *Role, s *Statement) {
 // assumableBy returns the roles that a session of caller, with the tags of EKS Pod Identity or not, may assume.
 func (g *roleGraph) assumableBy(caller *Role, isTagged bool) []*Role {
 	i := g.index[caller]
-	next := g.next[0]
+	next, t := g.next[0], g.trusts[0]
 	if isTagged {
-		next = g.next[1]
+		next, t = g.next[1], g.trusts[1]
 	}
 	if next[i] != nil {
 		return next[i]
 	}
-	assumable := slices.Concat(g.trustsCaller[caller], g.trustsAnyone)
+	assumable := slices.Concat(t.caller[caller], t.anyone)
 	for _, target := range g.targets(caller) {
 		named, _ := g.named(target)
 		for _, role := range named {
-			if g.trustsAccount[role] {
+			if t.account[role] {
 				assumable = append(assumable, role)
 			}
 		}
@@ -287,12 +316,15 @@ func (r *Role) mayBeNamed(pattern string, isAnyPath bool) bool {
 
 func lastSegment(name string) string { return name[strings.LastIndex(name, "/")+1:] }
 
-// pinsPrincipalTags reports whether a trust statement names the cluster and the namespace of the calling session. The
-// session tags of EKS Pod Identity are transitive: a session of the next role still has them. As for pinsTag, nothing does
-// next to a condition of which nothing is known.
-func pinsPrincipalTags(s *Statement) bool {
-	return !hasUnknownCondition(s) && requiresKey(s, principalTagPrefix+namespaceTag) &&
-		(requiresKey(s, principalTagPrefix+clusterTag) || requiresKey(s, principalTagPrefix+clusterARNTag))
+// pinsSession reports whether a trust statement names the cluster and the namespace of the calling session. The session
+// tags of EKS Pod Identity are transitive: a session of the next role still has them. A session that has them cannot
+// choose the tags of its request either, because AWS refuses a tag that the session already has; any other session can.
+// As for pinsTag, nothing does next to a condition of which nothing is known.
+func pinsSession(s *Statement, isTagged bool) bool {
+	pins := func(tag string) bool {
+		return requiresKey(s, principalTagPrefix+tag) || isTagged && requiresKey(s, requestTagPrefix+tag)
+	}
+	return !hasUnknownCondition(s) && pins(namespaceTag) && (pins(clusterTag) || pins(clusterARNTag))
 }
 
 // isAccount reports whether an AWS principal is a whole account: its number, or the ARN of its root.
@@ -399,7 +431,8 @@ func (inv *Inventory) warnUnfollowed() {
 			}
 		})
 	}
-	inv.warnUntagged(graph, reached, isPowerful)
+	inv.warnUntagged(graph, reached, "not followed", isPowerful)
+	inv.warnRequestTags(reached)
 	isReached := func(role *Role) bool { return reached[role] }
 	for role, source := range graph.trustsUnknown {
 		if !reached[role] && isPowerful(role) {
@@ -429,7 +462,7 @@ func (inv *Inventory) warnTargets(graph *roleGraph, role *Role, isPowerful func(
 		}
 		found, possible := graph.named(target)
 		i := slices.IndexFunc(possible, func(other *Role) bool {
-			return graph.trustsAccount[other] && isPowerful(other) && !slices.Contains(graph.assumableBy(role, false), other)
+			return graph.trusts[0].account[other] && isPowerful(other) && !slices.Contains(graph.assumableBy(role, false), other)
 		})
 		switch {
 		case i >= 0 && !slices.ContainsFunc(found, isPowerful):

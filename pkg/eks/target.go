@@ -26,7 +26,7 @@ func (inv *Inventory) linkTargets() {
 	isPowerful := func(role *Role) bool {
 		worth, known := worthReaching[role]
 		if !known {
-			worth = graph.trustsAccount[role] && isWorthReaching(graph, check, role)
+			worth = graph.trusts[0].account[role] && isWorthReaching(graph, check, role)
 			worthReaching[role] = worth
 		}
 		return worth
