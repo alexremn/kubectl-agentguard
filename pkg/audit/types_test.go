@@ -134,7 +134,7 @@ func TestRules_AreTheDocumentedRulesInOrder(t *testing.T) {
 		{"AG007", SeverityHigh, "EKS IAM role can pass roles or create Pod Identity associations without session-tag conditions"},
 		{"AG008", SeverityMedium, "Privileged ServiceAccount token is automounted into workloads"},
 		{"AG009", SeverityCritical, "IAM permissions that are or lead to administrator access"},
-		{"AG010", SeverityHigh, "Creating pods or workloads gives the power of a more privileged ServiceAccount"},
+		{"AG010", SeverityCritical, "Creating pods or workloads gives the power of a more privileged ServiceAccount"},
 	}
 	got := Rules()
 	if len(got) != len(want) {

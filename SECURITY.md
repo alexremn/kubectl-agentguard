@@ -100,6 +100,6 @@ says how to.
 - Leakage of credentials, tokens or kubeconfig contents into output, logs or
   error messages.
 - A way around the Action's input validation or checksum verification.
-- A dangerous permission that a rule (AG001-AG009) documents but misses, where
+- A dangerous permission that a rule (AG001-AG010) documents but misses, where
   the manifest is written to evade it: for a gate, a false negative is a
   security bug. The gaps listed under "Limits" in the README are known.

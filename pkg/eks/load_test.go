@@ -268,7 +268,7 @@ resource "aws_iam_role" "target" {
    "values": {"cluster_name": "prod", "namespace": "agents", "service_account": "agent", "role_arn": "arn:aws:iam::1:role/first"` + target + `}}
 ]}}}`}
 	}
-	const notAssessed = "target_role_arn is not statically known or not a role of this directory; the target role is not assessed"
+	const notAssessed = "target_role_arn is not statically known or names no role of --iam-dir; the target role is not assessed"
 	tests := []struct {
 		name    string
 		files   map[string]string
@@ -334,6 +334,125 @@ resource "aws_eks_pod_identity_association" "a" {
 	}
 	if want := []string{"target via first"}; !reflect.DeepEqual(got, want) || inv.Associations[0].Role.Name != "first" {
 		t.Errorf("ways = %q, want %q; warnings %q", got, want, inv.Warnings)
+	}
+}
+
+// EKS assumes the target for the pod, so the association proves the step also where the files do not show the policy that
+// allows it. A trust policy that names another role still refuses it.
+func TestCheckAdmin_FollowsTheTargetOfAnAssociationWithoutThePolicyThatAllowsIt(t *testing.T) {
+	const both = `\"sts:AssumeRole\", \"sts:TagSession\"`
+	files := func(principal, actions, target string) map[string]string {
+		return map[string]string{"main.tf": `resource "aws_iam_role" "first" {
+  name               = "first"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"pods.eks.amazonaws.com\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+}
+resource "aws_iam_role" "target" {
+  name               = "target"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"` + principal + `\"}, \"Action\": [` + actions + `]}]}"
+}
+resource "aws_iam_role_policy_attachment" "admin" {
+  role       = aws_iam_role.target.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+resource "aws_eks_pod_identity_association" "a" {
+  cluster_name    = "prod"
+  namespace       = "agents"
+  service_account = "agent"
+  role_arn        = aws_iam_role.first.arn
+` + target + `
+}
+`}
+	}
+	const account, target = "arn:aws:iam::1:root", "target_role_arn = aws_iam_role.target.arn"
+	denying := func(resource string) string { // also closes the association
+		return `
+}
+resource "aws_iam_role_policy" "deny" {
+  role   = aws_iam_role.first.name
+  policy = "{\"Statement\": [{\"Effect\": \"Deny\", \"Action\": \"sts:AssumeRole\", \"Resource\": \"` + resource + `\"}]}"`
+	}
+	for _, tt := range []struct {
+		name, principal, actions, target string
+		want                             bool
+	}{
+		{"a Deny in another policy, which may not be deployed", account, both, target + denying("*"), true},
+		{"a target that trusts the account", account, both, target, true},
+		{"by its ARN", account, both, `target_role_arn = "arn:aws:iam::1:role/target"`, true},
+		{"no target", account, both, "", false},
+		{"a target that trusts another role", "arn:aws:iam::1:role/other", both, target, false},
+		{"a target that refuses the session tags", account, `\"sts:AssumeRole\"`, target, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := mustLoad(t, writeFiles(t, files(tt.principal, tt.actions, tt.target)))
+			got := false
+			for _, v := range CheckAdmin(inv) {
+				got = got || v.Role.Name == "target" && len(v.Via) == 1 && v.Via[0].Name == "first"
+			}
+			if got != tt.want {
+				t.Errorf("reached = %v, want %v; warnings %q", got, tt.want, inv.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoad_TellsTheTargetOfAnotherAccountFromARoleOfTheSameName(t *testing.T) {
+	state := func(account string) string {
+		return `{"format_version": "1.0", "values": {"root_module": {"resources": [
+  {"address": "aws_iam_role.first", "type": "aws_iam_role", "values": {"name": "first", "arn": "arn:aws:iam::111111111111:role/first", "assume_role_policy": "{\"Statement\":[]}"}},
+  {"address": "aws_iam_role.deployer", "type": "aws_iam_role", "values": {"name": "deployer", "arn": "arn:aws:iam::` + account + `:role/deployer", "assume_role_policy": "{\"Statement\":[]}"}},
+  {"address": "aws_eks_pod_identity_association.a", "type": "aws_eks_pod_identity_association",
+   "values": {"cluster_name": "prod", "namespace": "agents", "service_account": "agent", "role_arn": "arn:aws:iam::111111111111:role/first", "target_role_arn": "arn:aws:iam::222222222222:role/deployer"}}
+]}}}`
+	}
+	for account, want := range map[string]int{"111111111111": 1, "222222222222": 0} {
+		if inv := mustLoad(t, writeFiles(t, map[string]string{"state.json": state(account)})); len(inv.Warnings) != want {
+			t.Errorf("a role of account %s: warnings = %q, want %d", account, inv.Warnings, want)
+		}
+	}
+}
+
+func TestLoad_WarnsAboutATargetThatCouldBeAPowerfulRoleOfAnotherDirectory(t *testing.T) {
+	role := func(policy string) string {
+		return `resource "aws_iam_role" "deploy" {
+  name               = "deploy"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::222222222222:root\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+}
+resource "aws_iam_role_policy" "p" {
+  role   = aws_iam_role.deploy.name
+  policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"` + policy + `\", \"Resource\": \"*\"}]}"
+}
+`
+	}
+	const association = `resource "aws_iam_role" "agent" {
+  name               = "agent"
+  assume_role_policy = "{\"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"pods.eks.amazonaws.com\"}, \"Action\": [\"sts:AssumeRole\", \"sts:TagSession\"]}]}"
+}
+resource "aws_eks_pod_identity_association" "a" {
+  cluster_name    = "prod"
+  namespace       = "agents"
+  service_account = "agent"
+  role_arn        = aws_iam_role.agent.arn
+  target_role_arn = "arn:aws:iam::222222222222:role/deploy"
+}
+`
+	for policy, want := range map[string]int{"*": 1, "s3:GetObject": 0} {
+		inv := mustLoad(t, writeFiles(t, map[string]string{"app/main.tf": association + role("s3:GetObject"), "prod/main.tf": role(policy)}))
+		if len(inv.Warnings) != want || want > 0 && !strings.Contains(inv.Warnings[0], `could be role "deploy" of another directory`) {
+			t.Errorf("a role with %s: warnings = %q, want %d", policy, inv.Warnings, want)
+		}
+	}
+}
+
+func TestLoad_WarnsAboutATargetThatAPlanKnowsOnlyAfterApply(t *testing.T) {
+	for unknown, want := range map[string]int{`{"target_role_arn": true}`: 1, `{"association_arn": true}`: 0} {
+		inv := mustLoad(t, writeFiles(t, map[string]string{"plan.json": `{"format_version": "1.2", "planned_values": {"root_module": {"resources": [
+  {"address": "aws_iam_role.first", "type": "aws_iam_role", "values": {"name": "first", "assume_role_policy": "{\"Statement\":[]}"}},
+  {"address": "aws_eks_pod_identity_association.a", "type": "aws_eks_pod_identity_association",
+   "values": {"cluster_name": "prod", "namespace": "agents", "service_account": "agent", "role_arn": "arn:aws:iam::1:role/first"}}
+]}}, "resource_changes": [{"address": "aws_eks_pod_identity_association.a", "change": {"after_unknown": ` + unknown + `}}]}`}))
+		if len(inv.Warnings) != want || want > 0 && !strings.Contains(inv.Warnings[0], "target_role_arn") {
+			t.Errorf("%s: warnings = %q, want %d", unknown, inv.Warnings, want)
+		}
 	}
 }
 

@@ -328,6 +328,7 @@ func TestCommands_RejectInvalidUsage(t *testing.T) {
 		{[]string{"explain", "-f", "-"}, "1 arg"},
 		{[]string{"suggest", "-f", "-", "a/b", "c/d"}, "1 arg"},
 		{[]string{"audit", "-f", "-", "--iam-dir", "does-not-exist"}, "does-not-exist"},
+		{[]string{"suggest", "agents/ai-agent", "-f", "-", "--iam-dir", "does-not-exist"}, "does-not-exist"},
 		{[]string{"audit", "-f", "-", "--iam-dir", ""}, "IAM"},
 		{[]string{"audit", "-f", "does-not-exist.yaml"}, "does-not-exist.yaml"},
 		{[]string{"audit", "-f", ""}, "no such file"},

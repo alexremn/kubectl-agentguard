@@ -8,6 +8,7 @@ import (
 var (
 	readVerbs  = []string{"get", "list", "watch"}
 	writeVerbs = []string{"create", "patch", "update"}
+	createVerb = []string{"create"}
 )
 
 // probe asks whether a grant allows at least one of some verbs on one resource. By default it is about any object of
@@ -61,7 +62,8 @@ func (p probe) match(g *grant) (hit, bool) {
 }
 
 // verbsUnder returns the probe's verbs that a rule limited to resourceNames can allow. The API server compares the name
-// in the request. A create or deletecollection request has none, except create on a subresource, and a list or watch
+// in the request. A create or deletecollection request has none, except create on a subresource and the create of a
+// server-side apply, which also needs patch and is left to applyHits, and a list or watch
 // request has one only if it asks for it. The entry "" allows the requests without a name, on every object.
 func (p probe) verbsUnder(resourceNames []string) []string {
 	if len(resourceNames) == 0 {

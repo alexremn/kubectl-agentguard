@@ -38,12 +38,14 @@ type resolver struct {
 	accounts  map[Subject][]*corev1.ServiceAccount
 	workloads map[Subject][]*kube.Workload
 	sources   map[kube.ObjectRef]kube.Source
-	iam       map[Subject][]eks.Violation   // what AG007 reports on whom
-	admin     map[Subject][]eks.Violation   // what AG009 reports on whom
-	powers    map[Subject]powers            // cache of powersOf
-	offers    map[string]map[string][]offer // cache of offersIn
-	highest   map[string]Severity           // cache of highestIn
-	byScope   map[string][]Subject          // the ServiceAccounts of a namespace, and all of them under clusterScope
+	iam       map[Subject][]eks.Violation // what AG007 reports on whom
+	admin     map[Subject][]eks.Violation // what AG009 reports on whom
+	powers    map[Subject]powers          // cache of powersOf
+	targets   map[string][]target         // cache of targetsIn
+	placeIDs  map[string]int              // see placeID
+	gains     map[[2]string]gain          // cache of gainIn, by scope and holdings
+	highest   map[string]Severity         // cache of highestIn
+	byScope   map[string][]Subject        // the ServiceAccounts of a namespace, and all of them under clusterScope
 	warnings  []string
 }
 
@@ -65,7 +67,7 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory) (*resolver, error) {
 	r := &resolver{
 		offline:  snap.Offline,
 		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{},
-		sources: snap.Sources, powers: map[Subject]powers{}, offers: map[string]map[string][]offer{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
+		sources: snap.Sources, powers: map[Subject]powers{}, targets: map[string][]target{}, placeIDs: map[string]int{}, gains: map[[2]string]gain{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
 	}
 	universe := map[Subject]bool{}
 	for i := range snap.ServiceAccounts {

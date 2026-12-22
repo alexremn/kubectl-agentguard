@@ -75,6 +75,13 @@ func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
 			}
 		}
 	}
+	for caller, targets := range inv.assumed {
+		for _, role := range targets {
+			if role.Trust == nil || role.Trust.Incomplete || g.trustsAccount[role] { // else AWS refuses it, or it is pinned
+				g.trustsCaller[caller] = append(g.trustsCaller[caller], role)
+			}
+		}
+	}
 	return g
 }
 

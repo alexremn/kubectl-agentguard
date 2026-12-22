@@ -11,21 +11,25 @@ import (
 
 func newSuggestCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOStreams) *cobra.Command {
 	input := &inputOptions{configFlags: cf}
-	var output string
+	var iamDir, output string
 	cmd := &cobra.Command{
 		Use:   "suggest <namespace/serviceaccount>",
 		Short: "Print least-privilege roles for one subject",
 		Long: "Print least-privilege roles for one subject: a ServiceAccount (<namespace>/<name>), user:<name> or\n" +
 			"group:<name>. They keep what it holds now, without what the rules flag. Nothing is written to the cluster.",
 		Example: "  kubectl agentguard suggest agents/ai-agent > roles.yaml\n" +
-			"  kubectl agentguard suggest agents/ai-agent -f manifests/ -o json",
+			"  kubectl agentguard suggest agents/ai-agent -f manifests/ --iam-dir terraform/ -o json",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			snap, subject, err := input.loadSubject(cmd, streams.In, args[0])
 			if err != nil {
 				return err
 			}
-			suggestion, err := audit.Suggest(snap, subject)
+			iam, err := loadIAM(cmd, iamDir)
+			if err != nil {
+				return err
+			}
+			suggestion, err := audit.Suggest(snap, iam, subject)
 			if err != nil {
 				return err
 			}
@@ -37,6 +41,7 @@ func newSuggestCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.I
 		},
 	}
 	input.addFlags(cmd)
+	addIAMDirFlag(cmd, &iamDir)
 	addOutputFlag(cmd, &output, "yaml", "json")
 	return cmd
 }

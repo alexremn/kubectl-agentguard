@@ -12,13 +12,15 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/alexremn/kubectl-agentguard/pkg/eks"
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
 )
 
-// Suggest returns least-privilege roles that keep what the rules do not flag in the subject's direct grants.
+// Suggest returns least-privilege roles that keep what the rules do not flag in the subject's direct grants. iam may be
+// nil; then AG010 does not see the IAM roles of the ServiceAccounts that the subject can run pods as, and the notes say so.
 // The error wraps ErrSubjectNotFound when snap does not contain the subject.
-func Suggest(snap *kube.Snapshot, subject Subject) (*Suggestion, error) {
-	r, err := newResolver(snap, nil)
+func Suggest(snap *kube.Snapshot, iam *eks.Inventory, subject Subject) (*Suggestion, error) {
+	r, err := newResolver(snap, iam)
 	if err != nil {
 		return nil, err
 	}
@@ -37,8 +39,8 @@ func Suggest(snap *kube.Snapshot, subject Subject) (*Suggestion, error) {
 	}
 	s := &Suggestion{
 		Subject: subject, Removed: n.sortedRemovals(),
-		Notes:    slices.Concat(bindingNotes(snap, subject, direct), notes, remainingPathNotes(kept), inheritanceNotes(inherited, remaining)),
-		Warnings: r.collectWarnings(snap, nil),
+		Notes:    slices.Concat(bindingNotes(snap, subject, direct), notes, remainingPathNotes(kept, iam != nil), inheritanceNotes(inherited, remaining)),
+		Warnings: r.collectWarnings(snap, iam, r.iamWarnings(iam, r.reachedByPods(slices.Concat(kept, inherited)))),
 	}
 	s.Roles, s.ClusterRoles = rolesOf(subject, kept)
 	return s, nil
@@ -110,12 +112,13 @@ func namesOthers(snap *kube.Snapshot, ref kube.ObjectRef, subject Subject) bool 
 
 // remainingPathNotes names the ways to act beyond the suggested permissions that no rule flags and that are therefore
 // still in them, with the permissions that open each.
-func remainingPathNotes(kept []grant) []string {
+func remainingPathNotes(kept []grant, hasIAM bool) []string {
 	kept = slices.SortedFunc(slices.Values(kept), compareGrants)
 	paths := escalationPaths(kept)
 	notes := make([]string, 0, len(paths))
 	for i := range paths {
-		items := itemsOf(kept, hitsOf(paths[i].Kind, paths[i].Scope, kept))
+		hits := hitsOf(paths[i].Kind, paths[i].Scope, kept)
+		items := itemsOf(kept, hits)
 		through := make([]string, 0, len(items))
 		for j := range items {
 			it := &items[j]
@@ -125,10 +128,33 @@ func remainingPathNotes(kept []grant) []string {
 			}
 			through = append(through, access)
 		}
-		notes = append(notes, fmt.Sprintf("Still possible with these roles: %s (%s). No rule flags it on its own; remove it if the agent does not need it.",
-			paths[i].Description, strings.Join(sortedUnique(through), "; ")))
+		note := fmt.Sprintf("Still possible with these roles: %s (%s). No rule flags it on its own; remove it if the agent does not need it.",
+			paths[i].Description, strings.Join(sortedUnique(through), "; "))
+		changesPods := slices.ContainsFunc(hits, func(h hit) bool { return h.probe.resource == "pods" }) // which AG010 looks at too
+		if !hasIAM && (paths[i].Kind == "run-as" || changesPods) {
+			note += " The IAM roles of those ServiceAccounts were not checked: give --iam-dir."
+		}
+		notes = append(notes, note)
 	}
 	return notes
+}
+
+// reachedByPods returns the ServiceAccounts that grants can run pods as, or change the pods of.
+func (r *resolver) reachedByPods(grants []grant) []Subject {
+	scopes := map[string]bool{}
+	for _, hits := range [][]hit{runPodHits(grants), scan(grants, podImageProbes)} {
+		for i := range hits {
+			scopes[grants[hits[i].grant].scope()] = true
+		}
+	}
+	if scopes[clusterScope] { // has the accounts of every namespace
+		return r.byScope[clusterScope]
+	}
+	var reached []Subject
+	for _, scope := range slices.Sorted(maps.Keys(scopes)) {
+		reached = append(reached, r.byScope[scope]...)
+	}
+	return reached
 }
 
 // hitsOf returns the permissions behind the escalation path of one kind and scope.

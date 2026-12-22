@@ -31,6 +31,7 @@ func Load(dir string) (*Inventory, error) {
 		}
 		inv.Roles = append(inv.Roles, s.roles...)
 	}
+	inv.linkTargets()
 	inv.warnUnfollowed()
 	slices.Sort(inv.Warnings)
 	inv.Warnings = slices.Compact(inv.Warnings)
@@ -141,12 +142,9 @@ type attachment struct {
 type namedAssociation struct {
 	Association
 	roleName string
-	// target_role_arn, when it is set: EKS assumes it from the role, so the trust policy of the target leads there
-	hasTarget  bool
-	targetName string
-	targetRole *Role
-	tags       sessionTags
-	label      string // for warnings
+	target   *roleTarget // target_role_arn, when it is set
+	tags     sessionTags
+	label    string // for warnings
 }
 
 func (s *scope) load(files []string) error {
@@ -224,9 +222,8 @@ func (s *scope) linkAssociations() {
 		if len(roles) == 0 {
 			s.inv.warnf("%s: role_arn does not name a role of this directory; association ignored", a.label)
 		}
-		isOwn := func(target *Role) bool { return slices.Contains(roles, target) } // the same name in another account
-		if a.hasTarget && a.targetRole == nil && len(slices.DeleteFunc(rolesNamed(s.roles, a.targetName), isOwn)) == 0 {
-			s.inv.warnf("%s: target_role_arn is not statically known or not a role of this directory; the target role is not assessed", a.label)
+		if a.target != nil {
+			s.inv.targets = append(s.inv.targets, associationTarget{from: roles, target: *a.target, label: a.label})
 		}
 		for _, role := range roles {
 			association := a.Association

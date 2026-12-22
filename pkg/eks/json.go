@@ -18,9 +18,10 @@ type jsonFile struct {
 	roles  map[string]*Role // by role name
 	order  []*Role
 
-	ofPeople    bool     // the value being walked belongs to a user or a group
-	path        []string // the way from the root to the value being walked: ".key", "[0]"
-	oldVersions int      // versions of managed policies that are not in force
+	ofPeople       bool            // the value being walked belongs to a user or a group
+	path           []string        // the way from the root to the value being walked: ".key", "[0]"
+	unknownTargets map[string]bool // the addresses of a plan's associations with a target_role_arn known only after apply
+	oldVersions    int             // versions of managed policies that are not in force
 }
 
 // maxPathLength limits the paths in names and warnings; only hostile files nest longer ones.
@@ -65,6 +66,7 @@ func (s *scope) loadJSON(path string) error {
 	f := &jsonFile{scope: s, source: Source{File: name, Line: 1}, roles: map[string]*Role{}}
 	if plan, ok := root.(map[string]any); ok && plan["planned_values"] != nil {
 		// The rest of a plan repeats these resources as they were before the change.
+		f.unknownTargets = unknownTargetsOf(plan)
 		f.within(".planned_values", func() { f.walk(plan["planned_values"], nil) })
 	} else {
 		f.walk(root, nil)
@@ -74,6 +76,21 @@ func (s *scope) loadJSON(path string) error {
 	}
 	s.roles = append(s.roles, f.order...)
 	return nil
+}
+
+// unknownTargetsOf reads what the values of a plan leave out.
+func unknownTargetsOf(plan map[string]any) map[string]bool {
+	unknown := map[string]bool{}
+	changes, _ := plan["resource_changes"].([]any)
+	for _, item := range changes {
+		resource, _ := item.(map[string]any)
+		change, _ := resource["change"].(map[string]any)
+		afterUnknown, _ := change["after_unknown"].(map[string]any)
+		if address, ok := resource["address"].(string); ok && afterUnknown["target_role_arn"] == true {
+			unknown[address] = true
+		}
+	}
+	return unknown
 }
 
 // walk looks for policy documents in v. role is the role of the nearest ancestor that names one, or nil.
@@ -202,18 +219,18 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		if disabled, isKnown := values["disable_session_tags"]; isKnown {
 			tags = tagsUnless(disabled)
 		}
-		target := values["target_role_arn"]
+		var target *roleTarget // without a text when it is known only after apply
+		if values["target_role_arn"] != nil || f.unknownTargets[address] {
+			target = &roleTarget{text: text("target_role_arn"), source: f.source}
+		}
 		f.associations = append(f.associations, namedAssociation{
 			Association: Association{
 				ClusterName: text("cluster_name"), Namespace: text("namespace"), ServiceAccount: text("service_account"), Source: f.source,
 			},
 			roleName: roleNameOf(text("role_arn")),
 			tags:     tags,
-			// A plan leaves out a target known only after apply, as do providers older than the attribute. Such a
-			// target is usually made in the same plan, where its trust policy leads to it.
-			hasTarget:  target != nil,
-			targetName: roleNameOf(text("target_role_arn")),
-			label:      f.location() + ": " + address,
+			target:   target,
+			label:    f.location() + ": " + address,
 		})
 	default:
 		if slices.Contains(unsupportedKinds, resourceType) {

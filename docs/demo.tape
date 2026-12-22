@@ -19,7 +19,7 @@ Type "export PS1='$ ' && clear" Enter
 Show
 
 Type "kubectl-agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects" Sleep 400ms Enter
-Wait+Screen@30s /10 findings/
+Wait+Screen@30s /12 findings/
 Sleep 8s
 Type "clear" Enter
 

@@ -474,8 +474,7 @@ func (t *terraform) addAssociation(b terraformBlock) {
 		association.tags = tagsUnless(evaluate(expr))
 	}
 	if expr := b.expression("target_role_arn"); expr != nil && evaluate(expr) != nil {
-		association.hasTarget, association.targetName = true, roleNameOf(partialText(expr))
-		association.targetRole = t.roles[resourceReference(expr, "aws_iam_role")]
+		association.target = &roleTarget{text: partialText(expr), address: resourceReference(expr, "aws_iam_role"), source: b.source}
 	}
 	t.associations = append(t.associations, association)
 }

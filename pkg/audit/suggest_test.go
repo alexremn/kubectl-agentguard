@@ -11,12 +11,13 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/alexremn/kubectl-agentguard/pkg/eks"
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
 )
 
 func mustSuggest(t *testing.T, snap *kube.Snapshot, subject Subject) *Suggestion {
 	t.Helper()
-	suggestion, err := Suggest(snap, subject)
+	suggestion, err := Suggest(snap, nil, subject)
 	if err != nil {
 		t.Fatalf("Suggest(%s) error = %v", subject, err)
 	}
@@ -502,7 +503,7 @@ func TestSuggest_WithoutDirectGrantsSaysSo(t *testing.T) {
 }
 
 func TestSuggest_UnknownSubjectIsAnError(t *testing.T) {
-	_, err := Suggest(snapshot(serviceAccount(agent, nil)), account("agents", "nobody"))
+	_, err := Suggest(snapshot(serviceAccount(agent, nil)), nil, account("agents", "nobody"))
 	if !errors.Is(err, ErrSubjectNotFound) || !strings.Contains(err.Error(), "ServiceAccount/agents/nobody") {
 		t.Errorf("error = %v, want ErrSubjectNotFound naming the subject", err)
 	}
@@ -585,23 +586,65 @@ func TestSuggest_RemovesTheWorkloadAccessThatAG010Flags(t *testing.T) {
 	}
 }
 
+func TestSuggest_RemovesTheWorkloadAccessThatReachesAnIAMRole(t *testing.T) {
+	const roleARN = "arn:aws:iam::123456789012:role/admin"
+	iam := &eks.Inventory{Roles: []*eks.Role{{Name: "admin", Trust: onlyAgent(), Policies: []*eks.Document{adminPolicy("p")}}}}
+	aws := serviceAccount(account("agents", "aws"), irsa(roleARN))
+	grants := []option{aws, grantIn("agents", agent, rule("apps", "deployments", "get,patch"))}
+
+	t.Run("with the IAM files", func(t *testing.T) {
+		s, err := Suggest(snapshot(append(grants, serviceAccount(agent, nil))...), iam, agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Removed) != 1 || s.Removed[0].RuleID != "AG010" {
+			t.Errorf("removed = %+v, want the patch that AG010 flags", s.Removed)
+		}
+		if f := auditIAM(t, rebound(s, aws), iam, Options{Subjects: []Subject{agent}}).Findings; len(f) > 0 {
+			t.Errorf("the suggested roles still have %v", ruleIDs(f, agent))
+		}
+	})
+	t.Run("a subject with the same role gains nothing", func(t *testing.T) {
+		s, err := Suggest(snapshot(append(grants, serviceAccount(agent, irsa(roleARN)))...), iam, agent)
+		if err != nil || len(s.Removed) != 0 {
+			t.Errorf("removed = %+v, %v; want nothing", s, err)
+		}
+	})
+	t.Run("without them, changing pods", func(t *testing.T) {
+		s := mustSuggest(t, snapshot(aws, serviceAccount(agent, nil), grantIn("agents", agent, rule("", "pods", "get,patch"))), agent)
+		if notes := strings.Join(s.Notes, "\n"); !strings.Contains(notes, "--iam-dir") {
+			t.Errorf("notes = %s, want one that says the IAM roles were not checked", notes)
+		}
+	})
+	t.Run("without them", func(t *testing.T) {
+		s := mustSuggest(t, snapshot(append(grants, serviceAccount(agent, nil))...), agent)
+		if notes := strings.Join(s.Notes, "\n"); !strings.Contains(notes, "--iam-dir") {
+			t.Errorf("notes = %s, want one that says the IAM roles were not checked", notes)
+		}
+		if warnings := strings.Join(s.Warnings, "\n"); !strings.Contains(warnings, "agents/aws") {
+			t.Errorf("warnings = %q, want one about the role of agents/aws", warnings)
+		}
+	})
+}
+
 func TestSuggest_NotesNameTheEscalationPathsThatRemain(t *testing.T) {
 	const why = " No rule flags it on its own; remove it if the agent does not need it."
+	const unchecked = why + " The IAM roles of those ServiceAccounts were not checked: give --iam-dir."
 	for _, tt := range []struct {
 		name   string
 		grants []option
 		want   []string
 	}{
 		{"creating pods", []option{grantIn("agents", agent, rule("", "pods", "create,get"))}, []string{
-			"Still possible with these roles: can run pods as any ServiceAccount in namespace agents and mount any Secret there (create on pods)." + why,
+			"Still possible with these roles: can run pods as any ServiceAccount in namespace agents and mount any Secret there (create on pods)." + unchecked,
 		}},
 		{"one note per kind and scope, whatever the rules", []option{
 			clusterGrant(agent, rule("batch", "jobs", "create")),
 			grantIn("agents", agent, rule("", "pods", "create"), rule("apps", "deployments", "patch,update"), rule("", "pods/exec", "create", "debug")),
 			grantIn("agents", agent, rule("apps", "deployments", "patch,update,get")),
 		}, []string{
-			"Still possible with these roles: can run pods as any ServiceAccount in the cluster and mount any Secret there (create on jobs)." + why,
-			"Still possible with these roles: can run pods as any ServiceAccount in namespace agents and mount any Secret there (create on pods; patch, update on deployments)." + why,
+			"Still possible with these roles: can run pods as any ServiceAccount in the cluster and mount any Secret there (create on jobs)." + unchecked,
+			"Still possible with these roles: can run pods as any ServiceAccount in namespace agents and mount any Secret there (create on pods; patch, update on deployments)." + unchecked,
 			"Still possible with these roles: can run commands in pods in namespace agents and use their ServiceAccount tokens (create on pods/exec named debug)." + why,
 		}},
 		{"only what is kept counts", []option{grantIn("agents", agent, rule("", "pods/exec", "create"), rule("", "secrets", "get", "a"))}, nil},
@@ -612,5 +655,46 @@ func TestSuggest_NotesNameTheEscalationPathsThatRemain(t *testing.T) {
 			notes := slices.DeleteFunc(mustSuggest(t, snapshot(tt.grants...), agent).Notes, func(n string) bool { return !strings.Contains(n, "possible") })
 			assertLines(t, notes, tt.want)
 		})
+	}
+}
+
+// The members of a group have its permissions only through it, so they offer it nothing that it did not have.
+func TestSuggest_KeepsTheWorkloadAccessOfAGroupWhoseMembersHaveNothingMore(t *testing.T) {
+	members := group("system:serviceaccounts:agents")
+	s := mustSuggest(t, snapshot(serviceAccount(agent, nil), grantIn("agents", members, readSecrets, createPods)), members)
+	for _, r := range s.Removed {
+		if r.RuleID != "AG005" {
+			t.Errorf("removed %+v, want only the Secrets of AG005", r)
+		}
+	}
+}
+
+// Patch and create on one name create the pod together. When a group has one half, the other is the subject's to give up.
+func TestSuggest_RemovesTheHalfOfAnApplyThatTheSubjectHasItself(t *testing.T) {
+	members := group("system:serviceaccounts:agents")
+	shopAdmin := account("agents", "admin")
+	for _, own := range []struct {
+		verb, inherited string
+		grant           func(rbacv1.PolicyRule) option
+	}{
+		{"patch", "create", func(r rbacv1.PolicyRule) option { return grantIn("agents", agent, r) }},
+		{"patch", "create", func(r rbacv1.PolicyRule) option { return clusterGrant(agent, r) }},
+		{"create", "patch", func(r rbacv1.PolicyRule) option { return clusterGrant(agent, r) }},
+	} {
+		theirs := grantIn("agents", members, rule("", "pods", own.inherited, "x"))
+		snap := snapshot(serviceAccount(agent, nil), clusterGrant(shopAdmin, everything), theirs, own.grant(rule("", "pods", own.verb+",get", "x")))
+		s := mustSuggest(t, snap, agent)
+		left := mustAudit(t, rebound(s, clusterGrant(shopAdmin, everything), theirs), Options{Subjects: []Subject{agent}}).Findings
+		if len(s.Removed) != 1 || len(left) > 0 {
+			t.Errorf("own %s: removed %+v, left %v", own.verb, s.Removed, ruleIDs(left, agent))
+		}
+	}
+}
+
+func TestSuggest_WarnsAboutIAMRolesThatInheritedAccessReaches(t *testing.T) {
+	aws := serviceAccount(account("agents", "aws"), irsa("arn:aws:iam::123456789012:role/admin"))
+	s := mustSuggest(t, snapshot(aws, serviceAccount(agent, nil), grantIn("agents", group("system:serviceaccounts:agents"), createPods)), agent)
+	if warnings := strings.Join(s.Warnings, "\n"); !strings.Contains(warnings, "agents/aws") {
+		t.Errorf("warnings = %q, want one about the role of agents/aws", warnings)
 	}
 }

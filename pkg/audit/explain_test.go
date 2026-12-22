@@ -74,7 +74,9 @@ func TestExplain_EscalationPaths(t *testing.T) {
 		{"patching cronjobs everywhere", clusterGrant(agent, rule("batch", "cronjobs", "patch")), []string{
 			"run-as * " + cluster + ": can run pods as any ServiceAccount in the cluster and mount any Secret there",
 		}},
-		{"updating one named deployment", grantIn("agents", agent, rule("apps", "deployments", "update", "web")), nil},
+		{"updating one named deployment", grantIn("agents", agent, rule("apps", "deployments", "update", "web")), []string{
+			"run-as agents " + local + ": can run pods as any ServiceAccount in namespace agents and mount any Secret there",
+		}},
 		{"scaling deployments", grantIn("agents", agent, rule("apps", "deployments/scale", "update")), nil},
 		{"exec in one namespace", grantIn("agents", agent, rule("", "pods/exec", "create")), []string{
 			"exec-into agents " + local + ": can run commands in pods in namespace agents and use their ServiceAccount tokens",
@@ -162,7 +164,7 @@ func TestExplain_DuplicateServiceAccountObjectsMountUnlessAllTurnItOff(t *testin
 
 func TestExplain_AWildcardLimitedToNamesIsNotFullControl(t *testing.T) {
 	for _, p := range mustExplain(t, snapshot(clusterGrant(agent, rule("*", "*", "*", "one"))), agent).EscalationPaths {
-		if p.Kind == "full-control" || p.Kind == "run-as" {
+		if p.Kind == "full-control" {
 			t.Errorf("unexpected path %+v", p)
 		}
 	}
