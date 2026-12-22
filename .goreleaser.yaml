@@ -97,7 +97,7 @@ release:
     Audit Kubernetes RBAC and EKS IAM for what a prompt-injected or buggy AI agent could do with its permissions.
 
     ### Commands
-    - **`audit`**: ten rules (AG001-AG010) over ServiceAccounts, roles, bindings and workloads, from a live cluster or from local manifests, plus Terraform/JSON IAM policies with `--iam-dir`. Output as table, JSON, YAML or SARIF; exit code 2 when findings reach `--fail-on`, and 1 on warnings with `--strict`. With `--baseline`, only findings that an earlier audit does not have.
+    - **`audit`**: ten rules (AG001-AG010) over ServiceAccounts, roles, bindings and workloads, from a live cluster or from local manifests, plus Terraform/JSON IAM policies with `--iam-dir`. Output as table, JSON, YAML or SARIF; exit code 2 when findings reach `--fail-on`, and 1 on warnings with `--strict`. With `--baseline`, only findings that an earlier audit does not have. With `--exceptions`, without the findings that a file accepts, each with a reason.
     - **`explain`**: the effective RBAC permissions of one subject, the bindings they come from, its findings, the escalation paths and a blast-radius level.
     - **`paths`**: how an identity gets to cluster-admin, to every Secret, to administrator access in AWS or to another subject over any number of steps, with the grant behind each step; with `--to`, who gets there.
     - **`who-can`**: who has a permission, and who can get to it over other identities.
