@@ -11,8 +11,9 @@ spec:
     permissions that would let a prompt-injected or buggy AI agent read secrets,
     exec into pods, escalate its privileges or delete stateful resources.
     Works on a live cluster or on local manifests, explains where a permission
-    comes from, and proposes a narrower role. Read-only: it issues only list
-    requests and never applies anything.
+    comes from, shows who can reach it, cluster-admin or an AWS administrator
+    role over several steps, and proposes a narrower role. Read-only: it issues
+    only list requests and never applies anything.
   caveats: |
     By default, audit selects subjects whose name, namespace, labels or workloads
     look like an AI agent or automation. Use --all-subjects for the others too.
