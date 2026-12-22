@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0 - 2026-12-22
 
 ### Added
 
@@ -16,7 +16,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- The SARIF fingerprint of AG007 and AG009 includes the trust policy, the resources and the conditions, so a dismissed alert no longer hides a widened statement. GitHub opens the alerts of these two rules once more. The key is now `agentguard/v3`.
+- The SARIF fingerprint of AG007 and AG009 includes the trust policies, the resources, the conditions and the `Deny` statements next to it, so a dismissed alert no longer hides a widened statement. GitHub opens the alerts of these two rules once more. The key is now `agentguard/v3`.
 
 ### Fixed
 
