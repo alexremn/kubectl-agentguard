@@ -16,7 +16,7 @@ const readOnlyRole = "system:aggregate-to-view"
 // nothing left; more means a defect.
 const maxPasses = 5
 
-// narrowing takes away from a subject's grants what AG001 to AG006, AG010 and the custom rules flag, and records it. It asks the rules
+// narrowing takes away from a subject's grants what rbacRules, AG010 and the custom rules flag, and records it. It asks the rules
 // what that is and has no opinion of its own.
 type narrowing struct {
 	r           *resolver // for AG010, which looks at the other ServiceAccounts
@@ -185,9 +185,10 @@ func (n *narrowing) removeFlagged(candidate []grant, findings []rbacFinding) []g
 	var scoped []grant
 	for i := range findings {
 		f := &findings[i]
+		keepsApproval := f.RuleID == "AG012" && approvesOtherSigners(f, candidate)
 		for j := range f.Evidence {
 			e, from := &f.Evidence[j], f.grants[j]
-			if e.Context || from >= len(candidate) {
+			if e.Context || from >= len(candidate) || keepsApproval && !slices.Contains(e.Resources, "signers") {
 				continue
 			}
 			rest[from] = subtract(rest[from], e)
@@ -195,6 +196,12 @@ func (n *narrowing) removeFlagged(candidate []grant, findings []rbacFinding) []g
 			if f.RuleID == "AG005" && slices.Contains(e.Verbs, "get") && n.readsSecretsIn(candidate[from].namespace) {
 				scoped = append(scoped, n.namedSecrets())
 				replacement = fmt.Sprintf("get on secrets named %s in namespace %s", strings.Join(n.secretNames, ", "), n.subject.Namespace)
+			}
+			if others := otherSigners(e.ResourceNames); f.RuleID == "AG012" && len(others) > 0 {
+				scoped = append(scoped, grant{rule: rbacv1.PolicyRule{
+					APIGroups: []string{certificatesGroup}, Resources: []string{"signers"}, ResourceNames: others, Verbs: []string{"approve"},
+				}})
+				replacement = "approve on signers named " + strings.Join(others, ", ")
 			}
 			n.record(f, j, replacement)
 		}
@@ -205,6 +212,17 @@ func (n *narrowing) removeFlagged(candidate []grant, findings []rbacFinding) []g
 		}
 	}
 	return scoped
+}
+
+// approvesOtherSigners reports whether the subject keeps a use for approving certificates once the grants of candidate that
+// f, an AG012, names no longer reach a client signer. An inherited signer stays, so then the approval has to go.
+func approvesOtherSigners(f *rbacFinding, candidate []grant) bool {
+	for i := range f.Evidence {
+		if f.grants[i] >= len(candidate) && slices.Contains(f.Evidence[i].Resources, "signers") {
+			return false
+		}
+	}
+	return slices.ContainsFunc(scan(candidate, signerProbes), func(h hit) bool { return len(otherSigners(candidate[h.grant].rule.ResourceNames)) > 0 })
 }
 
 // readsSecretsIn reports whether a grant in namespace ("" = cluster-wide) covers Secrets that the subject's workloads

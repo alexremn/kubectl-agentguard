@@ -24,7 +24,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] Both directions: what can this identity reach, and who can reach this target.
 - [ ] Steps through workload controllers and operators such as Argo CD, Flux and cert-manager.
 - [ ] What-if: which paths a manifest would add or remove.
-- [ ] RBAC rules that are missing here: `nodes/proxy`, approving and signing certificates, mutating admission policies, node changes.
+- [x] RBAC rules that were missing here: `nodes/proxy`, approving certificates, mutating admission policies, node changes.
 - [ ] EKS: `aws-auth`, access entries, and the node role through the instance metadata service.
 
 ### v0.4: data loss, as in [can-i-lose-data](https://github.com/mochiwright/can-i-lose-data)

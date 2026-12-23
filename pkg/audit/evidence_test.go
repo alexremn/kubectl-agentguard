@@ -11,13 +11,13 @@ import (
 func TestEvidence_CoversOnlyCombinationsThatAreFlaggedOnTheirOwn(t *testing.T) {
 	everything := rule(
 		strings.Join([]string{"", "apps", "acme.io", "postgresql.cnpg.io", "apiextensions.k8s.io", "admissionregistration.k8s.io", rbacGroup, authnGroup}, ","),
-		"pods,pods/exec,*/attach,pods/portforward,pods/dynamic,*/ephemeralcontainers,secrets,configmaps,serviceaccounts,serviceaccounts/token,users,groups,nodes,"+
+		"pods,pods/exec,*/attach,pods/portforward,pods/dynamic,*/ephemeralcontainers,secrets,configmaps,serviceaccounts,serviceaccounts/token,users,groups,nodes,nodes/proxy,"+
 			"roles,clusterroles,statefulsets,deployments,persistentvolumeclaims,namespaces,databases,clusters,redisclusters,customresourcedefinitions,"+
-			"mutatingwebhookconfigurations,validatingwebhookconfigurations",
+			"mutatingwebhookconfigurations,validatingwebhookconfigurations,mutatingadmissionpolicies,validatingadmissionpolicybindings",
 		"get,list,watch,create,update,patch,delete,deletecollection,bind,escalate,impersonate,impersonate:user-info,impersonate:serviceaccount,impersonate:arbitrary-node",
 	)
 	findings := mustAudit(t, snapshot(clusterGrant(agent, everything)), Options{Subjects: []Subject{agent}}).Findings
-	if got, want := ruleIDs(findings, agent), []string{"AG001", "AG002", "AG004", "AG005", "AG006"}; !slices.Equal(got, want) {
+	if got, want := ruleIDs(findings, agent), []string{"AG001", "AG002", "AG004", "AG011", "AG005", "AG006", "AG013"}; !slices.Equal(got, want) {
 		t.Fatalf("rules = %v, want %v", got, want)
 	}
 	for _, f := range findings {

@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	rbacv1 "k8s.io/api/rbac/v1"
 )
 
-// powers are a subject's own findings, AG001 to AG007, AG009 and the custom rules, inherited ones included. AG010 is not among them, so
+// powers are a subject's own findings, those of rbacRules, AG007, AG009 and the custom rules, inherited ones included. AG010 is not among them, so
 // that it looks one step ahead only.
 type powers struct {
-	rbac []Finding // AG001 to AG006 and the custom rules
+	rbac []Finding // rbacRules and the custom rules
 	iam  []Finding // AG007 and AG009
 }
 
@@ -34,16 +36,40 @@ func (r *resolver) powersOf(subject Subject) powers {
 
 // placesOf are where a finding applies that evidence e is for, and the wider places that cover it: the same rule or full
 // control in a wider scope. The first one is its own. An IAM role is covered by itself alone.
-func placesOf(ruleID string, e *Evidence) []string {
+func placesOf(part string, e *Evidence) []string {
 	const fullControl = " all " // starts like no ID of a custom rule
 	all, inCluster := fullControl+e.Scope, fullControl+clusterScope
 	switch {
 	case e.IAM != nil:
-		return []string{ruleID + " role " + e.IAM.Role}
+		return []string{part + " role " + e.IAM.Role}
 	case slices.Contains(e.APIGroups, "*") && slices.Contains(e.Resources, "*") && slices.Contains(e.Verbs, "*") && len(e.ResourceNames) == 0:
 		return []string{all, inCluster} // as grant.isFullWildcard
 	}
-	return []string{ruleID + " " + e.Scope, all, inCluster, ruleID + " " + clusterScope}
+	return []string{part + " " + e.Scope, all, inCluster, part + " " + clusterScope}
+}
+
+// partsOf are the parts of a rule that e is for, where AG010 does not take one permission of the rule for all of them:
+// whoever writes admission policies does not have the rest of AG004.
+func partsOf(ruleID string, e *Evidence) []string {
+	if ruleID != "AG004" {
+		return []string{ruleID}
+	}
+	g := grant{rule: rbacv1.PolicyRule{APIGroups: e.APIGroups, Resources: e.Resources, Verbs: e.Verbs, ResourceNames: e.ResourceNames}}
+	if e.Scope != clusterScope {
+		g.namespace = e.Scope
+	}
+	matches := func(p probe) bool {
+		_, ok := p.match(&g)
+		return ok
+	}
+	var parts []string
+	if slices.ContainsFunc(rbacBypassProbe, matches) || slices.ContainsFunc(impersonationProbes, matches) || slices.ContainsFunc(webhookProbes, matches) {
+		parts = append(parts, ruleID)
+	}
+	if slices.ContainsFunc(admissionPolicyProbes, matches) {
+		parts = append(parts, ruleID+" admission policies")
+	}
+	return parts
 }
 
 // placeID numbers the places, so that comparing many subjects with many targets needs no strings.
@@ -85,11 +111,13 @@ func (r *resolver) offersOf(p powers) []offer {
 				if e.Context {
 					continue
 				}
-				o := offer{ruleID: f.RuleID, severity: f.Severity, rank: f.Severity.Rank(), via: e.Via}
-				for _, place := range placesOf(f.RuleID, e) {
-					o.places = append(o.places, r.placeID(place))
+				for _, part := range partsOf(f.RuleID, e) {
+					o := offer{ruleID: f.RuleID, severity: f.Severity, rank: f.Severity.Rank(), via: e.Via}
+					for _, place := range placesOf(part, e) {
+						o.places = append(o.places, r.placeID(place))
+					}
+					offers = append(offers, o)
 				}
-				offers = append(offers, o)
 			}
 		}
 	}

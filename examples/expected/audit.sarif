@@ -80,15 +80,15 @@
             },
             {
               "id": "AG004",
-              "name": "RBACPrivilegeEscalationOrAdmissionWebhookControl",
+              "name": "RBACPrivilegeEscalationOrControlOverAdmission",
               "shortDescription": {
-                "text": "RBAC privilege escalation or admission webhook control"
+                "text": "RBAC privilege escalation or control over admission"
               },
               "fullDescription": {
-                "text": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce."
+                "text": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce."
               },
               "help": {
-                "text": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations."
+                "text": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -177,7 +177,7 @@
                 "text": "Privileged ServiceAccount token is automounted into workloads"
               },
               "fullDescription": {
-                "text": "The ServiceAccount has at least one finding from AG001 to AG006 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically."
+                "text": "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG013 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically."
               },
               "help": {
                 "text": "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. If it does, reduce the ServiceAccount's permissions as the other findings describe."
@@ -223,7 +223,7 @@
                 "text": "Creating pods or workloads gives the power of a more privileged ServiceAccount"
               },
               "fullDescription": {
-                "text": "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. The finding takes the severity of the highest finding it reaches."
+                "text": "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007, AG009 or AG011 to AG013 that the subject does not have. A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. The finding takes the severity of the highest finding it reaches."
               },
               "help": {
                 "text": "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies."
@@ -233,6 +233,75 @@
               },
               "properties": {
                 "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes"
+                ]
+              }
+            },
+            {
+              "id": "AG011",
+              "name": "AccessToTheKubeletAPIThroughNodesProxy",
+              "shortDescription": {
+                "text": "Access to the kubelet API through nodes/proxy"
+              },
+              "fullDescription": {
+                "text": "nodes/proxy opens the API of the kubelet, which runs commands in every container of the node. get is enough for that, so it is not a read-only permission. A prompt-injected or buggy agent can use it to act inside the workloads of all namespaces, past admission control and the audit log of the API server."
+              },
+              "help": {
+                "text": "Remove every verb on nodes/proxy, including wildcard entries such as */proxy that match it. For monitoring grant get on nodes/metrics, nodes/stats or nodes/log instead, whichever the agent reads, and where the kubelet has the feature KubeletFineGrainedAuthz also nodes/healthz, nodes/configz or nodes/pods."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes"
+                ]
+              }
+            },
+            {
+              "id": "AG012",
+              "name": "ApprovingClientCertificatesForTheAPIServer",
+              "shortDescription": {
+                "text": "Approving client certificates for the API server"
+              },
+              "fullDescription": {
+                "text": "The subject can approve CertificateSigningRequests of a signer whose certificates the API server accepts from clients. Whoever gets a request approved there can log in under the name in it, which can be that of a component of the cluster, so a prompt-injected or buggy agent can hand out identities with more power than its own. Such a certificate cannot be revoked before it expires."
+              },
+              "help": {
+                "text": "Remove update and patch on certificatesigningrequests/approval, or approve on signers. If the agent must approve certificates, limit approve with resourceNames to a signer of your own, such as example.com/internal."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.5",
+                "tags": [
+                  "security",
+                  "kubernetes"
+                ]
+              }
+            },
+            {
+              "id": "AG013",
+              "name": "ChangingOrDeletingNodes",
+              "shortDescription": {
+                "text": "Changing or deleting nodes"
+              },
+              "fullDescription": {
+                "text": "The labels and taints of a node decide which pods run there, also those that keep sensitive workloads apart, and deleting the Node object removes its pods. A prompt-injected or buggy agent can move workloads to a node of its choice or take capacity away from the whole cluster."
+              },
+              "help": {
+                "text": "Remove update, patch, delete and deletecollection on nodes from the role. Leave labels, taints and the removal of nodes to the autoscaler or a pipeline with its own identity."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "8.0",
                 "tags": [
                   "security",
                   "kubernetes"
@@ -401,7 +470,7 @@
           "ruleIndex": 9,
           "level": "error",
           "message": {
-            "text": "ServiceAccount/agents/deploy-agent: can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything"
+            "text": "ServiceAccount/agents/deploy-agent: can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get its AG009 (and 8 more ServiceAccounts): create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything"
           },
           "locations": [
             {
@@ -560,6 +629,102 @@
           "properties": {
             "severity": "CRITICAL",
             "subject": "ServiceAccount/agents/ops-agent"
+          }
+        },
+        {
+          "ruleId": "AG011",
+          "ruleIndex": 10,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/platform-agent: can use the kubelet API of nodes: get on nodes/proxy cluster-wide, through ClusterRoleBinding/ag011-read-node-metrics to ClusterRole/ag011-read-node-metrics"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 296
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/platform-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 305
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v3": "374fb2a8fa2c324dec64b876121c616275e9985e1508f9881254ddf0fc61cc46",
+            "primaryLocationLineHash": "374fb2a8fa2c324dec64b876121c616275e9985e1508f9881254ddf0fc61cc46:1"
+          },
+          "properties": {
+            "severity": "CRITICAL",
+            "subject": "ServiceAccount/agents/platform-agent"
+          }
+        },
+        {
+          "ruleId": "AG012",
+          "ruleIndex": 11,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/platform-agent: can approve client certificates for the API server: update on certificatesigningrequests/approval (API group certificates.k8s.io) cluster-wide, through ClusterRoleBinding/ag012-approve-certificates to ClusterRole/ag012-approve-certificates (and 1 more grant)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 319
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/platform-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 334
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v3": "7c3bf5679930215694378e504fe0811faa5076f02434ea15faa990bdadb240e5",
+            "primaryLocationLineHash": "7c3bf5679930215694378e504fe0811faa5076f02434ea15faa990bdadb240e5:1"
+          },
+          "properties": {
+            "severity": "CRITICAL",
+            "subject": "ServiceAccount/agents/platform-agent"
           }
         },
         {
@@ -726,6 +891,54 @@
           "properties": {
             "severity": "HIGH",
             "subject": "ServiceAccount/agents/cleanup"
+          }
+        },
+        {
+          "ruleId": "AG013",
+          "ruleIndex": 12,
+          "level": "error",
+          "message": {
+            "text": "ServiceAccount/agents/platform-agent: can change or delete nodes: delete, patch on nodes cluster-wide, through ClusterRoleBinding/ag013-label-nodes to ClusterRole/ag013-label-nodes"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 348
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ServiceAccount/agents/platform-agent",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "examples/vulnerable-agent.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 357
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "agentguard/v3": "06a8f095f4c37ae62f2f914db805c1695fab65b4a20335a49c03fc166975cb0a",
+            "primaryLocationLineHash": "06a8f095f4c37ae62f2f914db805c1695fab65b4a20335a49c03fc166975cb0a:1"
+          },
+          "properties": {
+            "severity": "HIGH",
+            "subject": "ServiceAccount/agents/platform-agent"
           }
         },
         {

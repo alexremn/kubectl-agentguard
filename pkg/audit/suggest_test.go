@@ -138,6 +138,19 @@ func TestSuggest_RemovesExactlyWhatTheFindingsName(t *testing.T) {
 			[]string{"AG006 agents: delete on persistentvolumeclaims.core"},
 		},
 		{
+			"nodes and certificates",
+			[]option{clusterGrant(agent, rule("", "nodes,nodes/metrics,nodes/proxy", "get,patch"),
+				rule("certificates.k8s.io", "certificatesigningrequests,certificatesigningrequests/approval", "get,update"), rule("certificates.k8s.io", "signers", "approve"))},
+			[]string{
+				"*: get on nodes.core", "*: get,patch on nodes/metrics.core",
+				"*: get,update on certificatesigningrequests.certificates.k8s.io", "*: get on certificatesigningrequests/approval.certificates.k8s.io",
+			},
+			[]string{
+				"AG011 *: get,patch on nodes/proxy.core", "AG012 *: update on certificatesigningrequests/approval.certificates.k8s.io",
+				"AG012 *: approve on signers.certificates.k8s.io", "AG013 *: patch on nodes.core",
+			},
+		},
+		{
 			"nothing flagged: rules that differ only in resources are merged",
 			[]option{
 				grantIn("agents", agent, rule("", "pods", "get,list"), rule("", "configmaps", "list,get"), rule("", "configmaps", "get", "settings")),
@@ -309,6 +322,9 @@ var awkwardGrants = []struct {
 		rule("acme.io,postgresql.cnpg.io", "clusters,databases,widgets", "delete,deletecollection,get"),
 	)}},
 	{"constrained impersonation", []option{clusterGrant(agent, rule(authnGroup, "users,serviceaccounts,nodes", "impersonate:user-info,impersonate:serviceaccount,impersonate:arbitrary-node"))}},
+	{"nodes, certificates and admission policies", []option{clusterGrant(agent,
+		rule(",certificates.k8s.io", "*/proxy,*/approval,nodes,signers", "approve,get,update"), rule("admissionregistration.k8s.io", "*", "get,delete"),
+	)}},
 	{"nonResourceURLs", []option{clusterGrant(agent, urlRule("*", "*")), clusterRoleIn("agents", agent, urlRule("/metrics", "get"))}},
 	{"rules that grant nothing", []option{grantIn("agents", agent,
 		rbacv1.PolicyRule{Verbs: []string{"*"}, Resources: []string{"pods"}}, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}},
@@ -561,8 +577,8 @@ func TestSuggest_EverySubjectOfTheVulnerableExampleCanBeFixed(t *testing.T) {
 			t.Errorf("%s still has %v", subject.Subject, ruleIDs(findings, subject.Subject))
 		}
 	}
-	if narrowed != 6 {
-		t.Errorf("narrowed %d subjects, want the 6 with RBAC findings or AG010", narrowed)
+	if narrowed != 7 {
+		t.Errorf("narrowed %d subjects, want the 7 with RBAC findings or AG010", narrowed)
 	}
 }
 

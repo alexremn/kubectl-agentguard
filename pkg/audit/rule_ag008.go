@@ -7,8 +7,7 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
 )
 
-// automountFinding returns AG008 for a ServiceAccount with the given findings of AG001 to AG006 and the custom rules, or
-// nil when no workload mounts its token. Findings below HIGH, which only a custom rule can have, do not count.
+// automountFinding returns AG008 for a ServiceAccount with the given findings of rbacRules and the custom rules, or nil when no workload mounts its token. Findings below HIGH, which only a custom rule can have, do not count.
 func (r *resolver) automountFinding(subject Subject, rbac []Finding) *Finding {
 	rbac = slices.DeleteFunc(slices.Clone(rbac), func(f Finding) bool { return !f.Severity.AtLeast(SeverityHigh) })
 	if subject.Kind != KindServiceAccount || len(rbac) == 0 {

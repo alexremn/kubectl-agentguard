@@ -96,7 +96,7 @@ func (r *resolver) iamCandidates(iam *eks.Inventory, opts Options, selected []Su
 // assessment is what the rules say about one subject, inherited permissions included. AG008 is added by findings.
 type assessment struct {
 	subject     Subject
-	rbac        []Finding // AG001 to AG006 and the custom rules
+	rbac        []Finding // rbacRules and the custom rules
 	runAs       []Finding // AG010
 	iam         []Finding // AG007 and AG009
 	paths       []EscalationPath
@@ -138,7 +138,7 @@ func maxSeverity(a, b Severity) Severity {
 	return b
 }
 
-// findings returns AG001 to AG010 and those of the custom rules. A finding that rests on a single group is left to that group when it is in groups.
+// findings returns those of Rules and those of the custom rules. A finding that rests on a single group is left to that group when it is in groups.
 func (r *resolver) findings(a *assessment, groups []Subject) []Finding {
 	own := func(findings []Finding) []Finding {
 		return slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {

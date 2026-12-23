@@ -216,15 +216,15 @@
     {
       "ruleId": "AG004",
       "severity": "CRITICAL",
-      "title": "RBAC privilege escalation or admission webhook control",
+      "title": "RBAC privilege escalation or control over admission",
       "subject": {
         "kind": "ServiceAccount",
         "namespace": "agents",
         "name": "ai-agent"
       },
       "message": "can bypass the RBAC escalation check: bind on clusterroles (API group rbac.authorization.k8s.io) cluster-wide, through ClusterRoleBinding/ops to ClusterRole/ops (and 1 more grant)",
-      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce.",
-      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations.",
+      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce.",
+      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies.",
       "evidence": [
         {
           "summary": "bind on clusterroles (API group rbac.authorization.k8s.io) cluster-wide, through ClusterRoleBinding/ops to ClusterRole/ops",
@@ -431,15 +431,15 @@
     {
       "ruleId": "AG004",
       "severity": "CRITICAL",
-      "title": "RBAC privilege escalation or admission webhook control",
+      "title": "RBAC privilege escalation or control over admission",
       "subject": {
         "kind": "ServiceAccount",
         "namespace": "shop",
         "name": "ci"
       },
       "message": "can impersonate other identities: impersonate on serviceaccounts in namespace shop, through RoleBinding/shop/editor to ClusterRole/edit",
-      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce.",
-      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations.",
+      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce.",
+      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies.",
       "evidence": [
         {
           "summary": "impersonate on serviceaccounts in namespace shop, through RoleBinding/shop/editor to ClusterRole/edit",
@@ -611,14 +611,14 @@
     {
       "ruleId": "AG004",
       "severity": "CRITICAL",
-      "title": "RBAC privilege escalation or admission webhook control",
+      "title": "RBAC privilege escalation or control over admission",
       "subject": {
         "kind": "User",
         "name": "alice"
       },
       "message": "can impersonate other identities: impersonate on serviceaccounts in namespace shop, through RoleBinding/shop/editor to ClusterRole/edit",
-      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce.",
-      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations.",
+      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce.",
+      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies.",
       "evidence": [
         {
           "summary": "impersonate on serviceaccounts in namespace shop, through RoleBinding/shop/editor to ClusterRole/edit",
@@ -769,14 +769,14 @@
     {
       "ruleId": "AG004",
       "severity": "CRITICAL",
-      "title": "RBAC privilege escalation or admission webhook control",
+      "title": "RBAC privilege escalation or control over admission",
       "subject": {
         "kind": "Group",
         "name": "system:serviceaccounts:agents"
       },
       "message": "can bypass the RBAC escalation check: bind on clusterroles (API group rbac.authorization.k8s.io) cluster-wide, through ClusterRoleBinding/ops to ClusterRole/ops",
-      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce.",
-      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations.",
+      "rationale": "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce.",
+      "remediation": "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies.",
       "evidence": [
         {
           "summary": "bind on clusterroles (API group rbac.authorization.k8s.io) cluster-wide, through ClusterRoleBinding/ops to ClusterRole/ops",
@@ -1330,7 +1330,7 @@
         "name": "ai-agent"
       },
       "message": "its token is mounted into Pod/agents/assistant, which gives it the permissions behind AG002, AG003, AG004, AG005, AG006; whether a workload uses the token cannot be determined statically",
-      "rationale": "The ServiceAccount has at least one finding from AG001 to AG006 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically.",
+      "rationale": "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG013 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically.",
       "remediation": "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. If it does, reduce the ServiceAccount's permissions as the other findings describe.",
       "evidence": [
         {

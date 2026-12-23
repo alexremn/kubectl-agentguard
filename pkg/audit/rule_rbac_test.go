@@ -53,11 +53,11 @@ func TestAG003_APartialWildcardAlsoFiresTheRulesItMatches(t *testing.T) {
 		grant option
 		want  []string
 	}{
-		{"every core resource, every verb", clusterGrant(agent, rule("", "*", "*")), []string{"AG001", "AG002", "AG003", "AG004", "AG005", "AG006"}},
+		{"every core resource, every verb", clusterGrant(agent, rule("", "*", "*")), []string{"AG001", "AG002", "AG003", "AG004", "AG011", "AG005", "AG006", "AG013"}},
 		{"every verb on secrets", clusterGrant(agent, rule("", "secrets", "*")), []string{"AG003", "AG005"}},
 		{"every verb on roles", grantIn("agents", agent, rule(rbacGroup, "roles", "*")), []string{"AG003", "AG004"}},
 		{"every verb in apps", clusterGrant(agent, rule("apps", "*", "*")), []string{"AG003", "AG006"}},
-		{"a name-limited full wildcard", clusterGrant(agent, rule("*", "*", "*", "one")), []string{"AG001", "AG002", "AG003", "AG004", "AG005", "AG006"}},
+		{"a name-limited full wildcard", clusterGrant(agent, rule("*", "*", "*", "one")), []string{"AG001", "AG002", "AG003", "AG004", "AG011", "AG005", "AG006", "AG013"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,7 +122,18 @@ func TestAG004_WebhookWrites(t *testing.T) {
 		{"create with resourceNames grants nothing", []option{clusterGrant(agent, rule(admission, both, "create", "gate"))}, nil},
 		{"reading", []option{clusterGrant(agent, rule(admission, both, "get,list,watch"))}, nil},
 		{"through a RoleBinding", []option{clusterRoleIn("agents", agent, rule(admission, both, "patch"))}, nil},
-		{"admission policies are not modelled", []option{clusterGrant(agent, rule(admission, "validatingadmissionpolicies", "patch"))}, nil},
+	})
+}
+
+func TestAG004_AdmissionPolicyWrites(t *testing.T) {
+	const admission = "admissionregistration.k8s.io"
+	all := "mutatingadmissionpolicies,mutatingadmissionpolicybindings,validatingadmissionpolicies,validatingadmissionpolicybindings"
+	runRuleCases(t, "AG004", []ruleCase{
+		{"every write verb", []option{clusterGrant(agent, rule(admission, all, "create,update,patch,delete,deletecollection,get"))}, []string{"*: create,delete,deletecollection,patch,update on " + all + "." + admission}},
+		{"only the binding", []option{clusterGrant(agent, rule(admission, "validatingadmissionpolicybindings", "delete", "gate"))}, []string{"*: delete on validatingadmissionpolicybindings." + admission + " named gate"}},
+		{"reading", []option{clusterGrant(agent, rule(admission, all, "get,list,watch"))}, nil},
+		{"the status", []option{clusterGrant(agent, rule(admission, "validatingadmissionpolicies/status", "patch"))}, nil},
+		{"through a RoleBinding", []option{clusterRoleIn("agents", agent, rule(admission, all, "patch"))}, nil},
 	})
 }
 
@@ -137,4 +148,7 @@ func TestAG004_MessageNamesEveryKindOfEscalation(t *testing.T) {
 		"delete on mutatingwebhookconfigurations (API group admissionregistration.k8s.io) cluster-wide, "+
 		"through ClusterRoleBinding/binding-0 to ClusterRole/role-0 (and 1 more grant)",
 		"AG004", clusterGrant(agent, rule("", "users", "impersonate"), rule("admissionregistration.k8s.io", "mutatingwebhookconfigurations", "delete")))
+	assertMessage(t, "can change admission policies: create on mutatingadmissionpolicies (API group admissionregistration.k8s.io) cluster-wide, "+
+		"through ClusterRoleBinding/binding-0 to ClusterRole/role-0",
+		"AG004", clusterGrant(agent, rule("admissionregistration.k8s.io", "mutatingadmissionpolicies", "create")))
 }

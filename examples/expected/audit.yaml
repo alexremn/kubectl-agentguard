@@ -173,13 +173,13 @@ findings:
     - create
     - patch
   message: 'can run pods as ServiceAccount/agents/ag009-aws-admin-agent and so get
-    its AG009 (and 7 more ServiceAccounts): create, patch on deployments (API group
+    its AG009 (and 8 more ServiceAccounts): create, patch on deployments (API group
     apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to
     Role/agents/ag010-deploy-anything'
   rationale: The subject can create pods, Deployments, Jobs or other workloads, or
-    change existing ones, where a ServiceAccount has findings from AG001 to AG007
-    or AG009 that the subject does not have. A pod can run as any ServiceAccount of
-    its namespace, so a prompt-injected or buggy agent can start one as that account
+    change existing ones, where a ServiceAccount has findings from AG001 to AG007,
+    AG009 or AG011 to AG013 that the subject does not have. A pod can run as any ServiceAccount
+    of its namespace, so a prompt-injected or buggy agent can start one as that account
     and use its permissions in Kubernetes and AWS. The finding takes the severity
     of the highest finding it reaches.
   remediation: Run the agent's workloads in a namespace without privileged ServiceAccounts,
@@ -288,19 +288,20 @@ findings:
   rationale: bind and escalate lift the check that stops a subject from granting permissions
     it does not hold, and impersonate lets it act as another identity, so a prompt-injected
     or buggy agent can go beyond its own role. Write access to admission webhook configurations
-    lets it intercept, reject or alter API requests, or switch off the checks that
-    webhooks enforce.
+    or admission policies lets it intercept, reject or alter API requests, or switch
+    off the checks that they enforce.
   remediation: Remove the bind, escalate and impersonate verbs; let a person or a
     deployment pipeline with its own identity create the bindings instead. Remove
-    create, update, patch, delete and deletecollection on mutatingwebhookconfigurations
-    and validatingwebhookconfigurations.
+    create, update, patch, delete and deletecollection on mutatingwebhookconfigurations,
+    validatingwebhookconfigurations, mutatingadmissionpolicies, validatingadmissionpolicies
+    and the bindings of these policies.
   ruleId: AG004
   severity: CRITICAL
   subject:
     kind: ServiceAccount
     name: gitops-bot
     namespace: agents
-  title: RBAC privilege escalation or admission webhook control
+  title: RBAC privilege escalation or control over admission
 - evidence:
   - apiGroups:
     - '*'
@@ -359,9 +360,9 @@ findings:
     its AG009 (and 2 more ServiceAccounts): * on * (API group *) cluster-wide, through
     ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin'
   rationale: The subject can create pods, Deployments, Jobs or other workloads, or
-    change existing ones, where a ServiceAccount has findings from AG001 to AG007
-    or AG009 that the subject does not have. A pod can run as any ServiceAccount of
-    its namespace, so a prompt-injected or buggy agent can start one as that account
+    change existing ones, where a ServiceAccount has findings from AG001 to AG007,
+    AG009 or AG011 to AG013 that the subject does not have. A pod can run as any ServiceAccount
+    of its namespace, so a prompt-injected or buggy agent can start one as that account
     and use its permissions in Kubernetes and AWS. The finding takes the severity
     of the highest finding it reaches.
   remediation: Run the agent's workloads in a namespace without privileged ServiceAccounts,
@@ -375,6 +376,106 @@ findings:
     name: ops-agent
     namespace: agents
   title: Creating pods or workloads gives the power of a more privileged ServiceAccount
+- evidence:
+  - apiGroups:
+    - ""
+    binding:
+      kind: ClusterRoleBinding
+      name: ag011-read-node-metrics
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 305
+    resources:
+    - nodes/proxy
+    role:
+      kind: ClusterRole
+      name: ag011-read-node-metrics
+    scope: '*'
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 296
+    summary: get on nodes/proxy cluster-wide, through ClusterRoleBinding/ag011-read-node-metrics
+      to ClusterRole/ag011-read-node-metrics
+    verbs:
+    - get
+  message: 'can use the kubelet API of nodes: get on nodes/proxy cluster-wide, through
+    ClusterRoleBinding/ag011-read-node-metrics to ClusterRole/ag011-read-node-metrics'
+  rationale: nodes/proxy opens the API of the kubelet, which runs commands in every
+    container of the node. get is enough for that, so it is not a read-only permission.
+    A prompt-injected or buggy agent can use it to act inside the workloads of all
+    namespaces, past admission control and the audit log of the API server.
+  remediation: Remove every verb on nodes/proxy, including wildcard entries such as
+    */proxy that match it. For monitoring grant get on nodes/metrics, nodes/stats
+    or nodes/log instead, whichever the agent reads, and where the kubelet has the
+    feature KubeletFineGrainedAuthz also nodes/healthz, nodes/configz or nodes/pods.
+  ruleId: AG011
+  severity: CRITICAL
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
+  title: Access to the kubelet API through nodes/proxy
+- evidence:
+  - apiGroups:
+    - certificates.k8s.io
+    binding:
+      kind: ClusterRoleBinding
+      name: ag012-approve-certificates
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 334
+    resources:
+    - certificatesigningrequests/approval
+    role:
+      kind: ClusterRole
+      name: ag012-approve-certificates
+    scope: '*'
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 319
+    summary: update on certificatesigningrequests/approval (API group certificates.k8s.io)
+      cluster-wide, through ClusterRoleBinding/ag012-approve-certificates to ClusterRole/ag012-approve-certificates
+    verbs:
+    - update
+  - apiGroups:
+    - certificates.k8s.io
+    binding:
+      kind: ClusterRoleBinding
+      name: ag012-approve-certificates
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 334
+    resources:
+    - signers
+    role:
+      kind: ClusterRole
+      name: ag012-approve-certificates
+    scope: '*'
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 319
+    summary: approve on signers (API group certificates.k8s.io) cluster-wide, through
+      ClusterRoleBinding/ag012-approve-certificates to ClusterRole/ag012-approve-certificates
+    verbs:
+    - approve
+  message: 'can approve client certificates for the API server: update on certificatesigningrequests/approval
+    (API group certificates.k8s.io) cluster-wide, through ClusterRoleBinding/ag012-approve-certificates
+    to ClusterRole/ag012-approve-certificates (and 1 more grant)'
+  rationale: The subject can approve CertificateSigningRequests of a signer whose
+    certificates the API server accepts from clients. Whoever gets a request approved
+    there can log in under the name in it, which can be that of a component of the
+    cluster, so a prompt-injected or buggy agent can hand out identities with more
+    power than its own. Such a certificate cannot be revoked before it expires.
+  remediation: Remove update and patch on certificatesigningrequests/approval, or
+    approve on signers. If the agent must approve certificates, limit approve with
+    resourceNames to a signer of your own, such as example.com/internal.
+  ruleId: AG012
+  severity: CRITICAL
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
+  title: Approving client certificates for the API server
 - evidence:
   - iam:
       actions:
@@ -567,6 +668,45 @@ findings:
     namespace: agents
   title: Destructive access to stateful workloads or namespaces
 - evidence:
+  - apiGroups:
+    - ""
+    binding:
+      kind: ClusterRoleBinding
+      name: ag013-label-nodes
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 357
+    resources:
+    - nodes
+    role:
+      kind: ClusterRole
+      name: ag013-label-nodes
+    scope: '*'
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 348
+    summary: delete, patch on nodes cluster-wide, through ClusterRoleBinding/ag013-label-nodes
+      to ClusterRole/ag013-label-nodes
+    verbs:
+    - delete
+    - patch
+  message: 'can change or delete nodes: delete, patch on nodes cluster-wide, through
+    ClusterRoleBinding/ag013-label-nodes to ClusterRole/ag013-label-nodes'
+  rationale: The labels and taints of a node decide which pods run there, also those
+    that keep sensitive workloads apart, and deleting the Node object removes its
+    pods. A prompt-injected or buggy agent can move workloads to a node of its choice
+    or take capacity away from the whole cluster.
+  remediation: Remove update, patch, delete and deletecollection on nodes from the
+    role. Leave labels, taints and the removal of nodes to the autoscaler or a pipeline
+    with its own identity.
+  ruleId: AG013
+  severity: HIGH
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
+  title: Changing or deleting nodes
+- evidence:
   - source:
       file: examples/vulnerable-agent.yaml
       line: 77
@@ -579,10 +719,10 @@ findings:
   message: its token is mounted into Deployment/agents/ag008-mounts-the-token, which
     gives it the permissions behind AG002, AG005; whether a workload uses the token
     cannot be determined statically
-  rationale: The ServiceAccount has at least one finding from AG001 to AG006 and its
-    token is mounted into the pods that run as it, so a prompt-injected or buggy agent
-    in such a pod can use those permissions. Whether the workload uses the token cannot
-    be determined statically.
+  rationale: The ServiceAccount has at least one finding from AG001 to AG006 or AG011
+    to AG013 and its token is mounted into the pods that run as it, so a prompt-injected
+    or buggy agent in such a pod can use those permissions. Whether the workload uses
+    the token cannot be determined statically.
   remediation: 'If the workload does not call the Kubernetes API, set automountServiceAccountToken:
     false in its pod spec. If it does, reduce the ServiceAccount''s permissions as
     the other findings describe.'
@@ -650,12 +790,18 @@ subjects:
     kind: ServiceAccount
     name: ops-agent
     namespace: agents
+- blastRadius: CRITICAL
+  findings: 3
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
 summary:
   findings:
-    critical: 7
-    high: 4
+    critical: 9
+    high: 5
     low: 0
     medium: 1
   skipped: 0
-  subjects: 9
+  subjects: 10
 warnings: []

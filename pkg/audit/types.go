@@ -1,4 +1,4 @@
-// Package audit resolves RBAC grants, evaluates the AG001-AG010 rules against them, and explains or narrows
+// Package audit resolves RBAC grants, evaluates the AG001-AG013 rules against them, and explains or narrows
 // the permissions of one subject.
 package audit
 
@@ -134,7 +134,7 @@ type Rule struct {
 	Title, Rationale, Remediation string
 }
 
-// Rules returns the detection rules, AG001 to AG010 in order.
+// Rules returns the detection rules, AG001 to AG013 in order.
 func Rules() []Rule {
 	return []Rule{
 		{
@@ -163,11 +163,12 @@ func Rules() []Rule {
 		},
 		{
 			ID: "AG004", Severity: SeverityCritical,
-			Title: "RBAC privilege escalation or admission webhook control",
+			Title: "RBAC privilege escalation or control over admission",
 			Rationale: "bind and escalate lift the check that stops a subject from granting permissions it does not hold, and impersonate lets it act as another identity, so a prompt-injected or buggy agent can go beyond its own role. " +
-				"Write access to admission webhook configurations lets it intercept, reject or alter API requests, or switch off the checks that webhooks enforce.",
+				"Write access to admission webhook configurations or admission policies lets it intercept, reject or alter API requests, or switch off the checks that they enforce.",
 			Remediation: "Remove the bind, escalate and impersonate verbs; let a person or a deployment pipeline with its own identity create the bindings instead. " +
-				"Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations and validatingwebhookconfigurations.",
+				"Remove create, update, patch, delete and deletecollection on mutatingwebhookconfigurations, validatingwebhookconfigurations, " +
+				"mutatingadmissionpolicies, validatingadmissionpolicies and the bindings of these policies.",
 		},
 		{
 			ID: "AG005", Severity: SeverityHigh,
@@ -196,7 +197,7 @@ func Rules() []Rule {
 		{
 			ID: "AG008", Severity: SeverityMedium,
 			Title: "Privileged ServiceAccount token is automounted into workloads",
-			Rationale: "The ServiceAccount has at least one finding from AG001 to AG006 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. " +
+			Rationale: "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG013 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. " +
 				"Whether the workload uses the token cannot be determined statically.",
 			Remediation: "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. " +
 				"If it does, reduce the ServiceAccount's permissions as the other findings describe.",
@@ -213,11 +214,36 @@ func Rules() []Rule {
 			// The highest that a finding can have: GitHub ranks the results of a rule by the severity of the rule.
 			ID: "AG010", Severity: SeverityCritical,
 			Title: "Creating pods or workloads gives the power of a more privileged ServiceAccount",
-			Rationale: "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007 or AG009 that the subject does not have. " +
+			Rationale: "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007, AG009 or AG011 to AG013 that the subject does not have. " +
 				"A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. " +
 				"The finding takes the severity of the highest finding it reaches.",
 			Remediation: "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. " +
 				"An admission policy that restricts serviceAccountName also closes the path, but the audit does not read admission policies.",
+		},
+		{
+			ID: "AG011", Severity: SeverityCritical,
+			Title: "Access to the kubelet API through nodes/proxy",
+			Rationale: "nodes/proxy opens the API of the kubelet, which runs commands in every container of the node. get is enough for that, so it is not a read-only permission. " +
+				"A prompt-injected or buggy agent can use it to act inside the workloads of all namespaces, past admission control and the audit log of the API server.",
+			Remediation: "Remove every verb on nodes/proxy, including wildcard entries such as */proxy that match it. " +
+				"For monitoring grant get on nodes/metrics, nodes/stats or nodes/log instead, whichever the agent reads, and where the kubelet has the feature KubeletFineGrainedAuthz also nodes/healthz, nodes/configz or nodes/pods.",
+		},
+		{
+			ID: "AG012", Severity: SeverityCritical,
+			Title: "Approving client certificates for the API server",
+			Rationale: "The subject can approve CertificateSigningRequests of a signer whose certificates the API server accepts from clients. " +
+				"Whoever gets a request approved there can log in under the name in it, which can be that of a component of the cluster, so a prompt-injected or buggy agent can hand out identities with more power than its own. " +
+				"Such a certificate cannot be revoked before it expires.",
+			Remediation: "Remove update and patch on certificatesigningrequests/approval, or approve on signers. " +
+				"If the agent must approve certificates, limit approve with resourceNames to a signer of your own, such as example.com/internal.",
+		},
+		{
+			ID: "AG013", Severity: SeverityHigh,
+			Title: "Changing or deleting nodes",
+			Rationale: "The labels and taints of a node decide which pods run there, also those that keep sensitive workloads apart, and deleting the Node object removes its pods. " +
+				"A prompt-injected or buggy agent can move workloads to a node of its choice or take capacity away from the whole cluster.",
+			Remediation: "Remove update, patch, delete and deletecollection on nodes from the role. " +
+				"Leave labels, taints and the removal of nodes to the autoscaler or a pipeline with its own identity.",
 		},
 	}
 }
@@ -229,7 +255,7 @@ func RulesWith(custom []Rule) []Rule {
 	if len(custom) == 0 {
 		return rules
 	}
-	text := strings.NewReplacer("from AG001 to AG006", "from AG001 to AG006 or your own rules", "from AG001 to AG007 or AG009", "from AG001 to AG007, AG009 or your own rules")
+	text := strings.NewReplacer(" or AG011 to AG013 ", ", AG011 to AG013 or your own rules ")
 	for i := range rules {
 		rules[i].Rationale = text.Replace(rules[i].Rationale)
 	}
@@ -250,7 +276,7 @@ func RuleByID(id string) (Rule, bool) {
 type Evidence struct {
 	Summary string `json:"summary"` // one line, human readable, built from the fields below
 
-	// RBAC grant (AG001-AG006)
+	// RBAC grant (AG001-AG006, AG010-AG013)
 	Binding       *kube.ObjectRef `json:"binding,omitempty"`
 	Role          *kube.ObjectRef `json:"role,omitempty"`
 	Scope         string          `json:"scope,omitempty"`         // namespace, or "*" for cluster-wide

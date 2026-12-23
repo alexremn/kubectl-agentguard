@@ -104,6 +104,12 @@ func TestExplain_EscalationPaths(t *testing.T) {
 		{"webhooks", clusterGrant(agent, rule("admissionregistration.k8s.io", "mutatingwebhookconfigurations", "update")), []string{
 			"admission-control * " + cluster + ": can change admission webhooks and so intercept or alter API requests",
 		}},
+		{"admission policies", clusterGrant(agent, rule("admissionregistration.k8s.io", "validatingadmissionpolicies", "delete")), []string{
+			"admission-control * " + cluster + ": can change admission policies and so alter API requests or lift restrictions on them",
+		}},
+		{"webhooks and admission policies", clusterGrant(agent, rule("admissionregistration.k8s.io", "mutatingwebhookconfigurations,mutatingadmissionpolicies", "update")), []string{
+			"admission-control * " + cluster + ": can change admission webhooks and policies and so intercept or alter API requests",
+		}},
 		{"reading pods", clusterGrant(agent, getPods), nil},
 	}
 	for _, tt := range tests {

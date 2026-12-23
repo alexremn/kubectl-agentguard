@@ -33,10 +33,17 @@ var (
 		{group: authenticationGroup, resource: "nodes", verbs: []string{"impersonate:arbitrary-node", "impersonate:associated-node"}, clusterScoped: true},
 	}
 
-	webhookWriteVerbs = []string{"create", "update", "patch", "delete", "deletecollection"}
-	webhookProbes     = []probe{
-		{group: admissionGroup, resource: "mutatingwebhookconfigurations", verbs: webhookWriteVerbs, clusterScoped: true},
-		{group: admissionGroup, resource: "validatingwebhookconfigurations", verbs: webhookWriteVerbs, clusterScoped: true},
+	admissionWriteVerbs = []string{"create", "update", "patch", "delete", "deletecollection"}
+	webhookProbes       = []probe{
+		{group: admissionGroup, resource: "mutatingwebhookconfigurations", verbs: admissionWriteVerbs, clusterScoped: true},
+		{group: admissionGroup, resource: "validatingwebhookconfigurations", verbs: admissionWriteVerbs, clusterScoped: true},
+	}
+	// A policy has no effect without a binding, so whoever writes the bindings decides which policies apply.
+	admissionPolicyProbes = []probe{
+		{group: admissionGroup, resource: "mutatingadmissionpolicies", verbs: admissionWriteVerbs, clusterScoped: true},
+		{group: admissionGroup, resource: "mutatingadmissionpolicybindings", verbs: admissionWriteVerbs, clusterScoped: true},
+		{group: admissionGroup, resource: "validatingadmissionpolicies", verbs: admissionWriteVerbs, clusterScoped: true},
+		{group: admissionGroup, resource: "validatingadmissionpolicybindings", verbs: admissionWriteVerbs, clusterScoped: true},
 	}
 )
 
@@ -50,6 +57,7 @@ func checkEscalation(grants []grant) (string, []item) {
 		{"bypass the RBAC escalation check", rbacBypassProbe},
 		{"impersonate other identities", impersonationProbes},
 		{"change admission webhooks", webhookProbes},
+		{"change admission policies", admissionPolicyProbes},
 	} {
 		if found := scan(grants, part.probes); len(found) > 0 {
 			hits = append(hits, found...)

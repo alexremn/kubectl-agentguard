@@ -91,6 +91,9 @@ func TestAudit_VulnerableExampleHasEveryRBACFindingOnItsSubject(t *testing.T) {
 		"AG006 ServiceAccount/agents/cleanup",
 		"AG008 ServiceAccount/agents/ai-agent",
 		"AG010 ServiceAccount/agents/deploy-agent",
+		"AG011 ServiceAccount/agents/platform-agent",
+		"AG012 ServiceAccount/agents/platform-agent",
+		"AG013 ServiceAccount/agents/platform-agent",
 	)
 	if out.Mode != "live" {
 		t.Errorf("mode = %q, want live", out.Mode)
@@ -224,7 +227,7 @@ func TestExplain_ShowsALiveSubject(t *testing.T) {
 func TestSuggest_RebindingToTheSuggestedRolesLeavesNoFinding(t *testing.T) {
 	mustCreate(t, powerful)
 	const subject = " ServiceAccount/rebound/worker-agent"
-	before := []string{"AG002" + subject, "AG003" + subject, "AG004" + subject, "AG005" + subject, "AG006" + subject, "AG008" + subject}
+	before := []string{"AG002" + subject, "AG003" + subject, "AG004" + subject, "AG005" + subject, "AG006" + subject, "AG008" + subject, "AG013" + subject}
 	assertFindings(t, runAs(t, listers, "audit", "--subject", "rebound/worker-agent", "-o", "json"), 2, before...)
 
 	asYAML := runAs(t, listers, "suggest", "rebound/worker-agent")

@@ -24,9 +24,7 @@ var escalations = []struct {
 	}, true},
 	{"impersonate", scanFor(impersonationProbes), describeImpersonation, false},
 	{"rbac-escalate", scanFor(rbacBypassProbe), describeBypass, false},
-	{"admission-control", scanFor(webhookProbes), func(string, []grant, []hit) string {
-		return "can change admission webhooks and so intercept or alter API requests"
-	}, false},
+	{"admission-control", scanFor(webhookProbes, admissionPolicyProbes), describeAdmission, false},
 }
 
 // runPodProbes are the ways to run a pod as a chosen ServiceAccount. A change of one named workload is enough. The API
@@ -185,6 +183,19 @@ func describeBypass(_ string, grants []grant, hits []hit) string {
 	return "can grant itself more RBAC permissions (" + strings.Join(sortedUnique(how), ", ") + ")"
 }
 
+func describeAdmission(_ string, _ []grant, hits []hit) string {
+	isPolicy := func(h hit) bool { return strings.Contains(h.probe.resource, "admissionpolic") }
+	policies := slices.ContainsFunc(hits, isPolicy)
+	webhooks := slices.ContainsFunc(hits, func(h hit) bool { return !isPolicy(h) })
+	switch {
+	case !webhooks:
+		return "can change admission policies and so alter API requests or lift restrictions on them"
+	case policies:
+		return "can change admission webhooks and policies and so intercept or alter API requests"
+	}
+	return "can change admission webhooks and so intercept or alter API requests"
+}
+
 func reachesAccounts(kind string) bool {
 	for _, e := range escalations {
 		if e.kind == kind {
@@ -224,7 +235,7 @@ func (r *resolver) highestIn(scope string) Severity {
 	return highest
 }
 
-// severityOf is the highest severity of subject's findings of AG001 to AG007, AG009 and the custom rules, inherited ones included.
+// severityOf is the highest severity of subject's findings of rbacRules, AG007, AG009 and the custom rules, inherited ones included.
 func (r *resolver) severityOf(subject Subject) Severity {
 	var severity Severity
 	p := r.powersOf(subject)

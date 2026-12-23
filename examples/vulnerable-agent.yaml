@@ -284,3 +284,85 @@ subjects:
 - kind: ServiceAccount
   name: deploy-agent
   namespace: agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-agent
+  namespace: agents
+---
+# AG011: meant for metrics, but get on nodes/proxy also runs commands in every container of every node. nodes/metrics is
+# enough for metrics.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ag011-read-node-metrics
+rules:
+- apiGroups: [""]
+  resources: [nodes/proxy]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ag011-read-node-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ag011-read-node-metrics
+subjects:
+- kind: ServiceAccount
+  name: platform-agent
+  namespace: agents
+---
+# AG012: without resourceNames on signers the agent approves certificates that the API server accepts, under any name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ag012-approve-certificates
+rules:
+- apiGroups: [certificates.k8s.io]
+  resources: [certificatesigningrequests]
+  verbs: [get, list]
+- apiGroups: [certificates.k8s.io]
+  resources: [certificatesigningrequests/approval]
+  verbs: [update]
+- apiGroups: [certificates.k8s.io]
+  resources: [signers]
+  verbs: [approve]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ag012-approve-certificates
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ag012-approve-certificates
+subjects:
+- kind: ServiceAccount
+  name: platform-agent
+  namespace: agents
+---
+# AG013: labels and taints decide where pods run, and a deleted node takes its pods with it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ag013-label-nodes
+rules:
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, list, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ag013-label-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ag013-label-nodes
+subjects:
+- kind: ServiceAccount
+  name: platform-agent
+  namespace: agents

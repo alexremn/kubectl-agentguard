@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+An audit that passed can fail with this version, because it reports permissions that no rule knew before. To accept the known ones, use `--baseline` or `--exceptions`.
+
+### Added
+
+- AG011 (critical): `nodes/proxy`, the API of the kubelet. `get` is enough to run commands in every container of a node, also when it was meant for metrics.
+- AG012 (critical): approving client certificates for the API server, which takes `update` or `patch` on `certificatesigningrequests/approval` and `approve` on a signer for client certificates, or on every signer.
+- AG013 (high): changing or deleting nodes.
+- These three count for AG008 and AG010 like AG001 to AG006, and `suggest` removes what they flag. It keeps `approve` on signers of your own. `paths` and `who-can` do not follow them.
+
+### Changed
+
+- AG004 also reports writes to mutating and validating admission policies and their bindings, and `explain` shows them as the escalation path `admission-control`. The title of AG004 changed for it.
+
 ## 0.6.0 - 2026-12-23
 
 ### Added

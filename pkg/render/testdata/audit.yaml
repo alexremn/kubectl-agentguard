@@ -141,10 +141,10 @@ findings:
       namespace: agents
   message: its token is mounted into 1 workload; whether it is used cannot be determined
     statically
-  rationale: The ServiceAccount has at least one finding from AG001 to AG006 and its
-    token is mounted into the pods that run as it, so a prompt-injected or buggy agent
-    in such a pod can use those permissions. Whether the workload uses the token cannot
-    be determined statically.
+  rationale: The ServiceAccount has at least one finding from AG001 to AG006 or AG011
+    to AG013 and its token is mounted into the pods that run as it, so a prompt-injected
+    or buggy agent in such a pod can use those permissions. Whether the workload uses
+    the token cannot be determined statically.
   remediation: 'If the workload does not call the Kubernetes API, set automountServiceAccountToken:
     false in its pod spec. If it does, reduce the ServiceAccount''s permissions as
     the other findings describe.'

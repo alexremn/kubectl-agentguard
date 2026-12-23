@@ -14,16 +14,19 @@ var rbacRules = []struct {
 	{"AG004", checkEscalation},
 	{"AG005", checkSecrets},
 	{"AG006", checkDestruction},
+	{"AG011", checkNodeProxy},
+	{"AG012", checkCertificates},
+	{"AG013", checkNodeWrites},
 }
 
-// rbacFinding is a finding of AG001 to AG006 or of a custom rule. grants[i] is the index, in the evaluated slice, of the grant behind
-// Evidence[i].
+// rbacFinding is a finding of one of rbacRules or of a custom rule. grants[i] is the index, in the evaluated slice, of the
+// grant behind Evidence[i].
 type rbacFinding struct {
 	Finding
 	grants []int
 }
 
-// evaluateRBAC runs AG001 to AG006 and the custom rules over grants, which need not come from a snapshot.
+// evaluateRBAC runs rbacRules and the custom rules over grants, which need not come from a snapshot.
 func evaluateRBAC(subject Subject, grants []grant, custom []CustomRule) []rbacFinding {
 	var out []rbacFinding
 	add := func(rule Rule, text string, items []item) {

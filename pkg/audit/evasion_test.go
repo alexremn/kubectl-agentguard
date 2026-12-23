@@ -102,7 +102,7 @@ func TestSuggest_SaysWhichRulesInheritedGrantsStillBreak(t *testing.T) {
 	s := mustSuggest(t, snapshot(serviceAccount(agent, nil), grantIn("agents", agent, getPods),
 		clusterGrant(everyone, rule("", "secrets", "list"), rule("", "*", "get"))), agent)
 	assertLines(t, suggested(s), []string{"agents: get on pods.core"})
-	if want := "With them, the audit still reports AG002, AG003, AG005 for the subject."; !strings.HasSuffix(s.Notes[len(s.Notes)-1], want) {
+	if want := "With them, the audit still reports AG002, AG003, AG005, AG011 for the subject."; !strings.HasSuffix(s.Notes[len(s.Notes)-1], want) {
 		t.Errorf("notes = %q, want the last to end with %q", s.Notes, want)
 	}
 }

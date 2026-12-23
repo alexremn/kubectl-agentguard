@@ -57,7 +57,7 @@ for format in table json yaml sarif; do
   # SARIF carries the version of the binary, which the checked-in file has as "dev".
   [[ "$format" == sarif ]] || same "audit -o $format prints the expected output" "examples/expected/$file" "$file"
 done
-for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008 AG009 AG010; do
+for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008 AG009 AG010 AG011 AG012 AG013; do
   has "SARIF reports $rule" audit.sarif "\"ruleId\": \"$rule\""
 done
 
@@ -72,10 +72,10 @@ same "who-can prints the expected output" examples/expected/who-can.txt who-can.
 check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"
 check "the example of an exception leaves the other findings" 2 exceptions.txt "${audit[@]}" --exceptions examples/exceptions.yaml
 has "the accepted finding is named" exceptions.txt.stderr "accepted: AG006 ServiceAccount/agents/cleanup until 2099-12-31: "
-has "only that one is left out" exceptions.txt "11 findings ("
+has "only that one is left out" exceptions.txt "14 findings ("
 check "the example of own rules exits 2" 2 rules.txt "${audit[@]}" --rules examples/rules.yaml
 has "the own rule is reported" rules.txt "CONFIG-1"
-has "it is one more finding" rules.txt "13 findings ("
+has "it is one more finding" rules.txt "16 findings ("
 
 check "the fixed example exits 0" 0 fixed.txt audit -f "$fixed" --all-subjects
 check "--fail-on critical passes a HIGH finding" 0 high.txt audit -f "$vulnerable" --subject agents/cleanup --fail-on critical
@@ -130,7 +130,7 @@ YAML
 }
 
 # The promise of suggest: bound to the suggested roles and nothing else, a
-# subject has no finding from AG001 to AG006.
+# subject has no finding from AG001 to AG006 or AG011 to AG013.
 suggested_is_clean() {
   local account="$1" name="${1#*/}"
   check "suggest for $account exits 0" 0 "suggest-$name.yaml" suggest "$account" -f "$vulnerable"
@@ -150,3 +150,4 @@ suggested_is_clean() {
 suggested_is_clean agents/ai-agent
 suggested_is_clean agents/ops-agent # cluster-admin before
 suggested_is_clean agents/cleanup
+suggested_is_clean agents/platform-agent

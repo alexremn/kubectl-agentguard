@@ -14,7 +14,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
                             |
         grants, workloads and IAM violations of each subject
                             |
-             rules AG001-AG010, escalation paths
+             rules AG001-AG013, escalation paths
               /             |              \
         audit.Report  audit.Explanation  audit.Suggestion
               \             |              /
@@ -62,11 +62,11 @@ The resolver turns a `Snapshot` into grants: one rule of one role, held by one s
 
 ## Rules, findings and blast radius
 
-AG001-AG006 are functions over the grants of a subject (`rule_ag00*.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has an AG001-AG006 finding of its own. AG010 (`rule_ag010.go`) takes the grants of the `run-as` path, and those that change the image of a pod, and compares the findings of the ServiceAccounts in their scope with the subject's own, by rule and place. The findings of the accounts are collected once per scope, with a number for every place. Each subject is then compared with every account of its scopes by those numbers, which stays cheap for thousands of accounts.
+AG001-AG006 and AG011-AG013 are functions over the grants of a subject (`rbacRules` in `rules.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has a finding of `rbacRules` of its own. AG010 (`rule_ag010.go`) takes the grants of the `run-as` path, and those that change the image of a pod, and compares the findings of the ServiceAccounts in their scope with the subject's own, by rule and place. The findings of the accounts are collected once per scope, with a number for every place. Each subject is then compared with every account of its scopes by those numbers, which stays cheap for thousands of accounts.
 
 A subject has at most one finding per rule, with all the evidence in it. A finding that rests on one broad group alone is reported on the group, if the group is audited too.
 
-Escalation paths answer what the subject could do next: take full control, run a pod as another ServiceAccount, run commands in its pods, mint its token, impersonate, get around the RBAC escalation check, or change admission webhooks. The first four list the ServiceAccounts they reach whose blast radius is HIGH or above. The blast radius of a subject is the highest of its findings, MEDIUM if it has a path, and the highest finding, from HIGH up and other than AG008, of the reached accounts, one step deep. It is information: the exit code depends on findings only.
+Escalation paths answer what the subject could do next: take full control, run a pod as another ServiceAccount, run commands in its pods, mint its token, impersonate, get around the RBAC escalation check, or change admission webhooks and policies. The first four list the ServiceAccounts they reach whose blast radius is HIGH or above. The blast radius of a subject is the highest of its findings, MEDIUM if it has a path, and the highest finding, from HIGH up and other than AG008, of the reached accounts, one step deep. It is information: the exit code depends on findings only.
 
 ## paths and who-can
 
@@ -76,7 +76,7 @@ Escalation paths answer what the subject could do next: take full control, run a
 
 `suggest` has no opinion of its own about what is dangerous. It starts with the direct grants of the subject and asks the same functions that `audit` uses, `evaluateRBAC` and then `runAsFinding` for AG010, what they flag. For the IAM roles that AG010 looks at it needs `--iam-dir`, as `audit` does. It removes exactly that evidence, or replaces it with a narrower grant, and asks again until no finding is left. Wildcards go first, because what they stand for is known only once they are gone. The loop is bounded, and not converging is an error, not a result with findings in it.
 
-A new rule among AG001-AG006 is therefore covered by `suggest` without a change there.
+A new rule in `rbacRules` is therefore covered by `suggest` without a change there.
 
 ## Trust boundaries
 

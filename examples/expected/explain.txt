@@ -22,6 +22,7 @@ Escalation paths:
     reaches ServiceAccount/agents/debug-agent (CRITICAL)
     reaches ServiceAccount/agents/gitops-bot (CRITICAL)
     reaches ServiceAccount/agents/ops-agent (CRITICAL)
+    reaches ServiceAccount/agents/platform-agent (CRITICAL)
 
 Findings:
   SEVERITY  RULE   FINDING

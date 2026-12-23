@@ -128,13 +128,16 @@ func TestRules_AreTheDocumentedRulesInOrder(t *testing.T) {
 		{"AG001", SeverityCritical, "Container injection into running pods"},
 		{"AG002", SeverityCritical, "Pod exec/attach/port-forward combined with secret access or multi-namespace scope"},
 		{"AG003", SeverityCritical, "Wildcard permissions or cluster-admin"},
-		{"AG004", SeverityCritical, "RBAC privilege escalation or admission webhook control"},
+		{"AG004", SeverityCritical, "RBAC privilege escalation or control over admission"},
 		{"AG005", SeverityHigh, "Unscoped secret access or ServiceAccount token minting"},
 		{"AG006", SeverityHigh, "Destructive access to stateful workloads or namespaces"},
 		{"AG007", SeverityHigh, "EKS IAM role can pass roles or create Pod Identity associations without session-tag conditions"},
 		{"AG008", SeverityMedium, "Privileged ServiceAccount token is automounted into workloads"},
 		{"AG009", SeverityCritical, "IAM permissions that are or lead to administrator access"},
 		{"AG010", SeverityCritical, "Creating pods or workloads gives the power of a more privileged ServiceAccount"},
+		{"AG011", SeverityCritical, "Access to the kubelet API through nodes/proxy"},
+		{"AG012", SeverityCritical, "Approving client certificates for the API server"},
+		{"AG013", SeverityHigh, "Changing or deleting nodes"},
 	}
 	got := Rules()
 	if len(got) != len(want) {

@@ -1,4 +1,4 @@
-delete persistentvolumeclaims in namespace agents: reached by 6 of 9 subjects
+delete persistentvolumeclaims in namespace agents: reached by 6 of 10 subjects
   ServiceAccount/agents/cleanup, 1 step
     1. holds -> delete persistentvolumeclaims in namespace agents: delete on persistentvolumeclaims in namespace agents, through RoleBinding/agents/ag006-delete-databases to Role/agents/ag006-delete-databases
   ServiceAccount/agents/gitops-bot, 1 step
