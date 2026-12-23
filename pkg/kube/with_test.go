@@ -153,3 +153,23 @@ func TestWith_ReturnsTheOldAndTheNewObjectsTogetherToo(t *testing.T) {
 		t.Errorf("ForbidsHostAccess = %v, want %v: only where both forbid it", both.ForbidsHostAccess, want)
 	}
 }
+
+func TestWith_DoesNotTakeTheWordOfAChangeForANamespaceThatCouldNotBeRead(t *testing.T) {
+	const change = "{apiVersion: v1, kind: Namespace, metadata: {name: shut, labels: {pod-security.kubernetes.io/enforce: restricted}}}\n---\n{apiVersion: v1, kind: Namespace, metadata: {name: open}}"
+	for name, tt := range map[string]struct {
+		base *Snapshot
+		want map[string]bool
+	}{
+		"a cluster that lists no namespaces": {&Snapshot{}, map[string]bool{"open": false}},
+		"a cluster without this one":         {&Snapshot{ForbidsHostAccess: map[string]bool{}}, map[string]bool{"open": false, "shut": true}},
+		"files":                              {&Snapshot{Offline: true}, map[string]bool{"open": false, "shut": true}},
+	} {
+		_, both, err := tt.base.With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(both.ForbidsHostAccess, tt.want) {
+			t.Errorf("%s: ForbidsHostAccess = %v, want %v", name, both.ForbidsHostAccess, tt.want)
+		}
+	}
+}

@@ -148,6 +148,7 @@ items:
 - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: reader}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
 - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: part, labels: {to: all}}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
 - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: all}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {to: all}}]}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: picky}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {to: all, and: new}}]}}
 - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: ops}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader}, subjects: [{kind: ServiceAccount, name: ops, namespace: shop}]}
 `
 		bind = rbac + `
@@ -167,17 +168,18 @@ rules: [{apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate]}]`
 	}
 	emptyReader := rbac + "kind: ClusterRole\nmetadata: {name: reader}\nrules: []"
 	for name, change := range map[string]string{
-		"nothing":                             impersonates,
-		"the rules of a role":                 impersonates + emptyReader,
-		"the rules, in an unknown version":    impersonates + strings.Replace(emptyReader, "/v1", "/v9", 1),
-		"the rules, with an unknown field":    impersonates + emptyReader + "\nbogus: 1",
-		"the subjects of a binding":           impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader}\nsubjects: []",
-		"the role of a binding":               impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nothing}\nsubjects: [{kind: ServiceAccount, name: ops, namespace: shop}]",
-		"the rules of the role it binds":      granted("reader") + emptyReader,
-		"the part of an aggregated role":      granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}" + rbac + "kind: ClusterRole\nmetadata: {name: part}\nrules: []",
-		"the selectors of an aggregated role": granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}\naggregationRule: {}\nrules: []",
-		"the privilege of a pod":              inOpen("pods/exec", ", resourceNames: [db-0]") + "\n---\n{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: open}}",
-		"privileged pods in a namespace":      inOpen("pods", "") + "\n---\n{apiVersion: v1, kind: Namespace, metadata: {name: open, labels: {pod-security.kubernetes.io/enforce: restricted}}}",
+		"nothing":                                          impersonates,
+		"the rules of a role":                              impersonates + emptyReader,
+		"the rules, in an unknown version":                 impersonates + strings.Replace(emptyReader, "/v1", "/v9", 1),
+		"the rules, with an unknown field":                 impersonates + emptyReader + "\nbogus: 1",
+		"the subjects of a binding":                        impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader}\nsubjects: []",
+		"the role of a binding":                            impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nothing}\nsubjects: [{kind: ServiceAccount, name: ops, namespace: shop}]",
+		"the rules of the role it binds":                   granted("reader") + emptyReader,
+		"the part of an aggregated role":                   granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}" + rbac + "kind: ClusterRole\nmetadata: {name: part}\nrules: []",
+		"a label that a selector needs, besides a new one": granted("picky") + rbac + "kind: ClusterRole\nmetadata: {name: part, labels: {and: new}}\nrules: [{apiGroups: [\"\"], resources: [secrets], verbs: [get, list]}]",
+		"the selectors of an aggregated role":              granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}\naggregationRule: {}\nrules: []",
+		"the privilege of a pod":                           inOpen("pods/exec", ", resourceNames: [db-0]") + "\n---\n{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: open}}",
+		"privileged pods in a namespace":                   inOpen("pods", "") + "\n---\n{apiVersion: v1, kind: Namespace, metadata: {name: open, labels: {pod-security.kubernetes.io/enforce: restricted}}}",
 	} {
 		for _, offline := range []bool{false, true} {
 			before, err := kube.LoadFiles([]string{"-"}, strings.NewReader(base), "")

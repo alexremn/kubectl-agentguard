@@ -46,7 +46,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	both = &Snapshot{
 		ServiceAccounts:     slices.Concat(s.ServiceAccounts, change.ServiceAccounts),
 		Roles:               slices.Concat(s.Roles, change.Roles),
-		ClusterRoles:        slices.Concat(s.ClusterRoles, change.ClusterRoles),
+		ClusterRoles:        slices.Concat(s.ClusterRoles, change.ClusterRoles, withMergedLabels(s.ClusterRoles, change.ClusterRoles)),
 		RoleBindings:        slices.Concat(s.RoleBindings, change.RoleBindings),
 		ClusterRoleBindings: slices.Concat(s.ClusterRoleBindings, change.ClusterRoleBindings),
 		Workloads:           slices.Concat(s.Workloads, change.Workloads),
@@ -55,6 +55,9 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	for namespace, forbids := range s.ForbidsHostAccess {
 		both.ForbidsHostAccess[namespace] = forbids && both.ForbidsHostAccess[namespace]
 	}
+	if !s.Offline && s.ForbidsHostAccess == nil { // the cluster did not say, and the change may not say it instead
+		maps.DeleteFunc(both.ForbidsHostAccess, func(_ string, forbids bool) bool { return forbids })
+	}
 	for _, snap := range []*Snapshot{after, both} {
 		snap.Offline = s.Offline
 		snap.Sources = merge(s.Sources, change.Sources)
@@ -62,6 +65,22 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		snap.sort()
 	}
 	return after, both, nil
+}
+
+// withMergedLabels returns the changed roles that are there already, with nothing but the labels of both, as kubectl apply
+// merges them: another role can select one by an old and a new label together.
+func withMergedLabels(old, changed []rbacv1.ClusterRole) []rbacv1.ClusterRole {
+	labels := make(map[string]map[string]string, len(old))
+	for i := range old {
+		labels[old[i].Name] = old[i].Labels
+	}
+	var out []rbacv1.ClusterRole
+	for i := range changed {
+		if kept := labels[changed[i].Name]; kept != nil {
+			out = append(out, rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: changed[i].Name, Labels: merge(kept, changed[i].Labels)}})
+		}
+	}
+	return out
 }
 
 // forgetAggregated removes the rules that a controller of the cluster has filled in from other ClusterRoles, which may be
