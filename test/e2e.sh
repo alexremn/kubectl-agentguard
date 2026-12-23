@@ -67,6 +67,10 @@ check "suggest exits 0" 0 suggest.yaml suggest agents/ai-agent -f "$vulnerable"
 same "suggest prints the expected output" examples/expected/suggest.yaml suggest.yaml
 check "paths exits 0" 0 paths.txt paths agents/ai-agent -f "$vulnerable" --iam-dir examples/iam
 same "paths prints the expected output" examples/expected/paths.txt paths.txt
+check "a change that adds a path exits 2" 2 paths-with.txt paths --to cluster-admin -f "$vulnerable" --with examples/change.yaml
+same "paths --with prints the expected output" examples/expected/paths-with.txt paths-with.txt
+check "a change that adds no path exits 0" 0 paths-same.txt paths -f "$vulnerable" --with "$vulnerable" --iam-dir examples/iam
+has "and removes none" paths-same.txt "removed: none"
 check "who-can exits 0" 0 who-can.txt who-can delete pvc -n agents -f "$vulnerable"
 same "who-can prints the expected output" examples/expected/who-can.txt who-can.txt
 check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"

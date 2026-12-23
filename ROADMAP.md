@@ -23,7 +23,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [ ] More targets: root on a node, the identity of a node, the traffic of a Service.
 - [x] Both directions: what can this identity reach, and who can reach this target.
 - [ ] Steps through workload controllers and operators such as Argo CD, Flux and cert-manager.
-- [ ] What-if: which paths a manifest would add or remove.
+- [x] What-if: which paths a manifest would add or remove.
 - [x] RBAC rules that were missing here: `nodes/proxy`, approving certificates, mutating admission policies, node changes.
 - [ ] EKS: `aws-auth`, access entries, and the node role through the instance metadata service.
 

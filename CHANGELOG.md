@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths --with` shows which paths a change would add or remove before it is applied. It takes manifests and lays them over the cluster, or over the files of `-f`, in memory. The exit code is 2 if the change adds a path, so it can gate a pull request. Without `--with`, `paths` works as before.
+
+### Fixed
+
+- Objects in the `items` of an object whose kind does not end in `List` are read. `kubectl apply` creates them, but `-f` skipped them without a warning, so a manifest could hide a grant from every command.
+- A Pod, ServiceAccount or list without `apiVersion` is read too, as `kubectl` does.
+
 ## 0.7.0 - 2026-12-23
 
 An audit that passed can fail with this version, because it reports permissions that no rule knew before. To accept the known ones, use `--baseline` or `--exceptions`.

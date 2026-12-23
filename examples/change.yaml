@@ -1,0 +1,27 @@
+# A change to vulnerable-agent.yaml that looks harmless: the ServiceAccount cleanup shall also start Jobs. Whoever creates
+# a Job chooses the ServiceAccount that it runs as.
+#
+#   kubectl agentguard paths --to cluster-admin -f examples/vulnerable-agent.yaml --with examples/change.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cleanup-jobs
+  namespace: agents
+rules:
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cleanup-jobs
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cleanup-jobs
+subjects:
+- kind: ServiceAccount
+  name: cleanup
+  namespace: agents

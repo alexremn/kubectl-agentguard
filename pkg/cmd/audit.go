@@ -214,15 +214,10 @@ func (o *auditOptions) selection(cmd *cobra.Command) (audit.Options, error) {
 
 // namespace returns the namespace to audit; "" means all of them.
 func (o *auditOptions) namespace() (string, error) {
-	switch {
-	case o.allNamespaces:
+	if o.allNamespaces {
 		return "", nil
-	case o.offline():
-		return *o.configFlags.Namespace, nil // only the flag: files are audited without a look at the kubeconfig
-	default:
-		namespace, _, err := o.configFlags.ToRawKubeConfigLoader().Namespace()
-		return namespace, err
 	}
+	return o.currentNamespace()
 }
 
 func (o *auditOptions) print(report *audit.Report, meta render.AuditMeta) error {

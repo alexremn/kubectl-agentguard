@@ -65,12 +65,18 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 	if err != nil {
 		return nil, err
 	}
+	return r.paths(snap, iam, opts, r.isBootstrapIdentity)
+}
+
+// paths is Paths without the subjects that isLeftOut picks, unless opts.From names one.
+func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions, isLeftOut func(Subject) bool) (*PathReport, error) {
 	report := &PathReport{Goals: []string{GoalClusterAdmin, GoalSecrets}, Paths: []Path{}}
 	if iam != nil {
 		report.Goals = append(report.Goals, GoalAWSAdmin)
 	}
 	var target *Subject
 	if opts.Goal != "" {
+		var err error
 		if target, err = r.goalSubject(opts.Goal, iam != nil); err != nil {
 			return nil, err
 		}
@@ -83,7 +89,7 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 		report.Goals = []string{opts.Access.String()}
 	}
 	candidates := slices.DeleteFunc(slices.Clone(r.subjects), func(s Subject) bool { return target != nil && s == *target })
-	sources := slices.DeleteFunc(slices.Clone(candidates), r.isBootstrapIdentity)
+	sources := slices.DeleteFunc(slices.Clone(candidates), isLeftOut)
 	report.Skipped = len(candidates) - len(sources)
 	if opts.From != nil {
 		if !r.has(*opts.From) {

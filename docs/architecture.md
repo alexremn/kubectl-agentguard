@@ -28,8 +28,8 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
 | Package | Responsibility |
 |---|---|
 | `cmd/kubectl-agentguard` | `main`: runs the command, prints the error, maps it to the exit code. Turns a panic into exit code 1, because Go would use 2, the code for findings. |
-| `pkg/cmd` | The cobra commands, their flags, the choice between files and a cluster, and the verdict of `audit`. |
-| `pkg/kube` | Loads manifests or lists from a cluster into a `Snapshot`. |
+| `pkg/cmd` | The cobra commands, their flags, the choice between files and a cluster, and the verdicts of `audit` and `paths --with`. |
+| `pkg/kube` | Loads manifests or lists from a cluster into a `Snapshot`, and lays a change over one. |
 | `pkg/eks` | Loads Terraform and JSON IAM files into an `Inventory` and checks the session-tag conditions for AG007 and the administrative actions for AG009. Knows nothing about Kubernetes objects. |
 | `pkg/audit` | The resolver, the rules, subject selection, escalation paths, blast radius, `explain` and `suggest`. Does no input or output. |
 | `pkg/render` | Writes the results, and holds the one definition of an unsafe character. |
@@ -71,6 +71,8 @@ Escalation paths answer what the subject could do next: take full control, run a
 ## paths and who-can
 
 `Paths` builds one graph of all steps and searches it backwards from the goal, breadth first, so the way it finds is a shortest one. A step does not lead to every ServiceAccount of a namespace but to one key that stands for them. That keeps the graph linear in the grants and the subjects, also where everybody reaches everybody. A new kind of step belongs in `newReach`. `who-can` is the same search with a permission as the goal; an integration test compares its direct holders with the answers of the API server.
+
+`paths --with` lays the manifests of a change over the snapshot (`Snapshot.With`) and compares the paths of both (`ComparePaths`). Whoever writes the change may want to hide something, so the comparison leaves out no identity of Kubernetes, a workload of the change does not disappear behind the owner that it names, and a symbolic link that `kubectl apply` would read is an error. Users and groups count on both sides if either names them, since they are no objects that a change creates. For a cluster, the rules that its controller filled into aggregated ClusterRoles are resolved again, because the roles they come from can have changed.
 
 ## suggest
 

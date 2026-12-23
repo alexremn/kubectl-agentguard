@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 
 	"github.com/alexremn/kubectl-agentguard/pkg/audit"
+	"github.com/alexremn/kubectl-agentguard/pkg/eks"
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
 	"github.com/alexremn/kubectl-agentguard/pkg/render"
 )
@@ -17,6 +20,7 @@ type pathFlags struct {
 	input          *inputOptions
 	streams        genericiooptions.IOStreams
 	iamDir, output string
+	with           []string // manifests of a change; only paths has the flag
 }
 
 func (p *pathFlags) add(cmd *cobra.Command) {
@@ -24,7 +28,12 @@ func (p *pathFlags) add(cmd *cobra.Command) {
 	addOutputFlag(cmd, &p.output, "table", "json", "yaml")
 }
 
+const withFlag = "with"
+
 func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...string) error {
+	if slices.Contains(p.input.filenames, "-") && slices.Contains(p.with, "-") {
+		return errors.New(`stdin ("-") can be read only once: -f and --` + withFlag + " both name it")
+	}
 	// Every namespace: a way may lead through any of them.
 	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{PodSecurity: true})
 	if err != nil {
@@ -33,6 +42,9 @@ func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...
 	iam, err := loadIAM(cmd, p.iamDir)
 	if err != nil {
 		return err
+	}
+	if len(p.with) > 0 {
+		return p.compare(cmd.Name(), snap, iam, opts)
 	}
 	report, err := audit.Paths(snap, iam, opts)
 	if err != nil {
@@ -50,24 +62,59 @@ func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...
 	}
 }
 
+// compare prints which paths come and go when the manifests of --with are applied to before.
+func (p *pathFlags) compare(command string, before *kube.Snapshot, iam *eks.Inventory, opts audit.PathOptions) error {
+	namespace, err := p.input.currentNamespace() // as kubectl apply would take it
+	if err != nil {
+		return err
+	}
+	after, err := before.With(p.with, p.streams.In, namespace)
+	if err != nil {
+		return fmt.Errorf("--%s: %w", withFlag, err)
+	}
+	changes, err := audit.ComparePaths(before, after, iam, opts)
+	if err != nil {
+		return err
+	}
+	switch p.output {
+	case "json":
+		err = render.PathChangesJSON(p.streams.Out, command, changes)
+	case "yaml":
+		err = render.PathChangesYAML(p.streams.Out, command, changes)
+	default:
+		printWarnings(p.streams.ErrOut, changes.Warnings)
+		err = render.PathChangesTable(p.streams.Out, changes)
+	}
+	if err != nil {
+		return err
+	}
+	if len(changes.Added) > 0 {
+		return &ExitError{Code: 2}
+	}
+	return nil
+}
+
 func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOStreams) *cobra.Command {
 	p := &pathFlags{input: &inputOptions{configFlags: cf}, streams: streams}
 	var goal string
 	cmd := &cobra.Command{
-		Use:   "paths [<namespace/serviceaccount>] [--to <goal>]",
+		Use:   "paths [<namespace/serviceaccount>] [--to <goal>] [--with <change>]",
 		Short: "Show how an identity gets to more power, over any number of steps",
 		Long: "Show how an identity gets to more power, over any number of steps: through pods and their nodes, tokens,\n" +
 			"impersonation and RBAC, and with --iam-dir on through IAM roles to AWS. With a subject it shows what that one reaches, with --to\n" +
 			"who reaches a goal: cluster-admin, secrets, aws-admin (needs --iam-dir), or a subject. It informs: paths do not\n" +
-			"change the exit code.",
+			"change the exit code.\n\n" +
+			"With --with it shows which paths a change would add and remove, without applying it. Then the exit code is 2 if\n" +
+			"the change adds one.",
 		Example: "  kubectl agentguard paths agents/ai-agent\n" +
 			"  kubectl agentguard paths --to cluster-admin\n" +
-			"  kubectl agentguard paths agents/ai-agent --to aws-admin -f manifests/ --iam-dir terraform/",
+			"  kubectl agentguard paths agents/ai-agent --to aws-admin -f manifests/ --iam-dir terraform/\n" +
+			"  kubectl agentguard paths --with change.yaml",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts := audit.PathOptions{Goal: goal}
-			if len(args) == 0 && goal == "" {
-				return errors.New("name a subject, a goal with --to, or both")
+			if len(args) == 0 && goal == "" && len(p.with) == 0 {
+				return errors.New("name a subject, a goal with --to, or both, or a change with --" + withFlag)
 			}
 			if len(args) == 1 {
 				subject, err := audit.ParseSubject(args[0])
@@ -82,6 +129,8 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	p.add(cmd)
 	addIAMDirFlag(cmd, &p.iamDir)
 	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, or a subject (default: every goal)")
+	cmd.Flags().StringArrayVar(&p.with, withFlag, nil,
+		"Manifest file or directory of a change: show only the paths that it would add or remove (repeatable; - for stdin)")
 	return cmd
 }
 

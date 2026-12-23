@@ -10,6 +10,7 @@ Offline input for trying the tool, and its exact output. Run the commands from t
 | `iam/irsa-role.json` | An IRSA role in the JSON that `aws iam get-account-authorization-details` prints, with a trust policy that accepts every namespace. Reported by AG007. |
 | `exceptions.yaml` | An accepted finding of `vulnerable-agent.yaml`, for `audit --exceptions`. |
 | `rules.yaml` | Two rules of your own for `--rules`. One of them reports the `ai-agent`. |
+| `change.yaml` | A change to `vulnerable-agent.yaml` for `paths --with`: with it, one more ServiceAccount gets to cluster-admin. |
 | `expected/` | The output of the commands below. |
 
 ## Reproduce expected/
@@ -21,6 +22,7 @@ kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/ia
 kubectl agentguard audit -f examples/vulnerable-agent.yaml --iam-dir examples/iam --all-subjects -o sarif   # audit.sarif, exit code 2
 kubectl agentguard explain agents/ai-agent -f examples/vulnerable-agent.yaml                                # explain.txt, exit code 0
 kubectl agentguard paths agents/ai-agent -f examples/vulnerable-agent.yaml --iam-dir examples/iam            # paths.txt, exit code 0
+kubectl agentguard paths --to cluster-admin -f examples/vulnerable-agent.yaml --with examples/change.yaml   # paths-with.txt, exit code 2
 kubectl agentguard who-can delete pvc -n agents -f examples/vulnerable-agent.yaml                           # who-can.txt, exit code 0
 kubectl agentguard suggest agents/ai-agent -f examples/vulnerable-agent.yaml                                # suggest.yaml, exit code 0
 ```

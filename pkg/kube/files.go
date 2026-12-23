@@ -24,6 +24,19 @@ const (
 // LoadFiles reads the RBAC objects, ServiceAccounts and workloads defined in paths: manifest files,
 // directories, or "-" for stdin. Namespaced objects without a namespace get defaultNamespace.
 func LoadFiles(paths []string, stdin io.Reader, defaultNamespace string) (*Snapshot, error) {
+	l, err := readFiles(paths, stdin, defaultNamespace)
+	if err != nil {
+		return nil, err
+	}
+	if l.recognised == 0 {
+		return nil, nothingFound(paths)
+	}
+	l.finish()
+	return l.snap, nil
+}
+
+// readFiles returns a loader that has read paths and is not finished.
+func readFiles(paths []string, stdin io.Reader, defaultNamespace string) (*loader, error) {
 	workingDir, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -44,12 +57,12 @@ func LoadFiles(paths []string, stdin io.Reader, defaultNamespace string) (*Snaps
 			return nil, err
 		}
 	}
-	if l.recognised == 0 {
-		return nil, fmt.Errorf("no RBAC or workload objects found in %s", strings.Join(paths, ", "))
-	}
 	l.snap.Warnings = l.warnings()
-	l.finish()
-	return l.snap, nil
+	return l, nil
+}
+
+func nothingFound(paths []string) error {
+	return fmt.Errorf("no RBAC or workload objects found in %s", strings.Join(paths, ", "))
 }
 
 type loader struct {

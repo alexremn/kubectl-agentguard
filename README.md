@@ -226,7 +226,34 @@ From a pod that runs already the way leads only to pods on the same node. The to
 - mounts the directory of the kubelet's pods, the socket of the container engine, or a directory above them, and may run as root or in the group of root, which is what a container with only `runAsUser` or `runAsNonRoot` gets, or
 - sees the processes of the node, through `hostPID` or a mounted `/proc`, and may run as root. The exception is one that drops all capabilities and does not add `SYS_PTRACE` or `SYS_ADMIN`.
 
-Flags: `-f`, `--iam-dir`, `--to`, `-o table|json|yaml`.
+#### What a change would do
+
+```sh
+kubectl agentguard paths --to cluster-admin -f examples/vulnerable-agent.yaml --with examples/change.yaml
+```
+
+`--with` takes the manifests of a change and shows only the paths that come or go with it. The change is laid over the cluster, or over the files of `-f`, in memory: nothing is applied, and the cluster gets the same `list` requests as without the flag. Here a job that cleans up shall also start Jobs:
+
+```
+added: 1 path
+  cluster-admin: ServiceAccount/agents/cleanup, 2 steps
+    1. run-as -> ServiceAccount/agents/gitops-bot: create on jobs (API group batch) in namespace agents, through [...]
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through [...]
+removed: none
+```
+
+The exit code is 2 if the change adds a path, also when it removes others, else 0. A subject and `--to` narrow the question as above; without them it is about every subject and every goal.
+
+- An object of the change takes the place of the one with the same kind, namespace and name as a whole. `kubectl apply` keeps labels and annotations that somebody else has set, such as the Pod Security label of a Namespace, the IAM role of a ServiceAccount or the label by which one ClusterRole becomes part of another. Here they count only if the change has them.
+- Nothing is deleted: that an object is missing in the change does not say that it goes away.
+- A path is who gets to which goal. Another way to a goal that the subject reaches anyway is not shown. So a new pod that runs as a ServiceAccount with a path is no added path either, although whoever wrote its manifest now acts as that ServiceAccount.
+- Kubernetes' own identities, which `paths` else leaves out, are looked at like all others.
+- A symbolic link in a directory of the change is an error, because `kubectl apply` would read it. Warnings, for example about a role that is not in the input, do not change the exit code.
+- With `-f` on files that were written from a cluster, an aggregated ClusterRole keeps the rules that are in the file. Then a change that narrows one of its parts does not show as removed.
+- `--iam-dir` counts for both sides, so a change of IAM policies does not show.
+- Manifests without a namespace get that of `-n`, and against a cluster else that of the kubeconfig, as with `kubectl apply`.
+
+Flags: `-f`, `--iam-dir`, `--to`, `--with`, `-o table|json|yaml`.
 
 ### who-can
 
@@ -280,10 +307,10 @@ The standard `kubectl` connection flags work on every command, such as `--kubeco
 | Code | Meaning |
 |---|---|
 | `0` | No findings at or above `--fail-on`. Without `--strict`, there may still be warnings. |
-| `2` | `audit` only: findings at or above `--fail-on`. Wins over `--strict`. |
+| `2` | `audit`: findings at or above `--fail-on`. Wins over `--strict`. `paths --with`: the change adds a path. |
 | `1` | An error: bad usage, unreadable input, no access to the cluster. Also `audit --strict` with warnings and no such findings. |
 
-`explain`, `paths`, `who-can` and `suggest` exit with 0 or 1, whatever they find.
+`explain`, `who-can`, `suggest` and `paths` without `--with` exit with 0 or 1, whatever they find.
 
 A warning means that the tool could not resolve something: a role that is not in the files, a policy that Terraform computes, a symbolic link that was not followed. Without `--strict` a warning does not change the exit code, so whatever causes one is a way past a gate.
 
@@ -295,7 +322,7 @@ A warning means that the tool could not resolve something: a role that is not in
 
 ## Live and offline mode
 
-With `-f` the tool works offline: it reads only the paths given to `-f` and `--iam-dir`, loads no kubeconfig and uses no network. Without `-f` it lists from the cluster. `--iam-dir` works in both modes.
+With `-f` the tool works offline: it reads only the paths given to its flags, such as `-f` and `--iam-dir`, loads no kubeconfig and uses no network. Without `-f` it lists from the cluster. `--iam-dir` works in both modes.
 
 ### Offline
 
@@ -607,6 +634,7 @@ General:
 - `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. Nor do they follow what AG011, AG012 and AG013 report, or writes to admission policies: a subject with such a grant can reach more than they say. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace (only the way over a node goes by the name of the pod), and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
 - Of a node, `paths` and `who-can` know only the tokens of the ServiceAccounts and IAM roles of the pods on it. They do not know the Secrets that these pods mount, the identity of the kubelet, or what a control plane node has: there it is cluster-admin. They read the Pod Security labels, but not other admission policies (such as Kyverno, Gatekeeper or ValidatingAdmissionPolicy), the defaults and exemptions in the configuration of the API server, or node types that run no privileged pods, such as EKS Fargate. They miss a pod whose way to the node is a PersistentVolume, an ephemeral container that it already has, or a Windows HostProcess container, and somebody who runs pods with one identity and changes the Pod Security label with another. If a grant names a pod, they find its workload by that name, and miss it when Kubernetes has shortened the name, as it does for a DaemonSet from 58 characters and a Deployment from about 47. A pod that is over counts like one that runs. `audit`, `explain` and `suggest` do not follow a pod to its node at all; `audit` says so in a note.
 - `paths` stops with an error when the result would have more than 100,000 steps and resource names. Name a subject then.
+- `paths --with` takes the pods of a workload in the change to be what its manifest says. Access to the node that an admission webhook adds to live pods is lost with the old workload, so such a path can look removed.
 - A pod that belongs to a controller in the input is folded into it. Labels and Secret names that only the pod has are lost, so a label on such a pod alone does not select its ServiceAccount by the heuristic or by `--agent-label`. `--all-subjects` is not affected.
 - `pods/dynamic` is alpha in Kubernetes 1.38, and envtest had no API server for 1.38 when this was written. AG001 is tested as an RBAC grant, not against the live subresource. The integration tests are set up for Kubernetes 1.34 and 1.37.
 
@@ -652,7 +680,7 @@ Output:
 - Warnings do not fail a run unless `--strict` is set.
 - The blast radius counts what the escalation paths reach, which can make it higher than the severity of any finding.
 - `suggest` narrows only what a rule flags and never guesses what is unused. It removes an entry such as `*/proxy` as a whole, with everything else that it matches.
-- `explain`, `paths`, `who-can` and `suggest` do not use exit code 2.
+- `explain`, `who-can`, `suggest` and `paths` without `--with` do not use exit code 2.
 - Windows binaries are built, although the Action does not support Windows runners.
 
 ## Development

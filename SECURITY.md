@@ -40,10 +40,11 @@ the proposal before you do.
 
 ### Offline mode: untrusted manifests, no network
 
-With `-f`, the tool reads only the files and directories given to `-f` and
-`--iam-dir`, and the files given to `--baseline`, `--exceptions` and `--rules`,
-which it trusts: they decide which findings there are. It does not load a
-kubeconfig and makes no network calls.
+With `-f`, the tool reads only the files and directories given to `-f`, `--with`
+and `--iam-dir`, and the files given to `--baseline`, `--exceptions` and
+`--rules`, which it trusts: they decide which findings there are. It does not
+load a kubeconfig and makes no network calls. `paths --with` without `-f` reads
+the files of a change and the cluster, and still sends only `list` requests.
 
 Those files are treated as hostile, because in a pull request anyone can write
 them:
@@ -51,11 +52,12 @@ them:
 - Their content is parsed, never executed. Terraform is not run, and a file
   named by a manifest or a Terraform file is not read.
 - A symbolic link found inside a given directory is not followed. There is a
-  warning, for manifests only if the link could hide one.
-- A path given to `-f` or `--iam-dir` that is itself a symbolic link to a file
+  warning, for manifests only if the link could hide one. For `--with` it is an
+  error.
+- A path given to `-f`, `--with` or `--iam-dir` that is itself a symbolic link to a file
   or directory is refused with an error. This applies to the last component of
   the path only: a parent directory that is a link is followed. A link to a pipe
-  is read by `-f`, so that `-f <(command)` works.
+  is read by `-f` and `--with`, so that `-f <(command)` works.
 - `.git` is skipped, and under `--iam-dir` also `.terraform`. Every other
   dot-directory is read.
 - A file larger than 20 MiB is an error.

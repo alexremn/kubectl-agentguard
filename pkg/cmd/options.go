@@ -56,6 +56,15 @@ func (o *inputOptions) load(ctx context.Context, stdin io.Reader, defaultNamespa
 	return kube.LoadLive(ctx, client, live)
 }
 
+// currentNamespace returns the namespace of the flag, or for a cluster also that of the kubeconfig.
+func (o *inputOptions) currentNamespace() (string, error) {
+	if o.offline() {
+		return *o.configFlags.Namespace, nil // files are audited without a look at the kubeconfig
+	}
+	namespace, _, err := o.configFlags.ToRawKubeConfigLoader().Namespace()
+	return namespace, err
+}
+
 // loadSubject parses name and reads the snapshot that shows everything about it.
 func (o *inputOptions) loadSubject(cmd *cobra.Command, stdin io.Reader, name string) (*kube.Snapshot, audit.Subject, error) {
 	subject, err := audit.ParseSubject(name)
