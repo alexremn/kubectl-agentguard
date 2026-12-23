@@ -58,10 +58,11 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 	}
 	apiVersion := cmp.Or(stringField(fields["apiVersion"]), inherited.APIVersion)
 	kind := cmp.Or(stringField(fields["kind"]), inherited.Kind)
-	if apiVersion == "" || kind == "" {
+	if kind == "" || apiVersion == "" && fields["metadata"] == nil && fields["items"] == nil { // for kubectl the kind is enough
 		return nil
 	}
-	if itemKind, ok := strings.CutSuffix(kind, "List"); ok && fields["items"] != nil {
+	itemKind, isList := strings.CutSuffix(kind, "List")
+	if items := bytes.TrimSpace(fields["items"]); isList && items != nil || bytes.HasPrefix(items, []byte("[")) { // kubectl goes by the items, not by the kind
 		if depth == maxListDepth {
 			return fmt.Errorf("lists are nested more than %d deep", maxListDepth)
 		}
@@ -69,7 +70,9 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		if itemKind == "" { // a plain List mixes kinds
 			itemType = metav1.TypeMeta{}
 		}
-		return l.loadItems(kind, fields["items"], itemType, depth+1, source)
+		if err := l.loadItems(kind, items, itemType, depth+1, source); err != nil || isList {
+			return err
+		}
 	}
 	gk := groupKind(apiVersion, kind)
 	if gk == (schema.GroupKind{Kind: "Namespace"}) {

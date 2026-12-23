@@ -185,6 +185,23 @@ func TestLoadFiles_FlattensLists(t *testing.T) {
 }
 
 // nestedLists returns a Role inside depth List objects.
+// kubectl takes every object with items for a list.
+func TestLoadFiles_ReadsTheItemsOfAnObjectOfAnyKind(t *testing.T) {
+	const items = "items:\n- {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: hidden, namespace: agents}}\n"
+	wantRefs(t, mustLoadStdin(t, "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\n"+items), "Role/agents/hidden")
+	wantRefs(t, mustLoadStdin(t, role("outer")+items), "Role/agents/hidden", "Role/agents/outer")
+	for _, value := range []string{"null", "[]", "{a: b}", "[a, 1]"} {
+		wantRefs(t, mustLoadStdin(t, role("outer")+"items: "+value+"\n"), "Role/agents/outer")
+	}
+}
+
+// kubectl looks for the kind in the core group then.
+func TestLoadFiles_ReadsAnObjectWithoutAnAPIVersion(t *testing.T) {
+	const pod = "kind: Pod\nmetadata: {name: a, namespace: agents}\n"
+	wantRefs(t, mustLoadStdin(t, pod), "Pod/agents/a")
+	wantRefs(t, mustLoadStdin(t, "kind: List\nitems:\n- {kind: Pod, metadata: {name: a, namespace: agents}}\n"), "Pod/agents/a")
+}
+
 func nestedLists(depth int) string {
 	return strings.Repeat(`{"apiVersion": "v1", "kind": "List", "items": [`, depth) +
 		`{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": {"name": "deep", "namespace": "agents"}}` +
