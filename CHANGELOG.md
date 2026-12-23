@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - Objects in the `items` of an object whose kind does not end in `List` are read. `kubectl apply` creates them, but `-f` skipped them without a warning, so a manifest could hide a grant from every command.
+- If the files define a ClusterRole more than once, or a default one of Kubernetes again, an aggregated ClusterRole can select it by the labels of all definitions together, as `kubectl apply` merges them.
 - A Pod, ServiceAccount or list without `apiVersion` is read too, as `kubectl` does.
 
 ## 0.7.0 - 2026-12-23

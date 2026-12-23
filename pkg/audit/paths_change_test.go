@@ -201,3 +201,22 @@ rules: [{apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate]}]`
 		}
 	}
 }
+
+// kubectl apply merges labels, so a role can be selected by one that Kubernetes gave it and a new one together.
+func TestPaths_AFileThatRelabelsADefaultRoleCanAggregateIt(t *testing.T) {
+	const manifest = `
+apiVersion: v1
+kind: List
+items:
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: "system:aggregate-to-edit", labels: {and: new}}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: mine}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {rbac.authorization.k8s.io/aggregate-to-edit: "true", and: new}}]}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: mine}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: mine}, subjects: [{kind: ServiceAccount, name: ai-agent, namespace: agents}]}
+`
+	snap, err := kube.LoadFiles([]string{"-"}, strings.NewReader(manifest), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalSecrets}); len(r.Paths) != 1 {
+		t.Errorf("paths = %v, want the one that edit gives; warnings = %q", ends(r.Paths), r.Warnings)
+	}
+}
