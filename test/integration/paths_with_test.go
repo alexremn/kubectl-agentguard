@@ -112,6 +112,26 @@ func TestPathsWith_TheObjectsOfTheClusterAgainAreNoChange(t *testing.T) {
 	}
 }
 
+// The API server puts the rules of cluster-admin back when it starts.
+func TestPathsWith_AnEmptiedDefaultRoleHidesNothing(t *testing.T) {
+	const change = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cluster-admin}
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: what-if-emptied}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}
+subjects: [{kind: ServiceAccount, name: emptied, namespace: what-if}]
+`
+	r := runAs(t, listers, "paths", "--to", "cluster-admin", "--with", writeManifest(t, change), "-o", "json")
+	if c := decode[audit.PathChanges](t, r); r.code != 2 || !slices.Equal(senders(c.Added), []string{"ServiceAccount/what-if/emptied"}) || len(c.Removed) != 0 {
+		t.Errorf("exit code %d, added = %q, removed = %q, want the new account", r.code, senders(c.Added), senders(c.Removed))
+	}
+}
+
 func senders(paths []audit.Path) []string {
 	out := make([]string, 0, len(paths))
 	for i := range paths {

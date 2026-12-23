@@ -244,7 +244,8 @@ removed: none
 
 The exit code is 2 if the change adds a path, also when it removes others, else 0. A subject and `--to` narrow the question as above; without them it is about every subject and every goal.
 
-- An object of the change takes the place of the one with the same kind, namespace and name as a whole. `kubectl apply` keeps labels and annotations that somebody else has set, such as the Pod Security label of a Namespace, the IAM role of a ServiceAccount or the label by which one ClusterRole becomes part of another. Here they count only if the change has them.
+- An object of the change takes the place of the one with the same kind, namespace and name as a whole. A Pod Security label of a Namespace therefore counts only if the change has it.
+- In a cluster, some of the old object can stay: `kubectl apply` leaves what it has not set itself, and the API server puts the rules of its default ClusterRoles back. So against a cluster, the old annotations of a ServiceAccount, the old labels and aggregation rule of a ClusterRole, and the old rules of a default ClusterRole count besides the new ones. If the change does take them away, the path is not shown as removed.
 - Nothing is deleted: that an object is missing in the change does not say that it goes away.
 - A path is who gets to which goal. Another way to a goal that the subject reaches anyway is not shown. So a new pod that runs as a ServiceAccount with a path is no added path either, although whoever wrote its manifest now acts as that ServiceAccount.
 - Kubernetes' own identities, which `paths` else leaves out, are looked at like all others.
