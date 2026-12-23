@@ -202,21 +202,31 @@ rules: [{apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate]}]`
 	}
 }
 
-// kubectl apply merges labels, so a role can be selected by one that Kubernetes gave it and a new one together.
+// kubectl apply merges labels, so a selector can need some that Kubernetes gave a role and some that a file gives it.
 func TestPaths_AFileThatRelabelsADefaultRoleCanAggregateIt(t *testing.T) {
 	const manifest = `
 apiVersion: v1
 kind: List
 items:
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: "system:aggregate-to-edit", labels: {and: new}}}
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: mine}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {rbac.authorization.k8s.io/aggregate-to-edit: "true", and: new}}]}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: "system:aggregate-to-edit", labels: %LABELS%}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: mine}, aggregationRule: {clusterRoleSelectors: [%SELECTOR%]}}
 - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: mine}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: mine}, subjects: [{kind: ServiceAccount, name: ai-agent, namespace: agents}]}
 `
-	snap, err := kube.LoadFiles([]string{"-"}, strings.NewReader(manifest), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalSecrets}); len(r.Paths) != 1 {
-		t.Errorf("paths = %v, want the one that edit gives; warnings = %q", ends(r.Paths), r.Warnings)
+	for _, tt := range []struct {
+		name, labels, selector string
+		want                   int
+	}{
+		{"a new label", "{and: new}", `{matchLabels: {rbac.authorization.k8s.io/aggregate-to-edit: "true", and: new}}`, 1},
+		{"a new value of a default label", "{kubernetes.io/bootstrapping: mine}", `{matchLabels: {rbac.authorization.k8s.io/aggregate-to-edit: "true", kubernetes.io/bootstrapping: mine}}`, 1},
+		{"a default label that must be gone", "{and: new}", `{matchLabels: {and: new}, matchExpressions: [{key: kubernetes.io/bootstrapping, operator: DoesNotExist}]}`, 1},
+		{"a label that nobody gives it", "{and: new}", `{matchLabels: {and: new, or: other}}`, 0},
+	} {
+		snap, err := kube.LoadFiles([]string{"-"}, strings.NewReader(strings.NewReplacer("%LABELS%", tt.labels, "%SELECTOR%", tt.selector).Replace(manifest)), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalSecrets}); len(r.Paths) != tt.want {
+			t.Errorf("%s: paths = %v, want %d; warnings = %q", tt.name, ends(r.Paths), tt.want, r.Warnings)
+		}
 	}
 }

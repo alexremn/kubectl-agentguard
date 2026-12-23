@@ -22,7 +22,6 @@ type roleDefinition struct {
 	definitions int
 	rules       []rbacv1.PolicyRule
 	labels      []labels.Set
-	allLabels   labels.Set // of all definitions together, as kubectl apply merges them
 	aggregates  []labels.Selector
 }
 
@@ -61,7 +60,6 @@ func (x *roleIndex) add(ref kube.ObjectRef, rules []rbacv1.PolicyRule, own label
 	def.definitions++
 	def.rules = append(def.rules, rules...)
 	def.labels = append(def.labels, own)
-	def.allLabels = labels.Merge(def.allLabels, own)
 	def.aggregates = append(def.aggregates, aggregates...)
 }
 
@@ -152,8 +150,14 @@ func joinSelectors(selectors []labels.Selector) string {
 	return strings.Join(sortedUnique(out), " or ")
 }
 
+// matchesAny reports whether one of the selectors can match the role. With more than one definition it is not known which
+// labels the role ends up with, so each requirement of a selector may be met by another definition.
 func (d *roleDefinition) matchesAny(selectors []labels.Selector) bool {
+	isMet := func(r labels.Requirement) bool {
+		return slices.ContainsFunc(d.labels, func(l labels.Set) bool { return r.Matches(l) })
+	}
 	return slices.ContainsFunc(selectors, func(s labels.Selector) bool {
-		return s.Matches(d.allLabels) || slices.ContainsFunc(d.labels, func(l labels.Set) bool { return s.Matches(l) })
+		requirements, selectable := s.Requirements()
+		return selectable && !slices.ContainsFunc(requirements, func(r labels.Requirement) bool { return !isMet(r) })
 	})
 }
