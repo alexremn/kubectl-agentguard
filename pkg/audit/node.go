@@ -72,13 +72,13 @@ func labelRightsOf(grants []grant) labelRights {
 // podIndex finds the workloads of a namespace, and those that a pod can belong to by its name.
 type podIndex struct {
 	in    map[string][]*kube.Workload
-	named map[kube.ObjectRef]*kube.Workload
+	named map[kube.ObjectRef][]*kube.Workload // more than one if the input defines it more than once
 }
 
 func (p *podIndex) add(namespace string, workloads []*kube.Workload) {
 	p.in[namespace] = append(p.in[namespace], workloads...)
 	for _, w := range workloads {
-		p.named[w.Ref] = w
+		p.named[w.Ref] = append(p.named[w.Ref], w)
 	}
 }
 
@@ -104,8 +104,9 @@ var ownersByParts = [][]string{{"Pod"}, {"DaemonSet", "StatefulSet", "ReplicaSet
 func (p *podIndex) ownerOf(namespace, name string, isWanted func(*kube.Workload) bool) *kube.Workload {
 	for _, kinds := range ownersByParts {
 		for _, kind := range kinds {
-			if w := p.named[kube.ObjectRef{Kind: kind, Namespace: namespace, Name: name}]; w != nil && isWanted(w) {
-				return w
+			workloads := p.named[kube.ObjectRef{Kind: kind, Namespace: namespace, Name: name}]
+			if i := slices.IndexFunc(workloads, isWanted); i >= 0 {
+				return workloads[i]
 			}
 		}
 		cut := strings.LastIndex(name, "-")

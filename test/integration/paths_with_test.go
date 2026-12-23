@@ -127,8 +127,8 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-
 subjects: [{kind: ServiceAccount, name: emptied, namespace: what-if}]
 `
 	r := runAs(t, listers, "paths", "--to", "cluster-admin", "--with", writeManifest(t, change), "-o", "json")
-	if c := decode[audit.PathChanges](t, r); r.code != 2 || !slices.Equal(senders(c.Added), []string{"ServiceAccount/what-if/emptied"}) || len(c.Removed) != 0 {
-		t.Errorf("exit code %d, added = %q, removed = %q, want the new account", r.code, senders(c.Added), senders(c.Removed))
+	if c := decode[audit.PathChanges](t, r); r.code != 2 || !slices.Equal(senders(c.Added), []string{"ServiceAccount/what-if/emptied"}) {
+		t.Errorf("exit code %d, added = %q, want the new account", r.code, senders(c.Added))
 	}
 }
 

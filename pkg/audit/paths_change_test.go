@@ -3,6 +3,7 @@ package audit
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -12,7 +13,12 @@ import (
 
 func mustCompare(t *testing.T, before, after *kube.Snapshot, opts PathOptions) *PathChanges {
 	t.Helper()
-	changes, err := ComparePaths(before, after, nil, opts)
+	both := &kube.Snapshot{
+		ServiceAccounts: slices.Concat(before.ServiceAccounts, after.ServiceAccounts), Workloads: slices.Concat(before.Workloads, after.Workloads),
+		Roles: slices.Concat(before.Roles, after.Roles), RoleBindings: slices.Concat(before.RoleBindings, after.RoleBindings),
+		ClusterRoles: slices.Concat(before.ClusterRoles, after.ClusterRoles), ClusterRoleBindings: slices.Concat(before.ClusterRoleBindings, after.ClusterRoleBindings),
+	}
+	changes, err := ComparePaths(before, after, both, nil, opts)
 	if err != nil {
 		t.Fatalf("ComparePaths() error = %v", err)
 	}
@@ -62,11 +68,11 @@ func TestComparePaths_TellsWhoReachesAGoalOnlyBeforeOrOnlyAfter(t *testing.T) {
 func TestComparePaths_FailsWhenNeitherSideHasTheSubject(t *testing.T) {
 	snap := snapshot(clusterGrant(agent, everything))
 	for _, opts := range []PathOptions{{From: &Subject{Kind: KindUser, Name: "nobody"}}, {Goal: "user:nobody"}} {
-		if _, err := ComparePaths(snap, snap, nil, opts); !errors.Is(err, ErrSubjectNotFound) {
+		if _, err := ComparePaths(snap, snap, snap, nil, opts); !errors.Is(err, ErrSubjectNotFound) {
 			t.Errorf("%+v: error = %v, want ErrSubjectNotFound", opts, err)
 		}
 	}
-	if _, err := ComparePaths(snap, snap, nil, PathOptions{Goal: "root"}); err == nil {
+	if _, err := ComparePaths(snap, snap, snap, nil, PathOptions{Goal: "root"}); err == nil {
 		t.Error("an unknown goal is no error")
 	}
 }
@@ -120,6 +126,76 @@ func TestComparePaths_ANameInABindingMakesNoNewUser(t *testing.T) {
 	for _, opts := range []PathOptions{{}, {From: &alice}, {From: &bob}} {
 		if c := mustCompare(t, view(alice), view(bob), opts); len(c.Added)+len(c.Removed) != 0 {
 			t.Errorf("%+v: added = %v, removed = %v, want none", opts, ends(c.Added), ends(c.Removed))
+		}
+	}
+}
+
+// Each change gives a path to the bot and takes something away from what is there, so that the path seems to lead nowhere.
+// The API server may refuse that part, kubectl apply may leave it out, and a controller or a restart may undo it.
+func TestComparePaths_NothingThatAChangeTakesAwayHidesWhatItAdds(t *testing.T) {
+	const (
+		rbac = "\n---\napiVersion: rbac.authorization.k8s.io/v1\n"
+		base = `
+apiVersion: v1
+kind: List
+items:
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: ops, namespace: shop}}
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: bot, namespace: shop}}
+- {apiVersion: v1, kind: Namespace, metadata: {name: open}}
+- {apiVersion: v1, kind: Pod, metadata: {name: ops, namespace: shop}, spec: {serviceAccountName: ops}}
+- {apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: open}, spec: {template: {spec: {containers: [{name: c, securityContext: {privileged: true}}]}}}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: nothing}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: reader}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: part, labels: {to: all}}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: all}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {to: all}}]}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get, list]}]}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: ops}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader}, subjects: [{kind: ServiceAccount, name: ops, namespace: shop}]}
+`
+		bind = rbac + `
+kind: ClusterRoleBinding
+metadata: {name: new}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: %ROLE%}
+subjects: [{kind: ServiceAccount, name: bot, namespace: shop}]`
+	)
+	granted := func(role string) string { return strings.ReplaceAll(bind, "%ROLE%", role) }
+	impersonates := granted("new") + rbac + `
+kind: ClusterRole
+metadata: {name: new}
+rules: [{apiGroups: [""], resources: [serviceaccounts], verbs: [impersonate]}]`
+	inOpen := func(resource, names string) string {
+		return rbac + "kind: Role\nmetadata: {name: new, namespace: open}\nrules: [{apiGroups: [\"\"], resources: [" + resource + "], verbs: [create]" + names + "}]" +
+			rbac + "kind: RoleBinding\nmetadata: {name: new, namespace: open}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: new}\nsubjects: [{kind: ServiceAccount, name: bot, namespace: shop}]"
+	}
+	emptyReader := rbac + "kind: ClusterRole\nmetadata: {name: reader}\nrules: []"
+	for name, change := range map[string]string{
+		"nothing":                             impersonates,
+		"the rules of a role":                 impersonates + emptyReader,
+		"the rules, in an unknown version":    impersonates + strings.Replace(emptyReader, "/v1", "/v9", 1),
+		"the rules, with an unknown field":    impersonates + emptyReader + "\nbogus: 1",
+		"the subjects of a binding":           impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reader}\nsubjects: []",
+		"the role of a binding":               impersonates + rbac + "kind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: nothing}\nsubjects: [{kind: ServiceAccount, name: ops, namespace: shop}]",
+		"the rules of the role it binds":      granted("reader") + emptyReader,
+		"the part of an aggregated role":      granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}" + rbac + "kind: ClusterRole\nmetadata: {name: part}\nrules: []",
+		"the selectors of an aggregated role": granted("all") + rbac + "kind: ClusterRole\nmetadata: {name: all}\naggregationRule: {}\nrules: []",
+		"the privilege of a pod":              inOpen("pods/exec", ", resourceNames: [db-0]") + "\n---\n{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: open}}",
+		"privileged pods in a namespace":      inOpen("pods", "") + "\n---\n{apiVersion: v1, kind: Namespace, metadata: {name: open, labels: {pod-security.kubernetes.io/enforce: restricted}}}",
+	} {
+		for _, offline := range []bool{false, true} {
+			before, err := kube.LoadFiles([]string{"-"}, strings.NewReader(base), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before.Offline = offline
+			after, both, err := before.With([]string{"-"}, strings.NewReader(change), "")
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			c, err := ComparePaths(before, after, both, nil, PathOptions{From: &Subject{Kind: KindServiceAccount, Namespace: "shop", Name: "bot"}, Goal: GoalSecrets})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if len(c.Added) != 1 {
+				t.Errorf("a change that takes away %s, offline %v: added = %v, want the path of the bot", name, offline, ends(c.Added))
+			}
 		}
 	}
 }

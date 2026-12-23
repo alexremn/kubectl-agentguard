@@ -68,11 +68,11 @@ func (p *pathFlags) compare(command string, before *kube.Snapshot, iam *eks.Inve
 	if err != nil {
 		return err
 	}
-	after, err := before.With(p.with, p.streams.In, namespace)
+	after, both, err := before.With(p.with, p.streams.In, namespace)
 	if err != nil {
 		return fmt.Errorf("--%s: %w", withFlag, err)
 	}
-	changes, err := audit.ComparePaths(before, after, iam, opts)
+	changes, err := audit.ComparePaths(before, after, both, iam, opts)
 	if err != nil {
 		return err
 	}

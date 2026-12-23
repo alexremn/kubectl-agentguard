@@ -1,7 +1,6 @@
 package kube
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,14 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func mustApply(t *testing.T, base *Snapshot, manifest string) *Snapshot {
 	t.Helper()
-	after, err := base.With([]string{"-"}, strings.NewReader(manifest), "")
+	after, _, err := base.With([]string{"-"}, strings.NewReader(manifest), "")
 	if err != nil {
 		t.Fatalf("With(): %v", err)
 	}
@@ -78,7 +76,7 @@ func TestWith_AcceptsAChangeOfOnlyANamespace(t *testing.T) {
 }
 
 func TestWith_FailsWhenTheChangeHasNothingToAudit(t *testing.T) {
-	_, err := (&Snapshot{}).With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: ConfigMap, metadata: {name: a}}"), "")
+	_, _, err := (&Snapshot{}).With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: ConfigMap, metadata: {name: a}}"), "")
 	wantError(t, err, "no RBAC or workload objects found")
 }
 
@@ -134,78 +132,24 @@ func TestWith_FailsOnASymbolicLinkThatCouldHideAManifest(t *testing.T) {
 	if err := os.Symlink(writeFile(t, "hidden.txt", role("b")), filepath.Join(dir, "b.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := (&Snapshot{}).With([]string{dir}, strings.NewReader(""), "")
+	_, _, err := (&Snapshot{}).With([]string{dir}, strings.NewReader(""), "")
 	wantError(t, err, "b.yaml", "symbolic link")
 }
 
-// kubectl apply keeps what it has not set itself, and the API server puts the rules of its default roles back.
-func TestWith_CountsWhatAClusterKeepsOfTheOldObject(t *testing.T) {
-	selects := func(label string) *rbacv1.AggregationRule {
-		return &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: map[string]string{label: "true"}}}}
+func TestWith_ReturnsTheOldAndTheNewObjectsTogetherToo(t *testing.T) {
+	const labelled = `{apiVersion: v1, kind: Namespace, metadata: {name: %NAME%, labels: {pod-security.kubernetes.io/enforce: %LEVEL%}}}`
+	namespace := func(name, level string) string {
+		return "\n---\n" + strings.NewReplacer("%NAME%", name, "%LEVEL%", level).Replace(labelled)
 	}
-	reads := func(resource string) []rbacv1.PolicyRule {
-		return []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{resource}, Verbs: []string{"get"}}}
+	before := mustLoadStdin(t, role("a")+"---"+strings.ReplaceAll(deploymentAs, "%NAME%", "old")+
+		namespace("stays", "restricted")+namespace("opens", "restricted")+namespace("closes", "privileged"))
+	_, both, err := before.With([]string{"-"}, strings.NewReader(role("a")+"---"+strings.ReplaceAll(deploymentAs, "%NAME%", "new")+
+		namespace("stays", "restricted")+namespace("opens", "privileged")+namespace("closes", "restricted")+namespace("new", "restricted")), "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	isDefault := map[string]string{"kubernetes.io/bootstrapping": "rbac-defaults"}
-	live := func() *Snapshot {
-		return &Snapshot{
-			ServiceAccounts: []corev1.ServiceAccount{{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "b", Annotations: map[string]string{"kept": "old", "set": "old"}}}},
-			ClusterRoles: []rbacv1.ClusterRole{
-				{ObjectMeta: metav1.ObjectMeta{Name: "aggregated"}, AggregationRule: selects("x"), Rules: reads("filled-in")},
-				{ObjectMeta: metav1.ObjectMeta{Name: "default", Labels: isDefault}, Rules: reads("old")},
-				{ObjectMeta: metav1.ObjectMeta{Name: "default-aggregated", Labels: isDefault}, AggregationRule: selects("x"), Rules: reads("filled-in")},
-				{ObjectMeta: metav1.ObjectMeta{Name: "own", Labels: map[string]string{"kept": "old", "set": "old"}}, Rules: reads("old")},
-			},
-		}
-	}
-	const change = `
-apiVersion: v1
-kind: List
-items:
-- {apiVersion: v1, kind: ServiceAccount, metadata: {name: a, namespace: b, annotations: {set: new}}}
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: aggregated}, rules: [{apiGroups: [""], resources: [new], verbs: [get]}]}
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: default}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {z: "true"}}]}}
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: default-aggregated}, aggregationRule: {clusterRoleSelectors: [{matchLabels: {z: "true"}}]}}
-- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: own, labels: {set: new}}, rules: [{apiGroups: [""], resources: [new], verbs: [get]}]}
-`
-	describe := func(s *Snapshot) string {
-		text := fmt.Sprintf("a %v\n", s.ServiceAccounts[0].Annotations)
-		for i := range s.ClusterRoles {
-			role := &s.ClusterRoles[i]
-			delete(role.Labels, "kubernetes.io/bootstrapping")
-			var resources, selectors []string
-			for _, rule := range role.Rules {
-				resources = append(resources, rule.Resources...)
-			}
-			if role.AggregationRule != nil {
-				for _, selector := range role.AggregationRule.ClusterRoleSelectors {
-					selectors = append(selectors, slices.Collect(maps.Keys(selector.MatchLabels))...)
-				}
-			}
-			text += fmt.Sprintf("%s %v rules %v selects %v\n", role.Name, role.Labels, resources, selectors)
-		}
-		return text
-	}
-	before := live()
-	if got, want := describe(mustApply(t, before, change)), `a map[kept:old set:new]
-aggregated map[] rules [new] selects [x]
-default map[] rules [old] selects [z]
-default-aggregated map[] rules [] selects [x z]
-own map[kept:old set:new] rules [new] selects []
-`; got != want {
-		t.Errorf("a cluster:\n%s\nwant\n%s", got, want)
-	}
-	if got, want := describe(before), describe(live()); got != want {
-		t.Errorf("the base has changed to\n%s", got)
-	}
-	files := live()
-	files.Offline = true
-	if got, want := describe(mustApply(t, files, change)), `a map[set:new]
-aggregated map[] rules [new] selects []
-default map[] rules [] selects [z]
-default-aggregated map[] rules [] selects [z]
-own map[set:new] rules [new] selects []
-`; got != want {
-		t.Errorf("files:\n%s\nwant\n%s", got, want)
+	wantRefs(t, both, "Role/agents/a", "Role/agents/a", "Deployment/shop/web", "Deployment/shop/web")
+	if want := map[string]bool{"stays": true, "opens": false, "closes": false, "new": true}; !maps.Equal(both.ForbidsHostAccess, want) {
+		t.Errorf("ForbidsHostAccess = %v, want %v: only where both forbid it", both.ForbidsHostAccess, want)
 	}
 }

@@ -235,7 +235,7 @@ func goalKeys(goal string, access *Access) []string {
 
 func (r *resolver) newReach(access *Access) *reach {
 	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}}
-	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef]*kube.Workload{}}
+	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef][]*kube.Workload{}}
 	for _, s := range r.byScope[clusterScope] {
 		pods.add(s.Namespace, r.workloads[s])
 		if r.isOnNode(s) {

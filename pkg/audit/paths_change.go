@@ -17,34 +17,40 @@ type PathChanges struct {
 	Warnings []string `json:"warnings"` // about the state after the change
 }
 
-// ComparePaths compares what Paths finds before and after a change. A subject that opts name may be missing on one side;
-// if it is missing on both, the error wraps ErrSubjectNotFound.
-func ComparePaths(before, after *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathChanges, error) {
-	old, err := newResolver(before, iam)
+// ComparePaths compares what Paths finds before and after a change. both is before and after together, as Snapshot.With
+// returns it: a path is added if it is there, so nothing that the change seems to take away can hide one. A subject that
+// opts name may be missing before or after; if it is missing in both, the error wraps ErrSubjectNotFound.
+func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathChanges, error) {
+	all, err := newResolver(both, iam)
 	if err != nil {
 		return nil, err
 	}
-	changed, err := newResolver(after, iam)
-	if err != nil {
-		return nil, err
-	}
-	old.addPeople(changed.subjects)
-	changed.addPeople(old.subjects)
 	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
-	was, errBefore := old.paths(before, iam, opts, nobody)
-	is, errAfter := changed.paths(after, iam, opts, nobody)
-	isMissing := func(err error) bool { return errors.Is(err, ErrSubjectNotFound) }
-	switch {
-	case errBefore != nil && !isMissing(errBefore):
-		return nil, errBefore
-	case errAfter != nil && (!isMissing(errAfter) || errBefore != nil):
-		return nil, errAfter
-	case errBefore != nil:
-		was = &PathReport{}
-	case errAfter != nil:
-		is = &PathReport{Goals: was.Goals, Warnings: changed.collectWarnings(after, iam)}
+	most, err := all.paths(both, iam, opts, nobody)
+	if err != nil {
+		return nil, err
 	}
-	return &PathChanges{Goals: is.Goals, Added: without(is.Paths, was.Paths), Removed: without(was.Paths, is.Paths), Warnings: is.Warnings}, nil
+	compared := func(snap *kube.Snapshot) (*PathReport, error) {
+		r, err := newResolver(snap, iam)
+		if err != nil {
+			return nil, err
+		}
+		r.addPeople(all.subjects)
+		report, err := r.paths(snap, iam, opts, nobody)
+		if errors.Is(err, ErrSubjectNotFound) {
+			return &PathReport{Warnings: r.collectWarnings(snap, iam)}, nil
+		}
+		return report, err
+	}
+	was, err := compared(before)
+	if err != nil {
+		return nil, err
+	}
+	is, err := compared(after)
+	if err != nil {
+		return nil, err
+	}
+	return &PathChanges{Goals: most.Goals, Added: without(most.Paths, was.Paths), Removed: without(was.Paths, is.Paths), Warnings: is.Warnings}, nil
 }
 
 // addPeople adds the users and groups among subjects. They are no objects of the cluster: they are there, with what their
