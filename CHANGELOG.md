@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.7.0 - 2026-12-23
 
 An audit that passed can fail with this version, because it reports permissions that no rule knew before. To accept the known ones, use `--baseline` or `--exceptions`.
 
