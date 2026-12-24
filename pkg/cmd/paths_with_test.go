@@ -129,3 +129,45 @@ func TestPathsWith_ANewPodWithoutATokenStillHasTheIAMRole(t *testing.T) {
 		}
 	}
 }
+
+func TestPaths_EKSCluster(t *testing.T) {
+	entry := func(name, cluster string) string {
+		return `resource "aws_eks_access_policy_association" "` + name + `" {
+  cluster_name  = "` + cluster + `"
+  principal_arn = "arn:aws:iam::111122223333:role/` + name + `"
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+  access_scope { type = "cluster" }
+}
+`
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.tf"), []byte(entry("a", "prod")+entry("b", "test")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := writeTemp(t, deployer)
+	twoClusters := func(more ...string) []string {
+		return append([]string{"paths", "--to", "cluster-admin", "-f", base, "--iam-dir", dir}, more...)
+	}
+	if r := run(t, "", twoClusters()...); r.code() != 1 || !strings.Contains(r.err.Error(), "prod, test") || !strings.Contains(r.err.Error(), "--eks-cluster") {
+		t.Errorf("two clusters: exit code %d, error = %v", r.code(), r.err)
+	}
+	r := run(t, "", twoClusters("--eks-cluster", "prod")...)
+	if r.code() != 0 || !strings.Contains(r.stdout, "IAMRole/a, 1 step") || strings.Contains(r.stdout, "IAMRole/b") {
+		t.Errorf("one of them: exit code %d, stdout = %s", r.code(), r.stdout)
+	}
+	if r := run(t, "", "paths", "--to", "cluster-admin", "-f", base, "--eks-cluster", "prod"); r.code() != 1 || !strings.Contains(r.err.Error(), "--iam-dir") {
+		t.Errorf("without --iam-dir: exit code %d, error = %v", r.code(), r.err)
+	}
+}
+
+func TestAudit_ReadsManifestsNextToAnAWSAuthThatIsWrong(t *testing.T) {
+	for _, data := range []string{"{mapRoles: [{rolearn: x}]}", "[1]", "x", "{mapRoles: 1}"} {
+		wrong := deployer + "\n---\n{apiVersion: v1, kind: ConfigMap, metadata: {name: aws-auth, namespace: kube-system}, data: " + data + "}\n"
+		if r, plain := run(t, "", "audit", "-f", writeTemp(t, wrong)), run(t, "", "audit", "-f", writeTemp(t, deployer)); r.code() != plain.code() || r.err != nil && plain.err == nil {
+			t.Errorf("%s: exit code %d, want %d; error = %v", data, r.code(), plain.code(), r.err)
+		}
+		if r := run(t, "", "paths", "--to", "cluster-admin", "-f", writeTemp(t, wrong)); r.code() != 0 || !strings.Contains(r.stdout+r.stderr, "aws-auth") {
+			t.Errorf("%s: paths: exit code %d, output = %s%s, want a warning", data, r.code(), r.stdout, r.stderr)
+		}
+	}
+}

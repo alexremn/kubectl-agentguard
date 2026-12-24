@@ -1,0 +1,12 @@
+# The ConfigMap that lets IAM principals into an EKS cluster. See main.tf.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-auth
+  namespace: kube-system
+data:
+  mapRoles: |
+    - rolearn: arn:aws:iam::111122223333:role/cleanup
+      username: cleanup
+      groups:
+        - system:masters

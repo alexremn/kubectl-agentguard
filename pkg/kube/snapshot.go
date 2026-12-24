@@ -51,6 +51,7 @@ type Snapshot struct {
 	RoleBindings        []rbacv1.RoleBinding
 	ClusterRoleBindings []rbacv1.ClusterRoleBinding
 	Workloads           []Workload
+	AWSAuth             []corev1.ConfigMap   // offline only: kube-system/aws-auth, which lets IAM principals into an EKS cluster
 	ForbidsHostAccess   map[string]bool      // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
 	Sources             map[ObjectRef]Source // offline only; the first definition of an object wins
 	Warnings            []string

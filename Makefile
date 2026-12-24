@@ -65,7 +65,7 @@ endif
 
 .PHONY: check build build-linux test cover vet fmt fmt-check lint lint-integration \
 	test-integration lint-ci vuln tidy-check release-check release-dry-run e2e sarif-check tidy \
-	third-party-licenses managed-policies clean
+	third-party-licenses managed-policies access-policies clean
 
 # The gate for every commit.
 check: fmt-check vet lint lint-integration test lint-ci
@@ -185,6 +185,13 @@ managed-policies:
 	docker run --rm -v "$(CURDIR)":/src -w /src $(PYTHON_IMAGE) python hack/managed-policies.py bin/iam-dataset \
 		"$$(git -C bin/iam-dataset log -1 --format='iann0036/iam-dataset %h %cs')" pkg/eks/managed_policies.json
 	rm -rf bin/iam-dataset
+
+# The permissions of the EKS access policies, from the user guide of Amazon EKS. Review the diff.
+access-policies:
+	mkdir -p bin
+	curl -fsSL -o bin/access-policies.md https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.md
+	docker run --rm -v "$(CURDIR)":/src -w /src $(PYTHON_IMAGE) python hack/access-policies.py bin/access-policies.md \
+		"$$(date -u +%F)" pkg/eks/access_policies.json
 
 third-party-licenses:
 	$(GO_RUN) sh -c 'go run $(GO_LICENSES) report ./cmd/$(BINARY) > THIRD_PARTY_LICENSES'

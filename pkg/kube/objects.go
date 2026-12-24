@@ -79,6 +79,10 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		l.snap.addNamespaceManifest(raw)
 		return nil
 	}
+	if gk == (schema.GroupKind{Kind: "ConfigMap"}) {
+		l.addConfigMap(fields["metadata"], fields["data"], source)
+		return nil
+	}
 	newObject, isWorkload := workloadKinds[gk]
 	if !isWorkload {
 		newObject = accessKinds[gk]
@@ -94,6 +98,30 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		obj.SetName(obj.GetGenerateName()) // nothing refers to a workload by name, unlike the other kinds
 	}
 	return l.addObject(kind, obj, source)
+}
+
+// addConfigMap adds aws-auth and ignores all others. It does not count as an object that an audit reads, so nothing that is
+// wrong with it is an error. What should be a text and is not stays as JSON, for the reader of aws-auth to judge.
+func (l *loader) addConfigMap(metadata, data json.RawMessage, source Source) {
+	var meta, values map[string]json.RawMessage
+	_ = json.Unmarshal(metadata, &meta) // without a name it is another ConfigMap
+	// Without a namespace, it is still the one that counts: there is no use for another ConfigMap of that name.
+	if stringField(meta["name"]) != "aws-auth" || !slices.Contains([]string{"", metav1.NamespaceSystem}, stringField(meta["namespace"])) {
+		return
+	}
+	if err := json.Unmarshal(data, &values); err != nil && len(data) > 0 {
+		values = map[string]json.RawMessage{"mapRoles": data}
+	}
+	o := corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "aws-auth", Namespace: metav1.NamespaceSystem}, Data: map[string]string{}}
+	for key, value := range values {
+		text := string(value)
+		_ = json.Unmarshal(value, &text) // else it stays JSON
+		o.Data[key] = text
+	}
+	l.snap.AWSAuth = append(l.snap.AWSAuth, o)
+	if ref := (ObjectRef{Kind: "ConfigMap", Namespace: o.Namespace, Name: o.Name}); l.snap.Sources[ref] == (Source{}) {
+		l.snap.Sources[ref] = source
+	}
 }
 
 func (l *loader) loadItems(kind string, raw json.RawMessage, itemType metav1.TypeMeta, depth int, source Source) error {

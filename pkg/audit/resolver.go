@@ -51,6 +51,8 @@ type resolver struct {
 	highest  map[string]Severity         // cache of highestIn
 	byScope  map[string][]Subject        // the ServiceAccounts of a namespace, and all of them under clusterScope
 	warnings []string
+
+	access clusterAccess // see addClusterAccess: empty unless paths asked for it
 }
 
 // binding is a RoleBinding or ClusterRoleBinding with the rules of its role.
@@ -190,7 +192,7 @@ func (r *resolver) has(subject Subject) bool {
 
 // grants returns everything subject holds: directGrants and inheritedGrants, sorted together.
 func (r *resolver) grants(subject Subject) []grant {
-	all := append(r.directGrants(subject), r.inheritedGrants(subject)...)
+	all := slices.Concat(r.directGrants(subject), r.inheritedGrants(subject), r.access.grants[subject])
 	slices.SortFunc(all, compareGrants)
 	return all
 }

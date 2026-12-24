@@ -58,6 +58,7 @@ const (
 	KindGroup          = "Group"
 	KindIAMRole        = "IAMRole"
 	KindIAMPolicy      = "IAMPolicy"
+	KindIAMUser        = "IAMUser"
 )
 
 // Subject is an identity that holds permissions.
@@ -76,7 +77,8 @@ func (s Subject) String() string {
 var ErrSubjectNotFound = errors.New("subject not found")
 
 // ParseSubject parses a subject given on the command line: "ns/name", "sa:ns/name", "serviceaccount:ns/name"
-// or "system:serviceaccount:ns:name" for a ServiceAccount, "user:NAME" or "group:NAME" for the others.
+// or "system:serviceaccount:ns:name" for a ServiceAccount, "user:NAME" or "group:NAME" for the others in Kubernetes, and
+// "iamrole:NAME" or "iamuser:NAME" for a principal of AWS, which only Paths knows.
 // Kind prefixes are case-insensitive. A user name that denotes a ServiceAccount gives that ServiceAccount.
 func ParseSubject(s string) (Subject, error) {
 	if subject, ok := serviceAccountFromUsername(s); ok {
@@ -103,9 +105,17 @@ func ParseSubject(s string) (Subject, error) {
 		if name != "" {
 			return Subject{Kind: KindGroup, Name: name}, nil
 		}
+	case "iamrole":
+		if name != "" {
+			return Subject{Kind: KindIAMRole, Name: name}, nil
+		}
+	case "iamuser":
+		if name != "" {
+			return Subject{Kind: KindIAMUser, Name: name}, nil
+		}
 	}
 	return Subject{}, fmt.Errorf("invalid subject %q: want <namespace>/<name>, sa:<namespace>/<name>, serviceaccount:<namespace>/<name>, "+
-		"system:serviceaccount:<namespace>:<name>, user:<name> or group:<name>", s)
+		"system:serviceaccount:<namespace>:<name>, user:<name> or group:<name>, and for paths also iamrole:<name> or iamuser:<name>", s)
 }
 
 // serviceAccountFromUsername returns the ServiceAccount that the API server authenticates under username,

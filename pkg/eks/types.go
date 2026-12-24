@@ -80,6 +80,9 @@ type Inventory struct {
 	Associations []Association
 	Warnings     []string
 
+	Access         []ClusterAccess
+	AccessWarnings []string // about Access; they do not concern who reads only the policies
+
 	targets []associationTarget       // what Load found, for linkTargets
 	assumed map[*Role][]*Role         // the targets of associations by their role, where the files do not show what allows the step
 	tags    map[*Document]sessionTags // what the associations of a role, by its trust policy, say about its sessions

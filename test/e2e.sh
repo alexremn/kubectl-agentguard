@@ -67,6 +67,8 @@ check "suggest exits 0" 0 suggest.yaml suggest agents/ai-agent -f "$vulnerable"
 same "suggest prints the expected output" examples/expected/suggest.yaml suggest.yaml
 check "paths exits 0" 0 paths.txt paths agents/ai-agent -f "$vulnerable" --iam-dir examples/iam
 same "paths prints the expected output" examples/expected/paths.txt paths.txt
+check "paths from AWS exits 0" 0 paths-eks.txt paths --to cluster-admin -f examples/eks/aws-auth.yaml -f "$vulnerable" --iam-dir examples/eks
+same "paths from AWS prints the expected output" examples/expected/paths-eks.txt paths-eks.txt
 check "a change that adds a path exits 2" 2 paths-with.txt paths --to cluster-admin -f "$vulnerable" --with examples/change.yaml
 same "paths --with prints the expected output" examples/expected/paths-with.txt paths-with.txt
 check "a change that adds no path exits 0" 0 paths-same.txt paths -f "$vulnerable" --with "$vulnerable" --iam-dir examples/iam

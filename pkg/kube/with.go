@@ -28,7 +28,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	}
 	l.finish()
 	change := l.snap
-	if l.recognised == 0 && change.ForbidsHostAccess == nil {
+	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil {
 		return nil, nil, nothingFound(paths)
 	}
 	after = &Snapshot{
@@ -38,7 +38,11 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		RoleBindings:        replace(s.RoleBindings, change.RoleBindings),
 		ClusterRoleBindings: replace(s.ClusterRoleBindings, change.ClusterRoleBindings),
 		Workloads:           replaceBy(func(w *Workload) ObjectRef { return w.Ref }, s.Workloads, change.Workloads),
+		AWSAuth:             replace(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   merge(s.ForbidsHostAccess, change.ForbidsHostAccess),
+	}
+	if len(change.AWSAuth) > 0 && !s.Offline {
+		change.Warnings = append(change.Warnings, "the ConfigMap aws-auth of the cluster is not read, so all access in that of the change counts as new")
 	}
 	if !s.Offline {
 		forgetAggregated(after.ClusterRoles)
@@ -50,6 +54,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		RoleBindings:        slices.Concat(s.RoleBindings, change.RoleBindings),
 		ClusterRoleBindings: slices.Concat(s.ClusterRoleBindings, change.ClusterRoleBindings),
 		Workloads:           slices.Concat(s.Workloads, change.Workloads),
+		AWSAuth:             slices.Concat(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   maps.Clone(after.ForbidsHostAccess),
 	}
 	for namespace, forbids := range s.ForbidsHostAccess {

@@ -1,0 +1,22 @@
+cluster-admin: reached by 8 of 12 subjects
+  ServiceAccount/agents/gitops-bot, 1 step
+    1. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+  ServiceAccount/agents/ops-agent, 1 step
+    1. full-control -> cluster-admin: * on * (API group *) cluster-wide, through ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin
+  IAMRole/cleanup, 1 step
+    1. eks-access -> cluster-admin: group system:masters, through aws-auth
+  ServiceAccount/agents/ai-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/gitops-bot: create on pods/exec in namespace agents, through RoleBinding/agents/ag002-exec-into-pods to Role/agents/ag002-exec-into-pods (if a pod runs as it: the input has none)
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+  ServiceAccount/agents/cleanup, 2 steps
+    1. iam-role -> IAMRole/cleanup: Pod Identity association with IAM role cleanup
+    2. eks-access -> cluster-admin: group system:masters, through aws-auth
+  ServiceAccount/agents/debug-agent, 2 steps
+    1. exec-into -> ServiceAccount/agents/gitops-bot: patch, update on pods/dynamic in namespace agents, through RoleBinding/agents/ag001-inject-containers to Role/agents/ag001-inject-containers (if a pod runs as it: the input has none)
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+  ServiceAccount/agents/deploy-agent, 2 steps
+    1. run-as -> ServiceAccount/agents/gitops-bot: create, patch on deployments (API group apps) in namespace agents, through RoleBinding/agents/ag010-deploy-anything to Role/agents/ag010-deploy-anything
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
+  IAMRole/ci-deploy, 2 steps
+    1. run-as -> ServiceAccount/agents/gitops-bot: create, patch, update on replicationcontrollers in namespace agents, through AccessEntry/ci-deploy to AccessPolicy/AmazonEKSEditPolicy
+    2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything

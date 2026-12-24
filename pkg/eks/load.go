@@ -35,6 +35,8 @@ func Load(dir string) (*Inventory, error) {
 	inv.warnUnfollowed()
 	slices.Sort(inv.Warnings)
 	inv.Warnings = slices.Compact(inv.Warnings)
+	slices.Sort(inv.AccessWarnings)
+	inv.AccessWarnings = slices.Compact(inv.AccessWarnings)
 	return inv, nil
 }
 

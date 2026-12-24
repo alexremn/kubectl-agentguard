@@ -21,6 +21,7 @@ type pathFlags struct {
 	streams        genericiooptions.IOStreams
 	iamDir, output string
 	with           []string // manifests of a change; only paths has the flag
+	eksCluster     string   // only paths has the flag
 }
 
 func (p *pathFlags) add(cmd *cobra.Command) {
@@ -28,7 +29,10 @@ func (p *pathFlags) add(cmd *cobra.Command) {
 	addOutputFlag(cmd, &p.output, "table", "json", "yaml")
 }
 
-const withFlag = "with"
+const (
+	withFlag       = "with"
+	eksClusterFlag = "eks-cluster"
+)
 
 func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...string) error {
 	if slices.Contains(p.input.filenames, "-") && slices.Contains(p.with, "-") {
@@ -42,6 +46,13 @@ func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...
 	iam, err := loadIAM(cmd, p.iamDir)
 	if err != nil {
 		return err
+	}
+	if iam != nil {
+		if err := iam.SelectCluster(p.eksCluster); err != nil {
+			return fmt.Errorf("%w (--%s names one)", err, eksClusterFlag)
+		}
+	} else if p.eksCluster != "" {
+		return fmt.Errorf("--%s needs --%s", eksClusterFlag, iamDirFlag)
 	}
 	if len(p.with) > 0 {
 		return p.compare(cmd.Name(), snap, iam, opts)
@@ -104,6 +115,8 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 			"impersonation and RBAC, and with --iam-dir on through IAM roles to AWS. With a subject it shows what that one reaches, with --to\n" +
 			"who reaches a goal: cluster-admin, secrets, aws-admin (needs --iam-dir), or a subject. It informs: paths do not\n" +
 			"change the exit code.\n\n" +
+			"On EKS it also follows IAM roles and users into the cluster: by the access entries in --iam-dir, and by the ConfigMap\n" +
+			"aws-auth in -f or --iam-dir. iamrole:NAME and iamuser:NAME are one of them.\n\n" +
 			"With --with it shows which paths a change would add and remove, without applying it. Then the exit code is 2 if\n" +
 			"the change adds one, also if only for the pods of a workload.",
 		Example: "  kubectl agentguard paths agents/ai-agent\n" +
@@ -129,6 +142,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	p.add(cmd)
 	addIAMDirFlag(cmd, &p.iamDir)
 	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, or a subject (default: every goal)")
+	cmd.Flags().StringVar(&p.eksCluster, eksClusterFlag, "", "Name of the EKS cluster, if the access entries in --"+iamDirFlag+" are for several")
 	cmd.Flags().StringArrayVar(&p.with, withFlag, nil,
 		"Manifest file or directory of a change: show only the paths that it would add or remove (repeatable; - for stdin)")
 	return cmd

@@ -32,6 +32,9 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	if err != nil {
 		return nil, err
 	}
+	if err := all.addClusterAccess(both, iam); err != nil {
+		return nil, err
+	}
 	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
 	most, err := all.paths(both, iam, opts, nobody)
 	if err != nil {
@@ -40,6 +43,9 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	compared := func(snap *kube.Snapshot) (*resolver, *PathReport, error) {
 		r, err := newResolver(snap, iam)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := r.addClusterAccess(snap, iam); err != nil {
 			return nil, nil, err
 		}
 		r.addPeople(all.subjects)
@@ -68,6 +74,7 @@ type podWay struct {
 	subject  Subject // the ServiceAccount that it runs as
 	goal     string
 	isDirect bool // with their own token or IAM role, else over their node
+	isByRole bool // they have no token, only the IAM role
 }
 
 // podWays returns which workloads reach the goals of report. If from is not nil, only its own count.
@@ -85,10 +92,12 @@ func (r *resolver) podWays(report *PathReport, from *Subject) []podWay {
 			byDefault, direct := r.automountsByDefault(s), w.next[place{subject: s}]
 			for _, pod := range r.workloads[s] {
 				// EKS mounts the token for an IAM role whatever the pod says about that of the ServiceAccount.
-				isDirect := direct.length > 0 && (isMounting(pod, byDefault) || direct.step.kind == iamRoleStep)
+				hasToken := isMounting(pod, byDefault)
+				isByRole := !hasToken && r.throughPodRole(w, s, goal) != nil
+				isDirect := direct.length > 0 && (hasToken || direct.step.kind == iamRoleStep) || isByRole
 				// A token that it does not mount, also of its own ServiceAccount, can be in another pod on the node.
 				if isDirect || pod.HostAccess != "" && w.fromNode != nil {
-					out = append(out, podWay{pod, s, goal, isDirect})
+					out = append(out, podWay{pod, s, goal, isDirect, isByRole})
 				}
 			}
 		}
@@ -125,9 +134,12 @@ func (r *resolver) newPodPaths(report *PathReport, before map[podGoal]bool, adde
 		}
 		before[key] = true // the old and the new definition of a workload are both there
 		w, p := report.waysTo[way.goal], PodPath{way.pod.Ref, Path{From: way.subject, Goal: way.goal}}
-		if way.isDirect {
+		switch {
+		case way.isByRole:
+			p.Steps = r.throughPodRole(w, way.subject, way.goal)
+		case way.isDirect:
 			p.Steps = r.followFrom(w, place{subject: way.subject}, nil, way.goal)
-		} else {
+		default:
 			p.Steps = r.followOverNode(w, way.pod, way.goal)
 		}
 		if size += sizeOf(p.Steps); size > maxSize {

@@ -77,7 +77,7 @@ func sortedUnique(in []string) []string {
 }
 
 func subjectRank(kind string) int {
-	return slices.Index([]string{KindServiceAccount, KindUser, KindGroup, KindIAMRole, KindIAMPolicy}, kind)
+	return slices.Index([]string{KindServiceAccount, KindUser, KindGroup, KindIAMRole, KindIAMPolicy, KindIAMUser}, kind)
 }
 
 func compareSubjects(a, b Subject) int {

@@ -67,6 +67,11 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 	if err != nil {
 		return nil, err
 	}
+	if opts.Access == nil {
+		if err := r.addClusterAccess(snap, iam); err != nil {
+			return nil, err
+		}
+	}
 	return r.paths(snap, iam, opts, r.isBootstrapIdentity)
 }
 
@@ -122,7 +127,7 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 	if opts.Access == nil && (opts.Goal == "" || opts.Goal == GoalAWSAdmin) { // no other goal has to do with IAM
 		iamWarnings = r.iamWarnings(iam, r.byScope[clusterScope])
 	}
-	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings)
+	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings, r.access.warnings)
 	return report, nil
 }
 
@@ -169,6 +174,9 @@ type step struct {
 	over         *kube.Workload // the pod whose node the step leads over, if it is one that runs already
 	changesLabel bool           // the subject can change what Pod Security forbids in the namespace
 
+	note  string // when the step holds, for eks-access
+	trust string // of the IAM role that the step leads to, as eks.Role.TrustKind says it
+
 	shown *Evidence // set for an IAM role from the start, for a grant once a path needs it
 }
 
@@ -178,6 +186,7 @@ type reach struct {
 	into     map[string][]*step
 	onNodes  map[Subject]bool // see isOnNode, with the groups of their namespaces
 	warnings []string
+	roleSets map[Subject][]string // the other keys of IAM roles, see addRoleChains
 
 	isImpersonationAsked bool // the goal is a permission to impersonate
 }
@@ -198,6 +207,8 @@ func controlOf(scope string) string  { return "control of " + scope }
 // setsOf returns the keys under which the steps to s are.
 func setsOf(s Subject) []string {
 	switch s.Kind {
+	case KindIAMRole, KindIAMUser:
+		return []string{s.String()}
 	case KindServiceAccount:
 		return []string{s.String(), accountsOf(s.Namespace), accountsOf(clusterScope), accountsNamed(s.Name)}
 	case KindUser:
@@ -245,7 +256,7 @@ func goalKeys(goal string, access *Access) []string {
 }
 
 func (r *resolver) newReach(access *Access) *reach {
-	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}}
+	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}, roleSets: r.access.sets}
 	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef][]*kube.Workload{}}
 	for _, s := range r.byScope[clusterScope] {
 		pods.add(s.Namespace, r.workloads[s])
@@ -328,6 +339,7 @@ func (r *resolver) newReach(access *Access) *reach {
 			evidence := adminEvidence(&violations[0])
 			g.into[GoalAWSAdmin] = append(g.into[GoalAWSAdmin], &step{kind: iamRoleStep, from: s, shown: &evidence})
 		}
+		g.addAccessSteps(&r.access, s)
 		direct := slices.DeleteFunc(slices.Clone(grants), func(g grant) bool { return g.via != "" }) // a group has its own warning
 		if hits := scan(direct, constrainedImpersonationProbes); len(hits) > 0 {
 			g.warnings = append(g.warnings, fmt.Sprintf("%s holds a constrained impersonation permission (%s): paths do not follow it",
@@ -542,7 +554,7 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 		level := queue
 		queue = nil
 		for _, to := range level {
-			for _, key := range setsOf(to.subject) {
+			for _, key := range slices.Concat(setsOf(to.subject), g.roleSets[to.subject]) {
 				arrive(key, &to)
 			}
 			if g.onNodes[to.subject] {
@@ -594,9 +606,16 @@ func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) 
 				out.Note = joinNotes(r.nodeNote(n.step), r.execNote(n.to.subject, then))
 			case isOverNode: // the group of a ServiceAccount that is there
 				out.Note = r.nodeNote(n.step)
+			case n.step.kind == iamRoleStep:
+				out.Note = roleNote(&IAMEvidence{Trust: n.step.trust}, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")
+			case n.step.kind == assumeRoleStep:
+				out.Evidence.Summary = "sts:AssumeRole on IAM role " + n.to.subject.Name
 			case n.step.kind == "exec-into":
 				out.Note = r.execNote(n.to.subject, then)
 			}
+		}
+		if n.step.kind == eksAccessStep {
+			out.Note = n.step.note
 		}
 		if out.Evidence.IAM != nil {
 			out.Note = roleNote(out.Evidence.IAM, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")

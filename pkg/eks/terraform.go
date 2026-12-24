@@ -41,6 +41,7 @@ type terraform struct {
 	policies  map[string]*Document // nil when the policy is not resolvable
 	used      map[string]bool      // addresses of documents and policies that another block refers to
 	trusted   map[string]bool      // addresses of documents that are a trust policy
+	names     map[string]string    // of EKS clusters and IAM users, by address; "" when not statically known
 }
 
 func (s *scope) loadTerraform(files []string) error {
@@ -55,6 +56,7 @@ func (s *scope) loadTerraform(files []string) error {
 		policies:  map[string]*Document{},
 		used:      map[string]bool{},
 		trusted:   map[string]bool{},
+		names:     map[string]string{},
 	}
 	// In this order every block finds what it refers to.
 	for _, step := range []struct {
@@ -75,7 +77,11 @@ func (s *scope) loadTerraform(files []string) error {
 		{"aws_iam_user_policy_attachment", t.addOtherAttachment},
 		{"aws_iam_group_policy_attachment", t.addOtherAttachment},
 		{"aws_iam_policy_attachment", t.addOtherAttachment},
+		{"aws_eks_cluster", t.addNames},
 		{"aws_eks_pod_identity_association", t.addAssociation},
+		{"aws_iam_user", t.addNames},
+		{"aws_eks_access_entry", t.addAccessEntry},
+		{"aws_eks_access_policy_association", t.addAccessPolicy},
 	} {
 		for _, b := range blocks {
 			if b.kind == step.kind {
@@ -89,6 +95,9 @@ func (s *scope) loadTerraform(files []string) error {
 		}
 		if slices.Contains(unsupportedKinds, b.kind) {
 			t.warn(b, unsupported, b.kind)
+		}
+		if slices.Contains(awsAuthKinds, b.kind) {
+			t.warnAWSAuth(b)
 		}
 	}
 	t.addUnattached(blocks)
@@ -458,14 +467,14 @@ func (t *terraform) addAssociation(b terraformBlock) {
 	t.warnAll(b, b.redefinitions(lastValueUsed))
 	association := namedAssociation{
 		Association: Association{
-			ClusterName:    b.text("cluster_name"),
+			ClusterName:    t.clusterName(b),
 			Namespace:      b.text("namespace"),
 			ServiceAccount: b.text("service_account"),
 			Source:         b.source,
 		},
 		roleName: roleNameOf(partialText(b.expression("role_arn"))),
 		tags:     hasTags,
-		label:    fmt.Sprintf("%s:%d: %s", b.source.File, b.source.Line, b.address),
+		label:    t.label(b),
 	}
 	if role := t.roles[resourceReference(b.expression("role_arn"), "aws_iam_role")]; role != nil {
 		association.Role = role

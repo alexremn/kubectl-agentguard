@@ -21,6 +21,7 @@ type jsonFile struct {
 	ofPeople       bool            // the value being walked belongs to a user or a group
 	path           []string        // the way from the root to the value being walked: ".key", "[0]"
 	unknownTargets map[string]bool // the addresses of a plan's associations with a target_role_arn known only after apply
+	unknownData    map[string]bool // the addresses of a plan's resources of which data, or a part of it, is known only after apply
 	oldVersions    int             // versions of managed policies that are not in force
 }
 
@@ -66,7 +67,7 @@ func (s *scope) loadJSON(path string) error {
 	f := &jsonFile{scope: s, source: Source{File: name, Line: 1}, roles: map[string]*Role{}}
 	if plan, ok := root.(map[string]any); ok && plan["planned_values"] != nil {
 		// The rest of a plan repeats these resources as they were before the change.
-		f.unknownTargets = unknownTargetsOf(plan)
+		f.unknownTargets, f.unknownData = unknownsOf(plan)
 		f.within(".planned_values", func() { f.walk(plan["planned_values"], nil) })
 	} else {
 		f.walk(root, nil)
@@ -78,19 +79,20 @@ func (s *scope) loadJSON(path string) error {
 	return nil
 }
 
-// unknownTargetsOf reads what the values of a plan leave out.
-func unknownTargetsOf(plan map[string]any) map[string]bool {
-	unknown := map[string]bool{}
+// unknownsOf reads what the values of a plan leave out.
+func unknownsOf(plan map[string]any) (targets, data map[string]bool) {
+	targets, data = map[string]bool{}, map[string]bool{}
 	changes, _ := plan["resource_changes"].([]any)
 	for _, item := range changes {
 		resource, _ := item.(map[string]any)
 		change, _ := resource["change"].(map[string]any)
 		afterUnknown, _ := change["after_unknown"].(map[string]any)
-		if address, ok := resource["address"].(string); ok && afterUnknown["target_role_arn"] == true {
-			unknown[address] = true
-		}
+		address, _ := resource["address"].(string)
+		targets[address] = afterUnknown["target_role_arn"] == true
+		parts, _ := afterUnknown["data"].(map[string]any)
+		data[address] = afterUnknown["data"] == true || len(parts) > 0
 	}
-	return unknown
+	return targets, data
 }
 
 // walk looks for policy documents in v. role is the role of the nearest ancestor that names one, or nil.
@@ -105,6 +107,9 @@ func (f *jsonFile) walk(v any, role *Role) {
 			f.within("["+strconv.Itoa(i)+"]", func() { f.walk(item, role) })
 		}
 	case map[string]any:
+		if f.addClusterAccess(v) {
+			return
+		}
 		if v["IsDefaultVersion"] == false {
 			f.oldVersions++
 			return
@@ -232,7 +237,21 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 			target:   target,
 			label:    f.location() + ": " + address,
 		})
+	case "aws_eks_access_entry", "aws_eks_access_policy_association":
+		f.addAccessResource(resourceType, f.source.File+": "+address, values)
 	default:
+		if slices.Contains(awsAuthKinds, resourceType) {
+			if metadata, ok := values["metadata"].([]any); ok && len(metadata) == 1 {
+				if object, _ := metadata[0].(map[string]any); isAWSAuth(object["name"], object["namespace"]) {
+					if f.unknownData[address] {
+						f.inv.accessWarnf("%s: %s: %s", f.source.File, address, unknownAWSAuth)
+					}
+					data, _ := values["data"].(map[string]any)
+					f.addAWSAuth(data)
+				}
+			}
+			return false
+		}
 		if slices.Contains(unsupportedKinds, resourceType) {
 			f.inv.warnf("%s: %s: "+unsupported, f.source.File, address, resourceType)
 		}
