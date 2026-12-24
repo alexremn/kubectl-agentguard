@@ -2,7 +2,9 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.8.0 - 2026-12-24
+
+Update if `audit -f` or the Action is a gate for you: before this version, a manifest could hide a grant from it, see "Fixed". An audit that passed can fail now, because it sees such grants.
 
 ### Added
 
