@@ -230,3 +230,81 @@ items:
 		}
 	}
 }
+
+func TestComparePaths_ReportsPodsThatReachAGoalOnlyNow(t *testing.T) {
+	const base = `
+apiVersion: v1
+kind: List
+items:
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: strong, namespace: shop}}
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: weak, namespace: shop}}
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: shy, namespace: shop}, automountServiceAccountToken: false}
+- {apiVersion: v1, kind: ServiceAccount, metadata: {name: host, namespace: shop}}
+- {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: strong}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}, subjects: [{kind: ServiceAccount, name: strong, namespace: shop}, {kind: ServiceAccount, name: shy, namespace: shop}]}
+- {apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: shop}, spec: {template: {spec: {serviceAccountName: strong}}}}
+- {apiVersion: apps/v1, kind: Deployment, metadata: {name: other, namespace: shop}, spec: {template: {spec: {serviceAccountName: weak}}}}
+- {apiVersion: apps/v1, kind: Deployment, metadata: {name: silent, namespace: shop}, spec: {template: {spec: {serviceAccountName: shy}}}}
+- {apiVersion: apps/v1, kind: DaemonSet, metadata: {name: agent, namespace: shop}, spec: {template: {spec: {serviceAccountName: host, containers: [{name: c, securityContext: {privileged: true}}]}}}}
+`
+	workload := func(kind, name, spec string) string {
+		return "\n---\n{apiVersion: apps/v1, kind: " + kind + ", metadata: {name: " + name + ", namespace: shop}, spec: {template: {spec: {" + spec + "}}}}"
+	}
+	const (
+		strong     = "serviceAccountName: strong"
+		noToken    = ", automountServiceAccountToken: false"
+		privileged = ", containers: [{name: c, securityContext: {privileged: true}}]"
+		grantWeak  = "\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: weak}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}, subjects: [{kind: ServiceAccount, name: weak, namespace: shop}]}"
+	)
+	for _, tt := range []struct {
+		name, change string
+		from         string
+		want         []string
+	}{
+		{"a new workload", workload("DaemonSet", "x", strong), "", []string{"DaemonSet/shop/x as strong: full-control"}},
+		{"two of them", workload("DaemonSet", "x", strong) + workload("StatefulSet", "z", strong), "", []string{"DaemonSet/shop/x as strong: full-control", "StatefulSet/shop/z as strong: full-control"}},
+		{"one that runs as somebody else now", workload("Deployment", "other", strong), "", []string{"Deployment/shop/other as strong: full-control"}},
+		{"a new version of one that is there", workload("Deployment", "web", strong+", containers: [{name: c, image: new}]"), "", nil},
+		{"one without a path", workload("DaemonSet", "x", "serviceAccountName: weak"), "", nil},
+		{"one without a token", workload("DaemonSet", "x", strong+noToken), "", nil},
+		{"one that gets a token now", workload("Deployment", "silent", "serviceAccountName: shy, automountServiceAccountToken: true"), "", []string{"Deployment/shop/silent as shy: full-control"}},
+		{"one that gets a token by a change of its account", "{apiVersion: v1, kind: ServiceAccount, metadata: {name: shy, namespace: shop}}", "", []string{"Deployment/shop/silent as shy: full-control"}},
+		{"one that gets a token by both", workload("Deployment", "silent", "serviceAccountName: shy, containers: [{name: c, image: new}]") + "\n---\n{apiVersion: v1, kind: ServiceAccount, metadata: {name: shy, namespace: shop}}", "", []string{"Deployment/shop/silent as shy: full-control"}},
+		{"one without a token that takes it from its node", workload("DaemonSet", "x", strong+noToken+privileged), "", []string{"DaemonSet/shop/x as strong: privileged-pod full-control"}},
+		{"one that is privileged like others of its account", workload("DaemonSet", "x", "serviceAccountName: host"+privileged), "", []string{"DaemonSet/shop/x as host: privileged-pod full-control"}},
+		{"one that is not, while only the others get there", workload("DaemonSet", "x", "serviceAccountName: host"), "", nil},
+		{"asked about its account", workload("DaemonSet", "x", strong), "strong", []string{"DaemonSet/shop/x as strong: full-control"}},
+		{"asked about the account of one that got there as another one", workload("Deployment", "web", "serviceAccountName: shy, automountServiceAccountToken: true"), "shy", nil},
+		{"asked about somebody else", workload("DaemonSet", "x", strong), "weak", nil},
+		{"one whose account gets the path now, which is an added one", workload("DaemonSet", "x", "serviceAccountName: weak") + grantWeak, "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before, err := kube.LoadFiles([]string{"-"}, strings.NewReader(base), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, both, err := before.With([]string{"-"}, strings.NewReader(tt.change), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := PathOptions{Goal: GoalClusterAdmin}
+			if tt.from != "" {
+				opts.From = &Subject{Kind: KindServiceAccount, Namespace: "shop", Name: tt.from}
+			}
+			c, err := ComparePaths(before, after, both, nil, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, p := range c.AddedForPods {
+				kinds := make([]string, 0, len(p.Steps))
+				for i := range p.Steps {
+					kinds = append(kinds, p.Steps[i].Kind)
+				}
+				got = append(got, p.Workload.String()+" as "+p.From.Name+": "+strings.Join(kinds, " "))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("added for pods = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

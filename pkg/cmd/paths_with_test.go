@@ -18,6 +18,8 @@ func writeTemp(t *testing.T, content string) string {
 	return path
 }
 
+const noneAdded = "added: none, which is not proof of safety: the steps do not cover every permission\n"
+
 // harmlessDeploy takes away what the role of deployer allows.
 const harmlessDeploy = `
 apiVersion: rbac.authorization.k8s.io/v1
@@ -33,21 +35,20 @@ func TestPathsWith_PrintsWhatTheChangeAddsAndRemoves(t *testing.T) {
     1. run-as -> ServiceAccount/ops/admin: patch on deployments (API group apps) in namespace ops, through RoleBinding/ops/deploy to Role/ops/deploy
     2. full-control -> cluster-admin: * on * (API group *) cluster-wide, through ClusterRoleBinding/admin to ClusterRole/cluster-admin
 `
-		noneAdded = "added: none, which is not proof of safety: the steps do not cover every permission\n"
 	)
 	riskyRole := strings.Replace(harmlessDeploy, "verbs: [get]", "verbs: [patch]", 1)
 	base, risky := writeTemp(t, strings.Replace(deployer, "verbs: [patch]", "verbs: [get]", 1)), writeTemp(t, deployer)
 
 	r := run(t, riskyRole, "paths", "--to", "cluster-admin", "-f", base, "--with", "-")
-	if r.code() != 2 || r.stdout != added+"removed: none\n" {
+	if r.code() != 2 || r.stdout != added+"removed: none\nadded for pods: none\n" {
 		t.Errorf("a risky change: exit code %d, stdout = %s", r.code(), r.stdout)
 	}
 	r = run(t, "", "paths", "--to", "cluster-admin", "-f", risky, "--with", writeTemp(t, harmlessDeploy))
-	if want := noneAdded + strings.Replace(added, "added", "removed", 1); r.code() != 0 || r.stdout != want {
+	if want := noneAdded + strings.Replace(added, "added", "removed", 1) + "added for pods: none\n"; r.code() != 0 || r.stdout != want {
 		t.Errorf("a change that helps: exit code %d, stdout = %s, want %s", r.code(), r.stdout, want)
 	}
 	r = run(t, "", "paths", "--to", "cluster-admin", "-f", risky, "--with", risky)
-	if r.code() != 0 || r.stdout != noneAdded+"removed: none\n" {
+	if r.code() != 0 || r.stdout != noneAdded+"removed: none\nadded for pods: none\n" {
 		t.Errorf("no change: exit code %d, stdout = %s", r.code(), r.stdout)
 	}
 
@@ -89,6 +90,42 @@ func TestPathsWith_PutsTheChangeIntoTheNamespaceOfTheFlag(t *testing.T) {
 	for namespace, want := range map[string]int{"ops": 2, "other": 0} {
 		if r := run(t, change, "paths", "--to", "cluster-admin", "-f", base, "--with", "-", "-n", namespace); r.code() != want {
 			t.Errorf("-n %s: exit code %d (%v), want %d", namespace, r.code(), r.err, want)
+		}
+	}
+}
+
+func TestPathsWith_ANewPodOfSomebodyWithAPathFailsTheGate(t *testing.T) {
+	const (
+		pod  = "{apiVersion: v1, kind: Pod, metadata: {name: new, namespace: ops}, spec: {serviceAccountName: admin}}"
+		want = noneAdded + `removed: none
+added for pods: 1 path
+  cluster-admin: Pod/ops/new as ServiceAccount/ops/admin, 1 step
+    1. full-control -> cluster-admin: * on * (API group *) cluster-wide, through ClusterRoleBinding/admin to ClusterRole/cluster-admin
+`
+	)
+	base := writeTemp(t, deployer)
+	if r := run(t, pod, "paths", "--to", "cluster-admin", "-f", base, "--with", "-"); r.code() != 2 || r.stdout != want {
+		t.Errorf("exit code %d, stdout = %s, want %s", r.code(), r.stdout, want)
+	}
+	r := run(t, pod, "paths", "--to", "cluster-admin", "-f", base, "--with", "-", "-o", "json")
+	out := decode[audit.PathChanges](t, r.stdout)
+	if r.code() != 2 || len(out.AddedForPods) != 1 || out.AddedForPods[0].Workload.Name != "new" || out.AddedForPods[0].From.Name != "admin" || len(out.AddedForPods[0].Steps) != 1 {
+		t.Errorf("exit code %d, output = %s", r.code(), r.stdout)
+	}
+	r = run(t, pod, "paths", "--to", "cluster-admin", "-f", writeTemp(t, deployer+"---\n"+pod), "--with", "-", "-o", "json")
+	if r.code() != 0 || !strings.Contains(r.stdout, `"addedForPods": []`) {
+		t.Errorf("the same pod again: exit code %d, stdout = %s", r.code(), r.stdout)
+	}
+}
+
+// EKS mounts the token for the IAM role also when the pod does not want that of the ServiceAccount.
+func TestPathsWith_ANewPodWithoutATokenStillHasTheIAMRole(t *testing.T) {
+	const pod = "{apiVersion: v1, kind: Pod, metadata: {name: new, namespace: agents}, spec: {automountServiceAccountToken: false, serviceAccountName: ACCOUNT}}"
+	for account, want := range map[string]int{"ag009-aws-admin-agent": 2, "ops-agent": 0} {
+		r := run(t, strings.Replace(pod, "ACCOUNT", account, 1), "paths", "--to", "aws-admin",
+			"-f", "../../examples/vulnerable-agent.yaml", "--iam-dir", "../../examples/iam", "--with", "-")
+		if r.code() != want || strings.Contains(r.stdout, "aws-admin: Pod/agents/new as ServiceAccount/agents/"+account) != (want == 2) {
+			t.Errorf("%s: exit code %d, want %d, stdout = %s", account, r.code(), want, r.stdout)
 		}
 	}
 }

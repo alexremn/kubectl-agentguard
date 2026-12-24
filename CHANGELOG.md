@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- `paths --with` also shows pods that reach a goal only with the change, although their ServiceAccount did before: under `added for pods` in the table and `addedForPods` in JSON and YAML. The exit code is 2 for them too, so a change that passed can fail: one with a new workload that runs as a ServiceAccount with a path. A new version of a workload that reached the goal already still passes.
+
+### Fixed
+
+- A projected token counts as one for the API server also with the audience that kubeadm, k3s and RKE2 use, such as `https://kubernetes.default.svc.cluster.local`. Before, a pod that turned automounting off and projected such a token was taken for one without a token, by AG008 too.
+
 ## 0.8.0 - 2026-12-24
 
 Update if `audit -f` or the Action is a gate for you: before this version, a manifest could hide a grant from it, see "Fixed". An audit that passed can fail now, because it sees such grants.

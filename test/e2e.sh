@@ -71,6 +71,7 @@ check "a change that adds a path exits 2" 2 paths-with.txt paths --to cluster-ad
 same "paths --with prints the expected output" examples/expected/paths-with.txt paths-with.txt
 check "a change that adds no path exits 0" 0 paths-same.txt paths -f "$vulnerable" --with "$vulnerable" --iam-dir examples/iam
 has "and removes none" paths-same.txt "removed: none"
+has "and adds none for pods" paths-same.txt "added for pods: none"
 check "who-can exits 0" 0 who-can.txt who-can delete pvc -n agents -f "$vulnerable"
 same "who-can prints the expected output" examples/expected/who-can.txt who-can.txt
 check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"

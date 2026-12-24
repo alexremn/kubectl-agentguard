@@ -88,7 +88,7 @@ func (p *pathFlags) compare(command string, before *kube.Snapshot, iam *eks.Inve
 	if err != nil {
 		return err
 	}
-	if len(changes.Added) > 0 {
+	if len(changes.Added)+len(changes.AddedForPods) > 0 {
 		return &ExitError{Code: 2}
 	}
 	return nil
@@ -105,7 +105,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 			"who reaches a goal: cluster-admin, secrets, aws-admin (needs --iam-dir), or a subject. It informs: paths do not\n" +
 			"change the exit code.\n\n" +
 			"With --with it shows which paths a change would add and remove, without applying it. Then the exit code is 2 if\n" +
-			"the change adds one.",
+			"the change adds one, also if only for the pods of a workload.",
 		Example: "  kubectl agentguard paths agents/ai-agent\n" +
 			"  kubectl agentguard paths --to cluster-admin\n" +
 			"  kubectl agentguard paths agents/ai-agent --to aws-admin -f manifests/ --iam-dir terraform/\n" +

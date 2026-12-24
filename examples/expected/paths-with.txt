@@ -3,3 +3,4 @@ added: 1 path
     1. run-as -> ServiceAccount/agents/gitops-bot: create on jobs (API group batch) in namespace agents, through RoleBinding/agents/cleanup-jobs to Role/agents/cleanup-jobs
     2. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
 removed: none
+added for pods: none

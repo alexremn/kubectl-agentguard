@@ -42,11 +42,22 @@ func (r *resolver) mountingWorkloads(subject Subject) []kube.ObjectRef {
 	byDefault := r.automountsByDefault(subject)
 	var refs []kube.ObjectRef
 	for _, w := range r.workloads[subject] {
-		if w.ProjectsToken || w.Automount == nil && byDefault || w.Automount != nil && *w.Automount {
+		if isMounting(w, byDefault) {
 			refs = append(refs, w.Ref)
 		}
 	}
 	return sortedRefs(refs)
+}
+
+// isMounted reports whether a workload gets subject's token.
+func (r *resolver) isMounted(subject Subject) bool {
+	byDefault := r.automountsByDefault(subject)
+	return slices.ContainsFunc(r.workloads[subject], func(w *kube.Workload) bool { return isMounting(w, byDefault) })
+}
+
+// isMounting reports whether the pods of w get the token of their ServiceAccount, which mounts it byDefault or not.
+func isMounting(w *kube.Workload, byDefault bool) bool {
+	return w.ProjectsToken || w.Automount == nil && byDefault || w.Automount != nil && *w.Automount
 }
 
 // automountsByDefault reports what the ServiceAccount says about pods that leave the choice to it. When the files define

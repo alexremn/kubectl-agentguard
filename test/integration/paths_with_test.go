@@ -107,8 +107,30 @@ func TestPathsWith_TheObjectsOfTheClusterAgainAreNoChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := runAs(t, listers, "paths", "--with", writeManifest(t, string(all)), "-o", "json")
-	if c := decode[audit.PathChanges](t, r); r.code != 0 || len(c.Added)+len(c.Removed) != 0 {
-		t.Errorf("exit code %d, added = %q, removed = %q", r.code, senders(c.Added), senders(c.Removed))
+	if c := decode[audit.PathChanges](t, r); r.code != 0 || len(c.Added)+len(c.Removed)+len(c.AddedForPods) != 0 {
+		t.Errorf("exit code %d, added = %q, removed = %q, for pods = %+v", r.code, senders(c.Added), senders(c.Removed), c.AddedForPods)
+	}
+}
+
+func TestPathsWith_ANewPodGetsThePathOfItsAccountAndAnUpdatedOneHadIt(t *testing.T) {
+	const pod = `
+apiVersion: v1
+kind: Pod
+metadata: {name: NAME, namespace: what-if-pods}
+spec: {serviceAccountName: strong, containers: [{name: c, image: IMAGE}]}
+`
+	manifest := func(name, image string) string {
+		return strings.NewReplacer("NAME", name, "IMAGE", image).Replace(pod)
+	}
+	// The API server of the test never finishes deleting a namespace, so each test has its own.
+	createForThisTest(t, strings.ReplaceAll(beforeTheChange, "what-if", "what-if-pods"))
+	createForThisTest(t, manifest("old", "one"))
+	for name, want := range map[string]int{"old": 0, "new": 2} {
+		r := runAs(t, listers, "paths", "--to", "cluster-admin", "--with", writeManifest(t, manifest(name, "two")), "-o", "json")
+		c := decode[audit.PathChanges](t, r)
+		if r.code != want || len(c.Added) != 0 || len(c.AddedForPods) != want/2 || want > 0 && c.AddedForPods[0].Workload.Name != name {
+			t.Errorf("%s: exit code %d, want %d; added = %+v, for pods = %+v", name, r.code, want, c.Added, c.AddedForPods)
+		}
 	}
 }
 

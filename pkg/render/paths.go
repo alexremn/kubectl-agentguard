@@ -40,25 +40,35 @@ func PathChangesYAML(w io.Writer, command string, c *audit.PathChanges) error {
 	return writeYAML(w, pathChangesEnvelope{SchemaVersion, command, *c})
 }
 
-// PathChangesTable writes the added and the removed paths, one step per line. It does not write the warnings.
+// PathChangesTable writes the added and the removed paths and those added for pods, one step per line. It does not write the warnings.
 func PathChangesTable(w io.Writer, c *audit.PathChanges) error {
 	var b strings.Builder
-	write := func(title, none string, paths []audit.Path) {
-		if len(paths) == 0 {
-			b.WriteString(title + ": " + none + "\n")
-			return
+	title := func(name, none string, paths int) {
+		if paths > 0 {
+			none = count(paths, "path")
 		}
-		b.WriteString(title + ": " + count(len(paths), "path") + "\n")
-		for i := range paths {
-			lines := pathLines(&paths[i])
-			lines[0] = paths[i].Goal + ": " + lines[0]
-			for _, line := range lines {
-				b.WriteString(sectionIndent + Sanitize(line) + "\n")
-			}
+		b.WriteString(name + ": " + none + "\n")
+	}
+	write := func(p *audit.Path, prefix string) {
+		lines := pathLines(p)
+		lines[0] = p.Goal + ": " + prefix + lines[0]
+		for _, line := range lines {
+			b.WriteString(sectionIndent + Sanitize(line) + "\n")
 		}
 	}
-	write("added", "none, which is not proof of safety: the steps do not cover every permission", c.Added)
-	write("removed", "none", c.Removed)
+	title("added", "none, which is not proof of safety: the steps do not cover every permission", len(c.Added))
+	for i := range c.Added {
+		write(&c.Added[i], "")
+	}
+	title("removed", "none", len(c.Removed))
+	for i := range c.Removed {
+		write(&c.Removed[i], "")
+	}
+	title("added for pods", "none", len(c.AddedForPods))
+	for i := range c.AddedForPods {
+		p := &c.AddedForPods[i]
+		write(&p.Path, p.Workload.String()+" as ")
+	}
 	return flush(w, &b)
 }
 

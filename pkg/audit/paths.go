@@ -56,6 +56,8 @@ type PathReport struct {
 	Subjects int      `json:"subjects"`
 	Skipped  int      `json:"skipped"` // Kubernetes' own identities
 	Warnings []string `json:"warnings"`
+
+	waysTo map[string]*ways // by goal
 }
 
 // Paths returns how subjects get to more power over any number of steps. iam may be nil. The error wraps
@@ -70,7 +72,7 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 
 // paths is Paths without the subjects that isLeftOut picks, unless opts.From names one.
 func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions, isLeftOut func(Subject) bool) (*PathReport, error) {
-	report := &PathReport{Goals: []string{GoalClusterAdmin, GoalSecrets}, Paths: []Path{}}
+	report := &PathReport{Goals: []string{GoalClusterAdmin, GoalSecrets}, Paths: []Path{}, waysTo: map[string]*ways{}}
 	if iam != nil {
 		report.Goals = append(report.Goals, GoalAWSAdmin)
 	}
@@ -102,16 +104,15 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 	size := 0
 	for _, goal := range report.Goals {
 		next := g.backwardsFrom(goalKeys(goal, opts.Access), target)
+		report.waysTo[goal] = next
 		paths := make([]Path, 0, len(sources))
 		for _, s := range sources {
 			if steps := r.follow(next, s, goal); len(steps) > 0 {
 				paths = append(paths, Path{From: s, Goal: goal, Steps: steps})
-				for i := range steps {
-					size += 1 + len(steps[i].Evidence.ResourceNames)
-				}
+				size += sizeOf(steps)
 			}
 			if size > maxSize {
-				return nil, fmt.Errorf("the paths have more than %d steps and resource names: name a subject", maxSize)
+				return nil, errTooManySteps
 			}
 		}
 		slices.SortStableFunc(paths, func(a, b Path) int { return cmp.Compare(len(a.Steps), len(b.Steps)) })
@@ -123,6 +124,16 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 	}
 	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings)
 	return report, nil
+}
+
+var errTooManySteps = fmt.Errorf("the paths have more than %d steps and resource names: name a subject", maxSize)
+
+func sizeOf(steps []PathStep) int {
+	size := len(steps)
+	for i := range steps {
+		size += len(steps[i].Evidence.ResourceNames)
+	}
+	return size
 }
 
 // goalSubject returns the subject that goal names, or nil for one of the constant goals.
@@ -552,14 +563,23 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 
 // follow writes down the way from s to the goal, or nothing when there is none.
 func (r *resolver) follow(w *ways, s Subject, goal string) []PathStep {
-	var steps []PathStep
 	at := place{subject: s}
 	if own := r.hostPodOf(s); own != nil && w.fromNode != nil && w.fromNode.subject != s {
 		if direct := w.next[at].length; direct == 0 || direct > 1+w.next[*w.fromNode].length {
-			steps = append(steps, r.throughOwnPod(own, w.fromNode.subject, w.next[*w.fromNode].step))
-			at = *w.fromNode
+			return r.followOverNode(w, own, goal)
 		}
 	}
+	return r.followFrom(w, at, nil, goal)
+}
+
+// followOverNode writes down the way from the node of a privileged pod to the goal. w.fromNode must be there.
+func (r *resolver) followOverNode(w *ways, pod *kube.Workload, goal string) []PathStep {
+	first := r.throughOwnPod(pod, w.fromNode.subject, w.next[*w.fromNode].step)
+	return r.followFrom(w, *w.fromNode, []PathStep{first}, goal)
+}
+
+// followFrom adds the way from at to the goal to steps.
+func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) []PathStep {
 	for {
 		n, known := w.next[at]
 		if !known {
@@ -597,7 +617,7 @@ func (r *resolver) execNote(s Subject, then *step) string {
 		return "if a pod runs as a member"
 	case len(r.workloads[s]) == 0:
 		return "if a pod runs as it: the input has none"
-	case len(r.mountingWorkloads(s)) == 0 && (then == nil || then.kind != iamRoleStep):
+	case !r.isMounted(s) && (then == nil || then.kind != iamRoleStep):
 		return "if a pod has its token: none in the input mounts it"
 	default:
 		return ""
