@@ -26,6 +26,11 @@ func TestNewWorkload_AProjectedTokenCountsAsMounted(t *testing.T) {
 		{"for the API server", "token", "", true},
 		{"for another audience, such as AWS STS", "token", "sts.amazonaws.com", false},
 		{"for the API server by its usual audience", "token", "https://kubernetes.default.svc", true},
+		{"for that of kubeadm", "token", "https://kubernetes.default.svc.cluster.local", true},
+		{"for that of kubeadm with another cluster domain", "token", "https://kubernetes.default.svc.corp.example", true},
+		{"for that of k3s", "token", "k3s", true},
+		{"for that of RKE2", "token", "rke2", true},
+		{"for another server with a similar name", "token", "https://kubernetes.default.svcs.example", false},
 		{"under the name that the API server gives to its own volume, which a pod that says no never gets", "kube-api-access-x2x4z", "", true},
 	}
 	for _, tt := range tests {

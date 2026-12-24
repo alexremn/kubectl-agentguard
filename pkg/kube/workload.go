@@ -52,8 +52,14 @@ func podTemplate(obj metav1.Object) (string, corev1.PodTemplateSpec) {
 	panic(fmt.Sprintf("kube: %T is not a workload", obj)) // unreachable: both loaders only build the kinds above
 }
 
-// defaultAudience is the audience of the API server unless it is configured otherwise.
+// defaultAudience is the usual audience of the API server. kubeadm and k3s add the domain of the cluster to it.
 const defaultAudience = "https://kubernetes.default.svc"
+
+// isForAPIServer reports whether the API server accepts a token for the audience, unless it is configured with one of its
+// own. k3s and RKE2 also go by their names.
+func isForAPIServer(audience string) bool {
+	return slices.Contains([]string{"", defaultAudience, "k3s", "rke2"}, audience) || strings.HasPrefix(audience, defaultAudience+".")
+}
 
 // mountsToken is the pod's own choice about its ServiceAccount token, nil when it makes none. A token volume counts as
 // yes, unless it looks like the one that the API server adds by itself to live pods that make no choice: such a pod must
@@ -75,7 +81,7 @@ func mountsToken(spec *corev1.PodSpec) *bool {
 func hasToken(v *corev1.Volume) bool {
 	return v.Projected != nil && slices.ContainsFunc(v.Projected.Sources, func(p corev1.VolumeProjection) bool {
 		token := p.ServiceAccountToken
-		return token != nil && (token.Audience == "" || token.Audience == defaultAudience)
+		return token != nil && isForAPIServer(token.Audience)
 	})
 }
 
