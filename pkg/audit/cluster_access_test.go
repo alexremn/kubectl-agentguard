@@ -112,6 +112,18 @@ func TestPaths_FollowsIAMRolesIntoTheCluster(t *testing.T) {
 		{"a username that has a binding", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: ann}\n"), "", []string{"IAMRole/ci: eks-access User/ann, full-control cluster-admin"}},
 		{"a username that whoever signs in chooses", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: '{{SessionName}}'}\n"), "", []string{"IAMRole/ci: eks-access User/ann, full-control cluster-admin"}},
 		{"a username of which another part is fixed", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: 'ci:{{SessionName}}'}\n"), "", nil},
+		{"a group that whoever signs in chooses", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', groups: ['{{SessionName}}']}\n"), "", []string{"IAMRole/ci: eks-access Group/ops, full-control cluster-admin"}},
+		{"a group that can become system:masters", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', groups: ['system:{{SessionNameRaw}}']}\n"), "", []string{"IAMRole/ci: eks-access cluster-admin"}},
+		{"a username with the account", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: 'ann-{{AccountID}}'}\n") +
+			"\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: acc}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}, subjects: [{kind: User, name: ann-111122223333}]}" +
+			"\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: acc2}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}, subjects: [{kind: User, name: ann-111122223333}]}", "",
+			[]string{"IAMRole/ci: eks-access User/ann-111122223333, full-control cluster-admin", "User/ann-111122223333: full-control cluster-admin"}},
+		{"a username with the account, next to one of another account", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: 'ann-{{AccountID}}'}\n") +
+			"\n---\n{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: acc}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}, subjects: [{kind: User, name: ann-999999999999}]}", "",
+			[]string{"User/ann-999999999999: full-control cluster-admin"}},
+		{"a username with an ID that AWS sets", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', username: 'a{{AccessKeyID}}'}\n"), "", []string{"IAMRole/ci: eks-access User/ann, full-control cluster-admin"}},
+		{"roles of two accounts with the same name", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/elsewhere', groups: [none]}\n    - {rolearn: 'arn:aws:iam::999999999999:role/elsewhere', groups: [ops]}\n"), "",
+			[]string{"IAMRole/999999999999:elsewhere: eks-access Group/ops, full-control cluster-admin"}},
 		{"aws-auth without its namespace", strings.Replace(awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', groups: [ops]}\n"), ", namespace: kube-system", "", 1), "", []string{"IAMRole/ci: eks-access Group/ops, full-control cluster-admin"}},
 		{"aws-auth with a list where a text belongs", strings.Replace(awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/ci', groups: [ops]}\n"), "mapRoles: |", "mapRoles:", 1), "", []string{"IAMRole/ci: eks-access Group/ops, full-control cluster-admin"}},
 		{"a role in capital letters, which AWS does not tell apart", awsAuth("    - {rolearn: 'arn:aws:iam::111122223333:role/BOT', groups: ['system:masters']}\n"), "", []string{
@@ -380,5 +392,49 @@ resource "aws_eks_access_policy_association" "all" {
 	}
 	if _, err := ComparePaths(snap, snap, snap, iam, PathOptions{Goal: GoalClusterAdmin}); err == nil {
 		t.Error("ComparePaths() error = nil")
+	}
+}
+
+// Whoever writes a change can name a role of another account like one that has access already.
+func TestComparePaths_SeesARoleOfAnotherAccount(t *testing.T) {
+	line := func(account, role string) string {
+		return "    - {rolearn: 'arn:aws:iam::" + account + ":role/" + role + "', groups: ['system:masters']}\n"
+	}
+	const own, other = "111122223333", "999999999999"
+	reference := `
+resource "aws_eks_access_policy_association" "bot" {
+  cluster_name  = "prod"
+  principal_arn = aws_iam_role.bot.arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+  access_scope { type = "cluster" }
+}
+`
+	for _, tt := range []struct {
+		name, before, change, terraform string
+		want                            []string
+	}{
+		{"next to that of the own account", line(own, "ci"), line(own, "ci") + line(other, "ci"), "", []string{"IAMRole/999999999999:ci: eks-access cluster-admin"}},
+		{"instead of it", line(own, "ci"), line(other, "ci"), "", []string{"IAMRole/999999999999:ci: eks-access cluster-admin"}},
+		{"next to an access entry by reference", "    []\n", line(other, "bot"), accessTerraform + reference, []string{"IAMRole/999999999999:bot: eks-access cluster-admin"}},
+		{"next to a role that leads to one with access", "    []\n", line(other, "bot"), accessTerraform + association("deploy", "AmazonEKSClusterAdminPolicy", `type = "cluster"`),
+			[]string{"IAMRole/999999999999:bot: eks-access cluster-admin"}},
+		{"a role of Terraform gets in for the first time", "    []\n", line(own, "bot"), accessTerraform,
+			[]string{"IAMRole/111122223333:bot: eks-access cluster-admin", "IAMRole/bot: eks-access cluster-admin", "ServiceAccount/agents/bot: iam-role IAMRole/bot, eks-access cluster-admin"}},
+		{"the same account", line(own, "ci"), line(own, "CI"), "", []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before, iam := loadAccess(t, accessManifest+awsAuth(tt.before), tt.terraform)
+			after, both, err := before.With([]string{"-"}, strings.NewReader(awsAuth(tt.change)), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := ComparePaths(before, after, both, iam, PathOptions{Goal: GoalClusterAdmin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := wayTexts(c.Added); !slices.Equal(got, tt.want) {
+				t.Errorf("added = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

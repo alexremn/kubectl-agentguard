@@ -186,8 +186,11 @@ func TestAWSAuth_WarnsAboutWhatItCannotFollow(t *testing.T) {
 		{"the root user of an account", map[string]string{"mapUsers": "- {userarn: 'arn:aws:iam::111122223333:root', groups: [ops]}"}, []string{"user/root ops"}, ""},
 		{"not YAML", map[string]string{"mapRoles": "a: ["}, []string{}, "mapRoles"},
 		{"no ARN of a role", map[string]string{"mapRoles": "- {rolearn: nonsense, groups: [ops]}"}, []string{}, "nonsense"},
-		{"a group that the caller can choose", map[string]string{"mapRoles": "- {rolearn: 'arn:aws:iam::1:role/a', groups: ['{{SessionName}}', ops]}"},
-			[]string{"role/a ops"}, "{{SessionName}}"},
+		{"a group with a variable", map[string]string{"mapRoles": "- {rolearn: 'arn:aws:iam::1:role/a', groups: ['{{SessionName}}', ops]}"}, []string{"role/a {{SessionName}},ops"}, ""},
+		{"ARNs in other letters", map[string]string{"mapRoles": "- {rolearn: 'ARN:aws:IAM::1:Role/a', groups: [ops]}", "mapUsers": "- {userarn: 'arn:aws:iam::1:USER/ann', groups: [ops]}"},
+			[]string{"role/a ops", "user/ann ops"}, ""},
+		{"a session of a role", map[string]string{"mapRoles": "- {rolearn: 'arn:aws:sts::1:assumed-role/a/me', groups: [ops]}"}, []string{"role/a ops"}, ""},
+		{"another principal", map[string]string{"mapUsers": "- {userarn: 'arn:aws:sts::1:federated-user/bob', groups: [ops]}"}, []string{"user/federated-user/bob ops"}, ""},
 		{"whole accounts", map[string]string{"mapAccounts": "- '111122223333'"}, []string{}, "mapAccounts"},
 		{"nothing in it", map[string]string{"mapAccounts": "[]", "mapRoles": ""}, []string{}, ""},
 	} {

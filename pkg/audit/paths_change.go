@@ -32,7 +32,8 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	if err != nil {
 		return nil, err
 	}
-	if err := all.addClusterAccess(both, iam); err != nil {
+	h := homesOf(before, iam) // a role of another account that the change lets in is a new one
+	if err := all.addClusterAccess(both, iam, h); err != nil {
 		return nil, err
 	}
 	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
@@ -45,7 +46,7 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := r.addClusterAccess(snap, iam); err != nil {
+		if err := r.addClusterAccess(snap, iam, h); err != nil {
 			return nil, nil, err
 		}
 		r.addPeople(all.subjects)

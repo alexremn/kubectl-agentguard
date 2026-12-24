@@ -31,8 +31,9 @@ type clusterAccess struct {
 	steps    map[Subject][]namedStep       // to users, groups and other roles
 	sets     map[Subject][]string          // the keys of the sets of roles that a role is in, see addRoleChains
 	podRoles map[Subject]map[Subject]*step // the IAM roles of a ServiceAccount
-	spelling map[Subject]Subject           // of the principals, by their name in small letters: AWS does not tell them apart
-	size     int                           // how many grants
+	spelling map[Subject]string            // the name of a principal, by its subject in small letters
+	homes    homes
+	size     int // how many grants
 	warnings []string
 }
 
@@ -47,62 +48,112 @@ const maxAccessGrants = 500_000
 
 var errTooMuchAccess = fmt.Errorf("the access policies have more than %d rules for all principals and namespaces together", maxAccessGrants)
 
-// principal returns the subject for an IAM role or user, spelled as at first.
-func (c *clusterAccess) principal(kind, name string) Subject {
-	s, key := Subject{Kind: kind, Name: name}, Subject{Kind: kind, Name: strings.ToLower(name)}
-	if first, ok := c.spelling[key]; ok {
-		return first
+// homes says which account the IAM principals are of whose subjects have only a name. One of another account with the same
+// name has the number of its account in front, so that it does not hide behind the first.
+type homes struct {
+	account map[Subject]string // the first known one, by the subject in small letters: AWS does not tell them apart
+	isOpen  map[Subject]bool   // the account of a principal with that name is not known, so it can be any
+}
+
+func lower(kind, name string) Subject { return Subject{Kind: kind, Name: strings.ToLower(name)} }
+
+func kindOf(p *eks.Principal) string {
+	if p.Kind == "user" {
+		return KindIAMUser
 	}
-	c.spelling[key] = s
-	return s
+	return KindIAMRole
 }
 
-func (c *clusterAccess) role(role *eks.Role) Subject {
-	return c.principal(KindIAMRole, iamRoleName(role))
-}
-
-// addClusterAccess adds the IAM principals that get into the cluster to the subjects, and the roles that can assume them.
-func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory) error {
-	c := &r.access
-	c.grants, c.steps, c.podRoles = map[Subject][]grant{}, map[Subject][]namedStep{}, map[Subject]map[Subject]*step{}
-	c.sets, c.spelling = map[Subject][]string{}, map[Subject]Subject{}
-	var all []eks.ClusterAccess
+// homesOf reads them from iam and from the aws-auth of snap. For a comparison, that is the one before the change.
+func homesOf(snap *kube.Snapshot, iam *eks.Inventory) homes {
+	h := homes{account: map[Subject]string{}, isOpen: map[Subject]bool{}}
+	add := func(kind, account, name string) {
+		key := lower(kind, name)
+		if account == "" {
+			h.isOpen[key] = true
+		} else if h.account[key] == "" {
+			h.account[key] = account
+		}
+	}
+	access, _ := accessOf(snap, iam)
+	for i := range access {
+		p := &access[i].Principal
+		add(kindOf(p), p.Account, p.Name)
+	}
 	if iam != nil {
-		all, c.warnings = slices.Clone(iam.Access), slices.Clone(iam.AccessWarnings)
+		for _, role := range iam.Roles {
+			add(KindIAMRole, role.Account, iamRoleName(role))
+		}
+	}
+	return h
+}
+
+// accessOf returns the access in iam and in the aws-auth of snap, with the warnings about it.
+func accessOf(snap *kube.Snapshot, iam *eks.Inventory) (all []eks.ClusterAccess, warnings []string) {
+	if iam != nil {
+		all, warnings = slices.Clone(iam.Access), slices.Clone(iam.AccessWarnings)
 	}
 	for i := range snap.AWSAuth {
 		o := &snap.AWSAuth[i]
 		source := snap.Sources[kube.ObjectRef{Kind: "ConfigMap", Namespace: o.Namespace, Name: o.Name}]
-		access, warnings := eks.AWSAuth(o.Data, eks.Source(source))
-		all, c.warnings = append(all, access...), append(c.warnings, warnings...)
+		access, more := eks.AWSAuth(o.Data, eks.Source(source))
+		all, warnings = append(all, access...), append(warnings, more...)
 	}
+	return all, warnings
+}
+
+// subjects returns those that an IAM role or user is, spelled as at first: two when it may be the one of an unknown account.
+func (c *clusterAccess) subjects(kind, account, name string) []Subject {
+	key := lower(kind, name)
+	if _, ok := c.spelling[key]; !ok {
+		c.spelling[key] = name
+	}
+	named, home, isOpen := Subject{Kind: kind, Name: c.spelling[key]}, c.homes.account[key], c.homes.isOpen[key]
+	if account == "" || account == home || home == "" && !isOpen {
+		return []Subject{named}
+	}
+	other := Subject{Kind: kind, Name: account + ":" + named.Name}
+	if isOpen {
+		return []Subject{named, other}
+	}
+	return []Subject{other}
+}
+
+func (c *clusterAccess) roles(role *eks.Role) []Subject {
+	return c.subjects(KindIAMRole, role.Account, iamRoleName(role))
+}
+
+// addClusterAccess adds the IAM principals that get into the cluster to the subjects, and the roles that can assume them.
+func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, h homes) error {
+	c := &r.access
+	c.grants, c.steps, c.podRoles = map[Subject][]grant{}, map[Subject][]namedStep{}, map[Subject]map[Subject]*step{}
+	c.sets, c.spelling, c.homes = map[Subject][]string{}, map[Subject]string{}, h
+	var all []eks.ClusterAccess
+	all, c.warnings = accessOf(snap, iam)
 	if len(all) == 0 {
 		return nil
 	}
 	if iam != nil {
 		for _, role := range iam.Roles {
-			c.role(role)
+			c.roles(role)
 		}
 	}
 	principals := map[Subject]bool{}
 	for i := range all {
 		a := &all[i]
-		kind := KindIAMRole
-		if a.Principal.Kind == "user" {
-			kind = KindIAMUser
-		}
-		s := c.principal(kind, a.Principal.Name)
-		if !principals[s] { // whoever signs in is in this group
-			everybody := Subject{Kind: KindGroup, Name: groupAuthenticated}
-			c.grants[s] = r.grantsNaming(everybody, everybody.String())
-		}
-		principals[s] = true
-		r.addMemberships(s, a)
-		if err := r.addPolicyGrants(s, a); err != nil {
-			return err
+		for _, s := range c.subjects(kindOf(&a.Principal), a.Principal.Account, a.Principal.Name) {
+			if !principals[s] { // whoever signs in is in this group
+				everybody := Subject{Kind: KindGroup, Name: groupAuthenticated}
+				c.grants[s] = r.grantsNaming(everybody, everybody.String())
+			}
+			principals[s] = true
+			r.addMemberships(s, a)
+			if err := r.addPolicyGrants(s, a); err != nil {
+				return err
+			}
 		}
 	}
-	c.warnUnnamed(iam, principals)
+	c.warnUnnamed(iam, all)
 	r.addRoleChains(iam, principals)
 	r.addPodRoles(iam, principals)
 	r.subjects = append(r.subjects, slices.Collect(maps.Keys(principals))...)
@@ -111,17 +162,20 @@ func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory) err
 }
 
 // warnUnnamed names the roles of which it is not known whether they are one that gets in.
-func (c *clusterAccess) warnUnnamed(iam *eks.Inventory, principals map[Subject]bool) {
+func (c *clusterAccess) warnUnnamed(iam *eks.Inventory, all []eks.ClusterAccess) {
 	if iam == nil {
 		return
 	}
-	for _, s := range slices.SortedFunc(maps.Keys(principals), compareSubjects) {
-		if s.Kind != KindIAMRole {
+	isSeen := map[string]bool{}
+	for i := range all {
+		p := &all[i].Principal
+		if p.Kind != "role" || isSeen[p.Name] {
 			continue
 		}
-		if like := iam.UnnamedLike(s.Name); len(like) > 0 && !slices.ContainsFunc(like, func(role *eks.Role) bool { return role.Address == s.Name }) {
+		isSeen[p.Name] = true
+		if like := iam.UnnamedLike(p.Name); len(like) > 0 && !slices.ContainsFunc(like, func(role *eks.Role) bool { return role.Address == p.Name }) {
 			c.warnings = append(c.warnings, fmt.Sprintf("%s:%d: the name of role %q is only known at plan time and could be %s, which gets into the cluster; not followed",
-				like[0].Source.File, like[0].Source.Line, like[0].Address, s.Name))
+				like[0].Source.File, like[0].Source.Line, like[0].Address, p.Name))
 		}
 	}
 }
@@ -138,41 +192,69 @@ func (r *resolver) addMemberships(s Subject, a *eks.ClusterAccess) {
 		e := &step{kind: eksAccessStep, from: s, actsOnly: isAccount, note: note, shown: &Evidence{Summary: what + ", through " + through, Source: &source}}
 		r.access.steps[s] = append(r.access.steps[s], namedStep{e, keys})
 	}
-	for _, group := range a.Groups {
+	addGroup := func(shown, group string) {
 		if group == groupMasters {
-			add("group "+group, false, append(fullControl(clusterScope), anyAccount)...)
+			add("group "+shown, false, append(fullControl(clusterScope), anyAccount)...)
 		} else {
-			add("group "+group, false, Subject{Kind: KindGroup, Name: group}.String())
+			add("group "+shown, false, Subject{Kind: KindGroup, Name: group}.String())
 		}
 	}
-	if strings.Contains(a.Username, "{{") {
-		note = "if the session has that name"
-		for _, user := range r.usersLike(a.Username) {
-			add("username "+a.Username, user.Kind == KindServiceAccount, user.String())
+	for _, group := range a.Groups {
+		text, isLike := fill(group, a.Principal.Account)
+		if isLike == nil {
+			addGroup(group, text)
+			continue
 		}
-	} else if account, ok := serviceAccountFromUsername(a.Username); ok { // it has no token of the ServiceAccount
+		note = noteOn(group)
+		if isLike(groupMasters) {
+			addGroup(group, groupMasters)
+		}
+		for _, s := range r.subjects {
+			if s.Kind == KindGroup && s.Name != groupMasters && isLike(s.Name) {
+				addGroup(group, s.Name)
+			}
+		}
+		note = ""
+	}
+	username, isLike := fill(a.Username, a.Principal.Account)
+	if isLike != nil {
+		note = noteOn(a.Username)
+		for _, s := range r.subjects {
+			if s.Kind == KindUser && isLike(s.Name) || s.Kind == KindServiceAccount && isLike("system:serviceaccount:"+s.Namespace+":"+s.Name) {
+				add("username "+a.Username, s.Kind == KindServiceAccount, s.String())
+			}
+		}
+	} else if account, ok := serviceAccountFromUsername(username); ok { // it has no token of the ServiceAccount
 		add("username "+a.Username, true, account.String())
-	} else if a.Username != "" {
-		add("username "+a.Username, false, Subject{Kind: KindUser, Name: a.Username}.String())
+	} else if username != "" {
+		add("username "+a.Username, false, Subject{Kind: KindUser, Name: username}.String())
 	}
 }
 
-var sessionName = regexp.MustCompile(`\\{\\{SessionName(Raw)?\\}\\}`) // in a text that QuoteMeta made
+var variable = regexp.MustCompile(`\{\{\w+\}\}`)
 
-// usersLike returns the known users whose name a caller can get by the choice of the name of its session.
-func (r *resolver) usersLike(username string) []Subject {
-	pattern := sessionName.ReplaceAllLiteralString(regexp.QuoteMeta(username), `[\w+=,.@-]+`)
-	if strings.Contains(pattern, "{") { // another variable, which the caller does not choose
-		return nil
+// fill returns a username or group of aws-auth or an access entry with its variables filled in. If it has others than that of
+// the account, isLike tells whether they can make it a name.
+func fill(text, account string) (_ string, isLike func(name string) bool) {
+	if account != "" {
+		text = strings.ReplaceAll(text, "{{AccountID}}", account)
 	}
-	isLike := regexp.MustCompile("^" + pattern + "$").MatchString
-	var users []Subject
-	for _, s := range r.subjects {
-		if s.Kind == KindUser && isLike(s.Name) || s.Kind == KindServiceAccount && isLike("system:serviceaccount:"+s.Namespace+":"+s.Name) {
-			users = append(users, s)
-		}
+	fixed := variable.Split(text, -1)
+	if len(fixed) == 1 {
+		return text, nil
 	}
-	return users
+	for i := range fixed {
+		fixed[i] = regexp.QuoteMeta(fixed[i])
+	}
+	const value = `[\w+=,.@-]+` // what a session name can be, and so can all others
+	return text, regexp.MustCompile("^" + strings.Join(fixed, value) + "$").MatchString
+}
+
+func noteOn(text string) string {
+	if strings.Contains(text, "{{SessionName") { // or SessionNameRaw
+		return "if the session has that name"
+	}
+	return "if AWS gives it that name"
 }
 
 func (r *resolver) addPolicyGrants(s Subject, a *eks.ClusterAccess) error {
@@ -232,7 +314,9 @@ func (r *resolver) addRoleChains(iam *eks.Inventory, principals map[Subject]bool
 	of := map[Subject][]int{} // the assumptions about a role
 	for i := range assumptions {
 		for _, role := range assumptions[i].Roles {
-			of[r.access.role(role)] = append(of[r.access.role(role)], i)
+			for _, s := range r.access.roles(role) {
+				of[s] = append(of[s], i)
+			}
 		}
 	}
 	isAdded := make([]bool, len(assumptions))
@@ -248,12 +332,14 @@ func (r *resolver) addRoleChains(iam *eks.Inventory, principals map[Subject]bool
 			}
 			isAdded[i] = true
 			for _, caller := range assumptions[i].Callers {
-				from, source := r.access.role(caller), kube.Source(caller.Source)
-				e := &step{kind: assumeRoleStep, from: from, shown: &Evidence{Source: &source}} // followFrom adds the role
-				r.access.steps[from] = append(r.access.steps[from], namedStep{e, []string{key}})
-				if !principals[from] {
-					principals[from] = true
-					queue = append(queue, from)
+				source := kube.Source(caller.Source)
+				for _, from := range r.access.roles(caller) {
+					e := &step{kind: assumeRoleStep, from: from, shown: &Evidence{Source: &source}} // followFrom adds the role
+					r.access.steps[from] = append(r.access.steps[from], namedStep{e, []string{key}})
+					if !principals[from] {
+						principals[from] = true
+						queue = append(queue, from)
+					}
 				}
 			}
 		}
@@ -274,20 +360,29 @@ func (r *resolver) addPodRoles(iam *eks.Inventory, principals map[Subject]bool) 
 	trusts := map[Subject]string{}
 	if iam != nil {
 		for _, role := range iam.Roles {
-			trusts[r.access.role(role)] = role.TrustKind()
+			for _, s := range r.access.roles(role) {
+				trusts[s] = role.TrustKind()
+			}
 		}
 		for i := range iam.Associations {
 			a := &iam.Associations[i]
 			if s, ok := associatedAccount(a); ok && a.Role != nil {
 				source := kube.Source(a.Source)
-				add(s, r.access.role(a.Role), "Pod Identity association with", trusts[r.access.role(a.Role)], &source)
+				for _, role := range r.access.roles(a.Role) {
+					add(s, role, "Pod Identity association with", trusts[role], &source)
+				}
 			}
 		}
 	}
 	for _, s := range r.byScope[clusterScope] {
 		for _, arn := range r.roleARNs(s) {
-			role := r.access.principal(KindIAMRole, eks.RoleNameFromARN(arn))
-			add(s, role, "annotation "+eks.RoleARNAnnotation+" with", trusts[role], r.source(kube.ObjectRef(s)))
+			name := eks.RoleNameFromARN(arn)
+			if name == "" {
+				continue
+			}
+			for _, role := range r.access.subjects(KindIAMRole, strings.Split(arn, ":")[4], name) {
+				add(s, role, "annotation "+eks.RoleARNAnnotation+" with", trusts[role], r.source(kube.ObjectRef(s)))
+			}
 		}
 	}
 }

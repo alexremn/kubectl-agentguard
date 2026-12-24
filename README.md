@@ -233,7 +233,8 @@ On EKS, an IAM role can have power in the cluster too. A pod with such a role ge
 - `aws-auth` comes from the manifests of `-f` and `--with`, or as JSON from `--iam-dir`: `kubectl get configmap aws-auth -n kube-system -o json > iam/aws-auth.json`. It is not read from the cluster, so that the audit needs no permission for ConfigMaps.
 - The permissions of the access policies are those of the EKS user guide, as of the date in `pkg/eks/access_policies.json`. A policy that is not in the list is a warning.
 - If the access entries are for several clusters, name one with `--eks-cluster`. That also leaves out the Pod Identity associations of the others. An entry or association whose cluster is not statically known counts for each.
-- With a username such as `{{SessionName}}`, whoever gets the role chooses the name, so the role leads to every user in the input that fits. For a role of IAM Identity Center, AWS sets that name, so it holds only for that person.
+- Roles of the same name in several accounts are told apart: the first one goes by its name, the others have their account in front, `iamrole:<account>:<name>`. With `--with`, a role of an account that is new next to such a name is a new one, so a change that lets it in adds a path. If the account of a role is not known, as in Terraform code, it can be any of them.
+- With a username or group such as `{{SessionName}}`, whoever gets the role chooses the name, so the role leads to every user or group in the input that fits, and to `system:masters` if that does. For a role of IAM Identity Center, AWS sets that name, so it holds only for that person.
 - If a role has both an access entry and a line in `aws-auth`, both count.
 
 #### Over a node
@@ -655,7 +656,7 @@ General:
   - Deletion of Pods, Deployments, DaemonSets, Services, ConfigMaps and PersistentVolumes.
   - Workloads that AG008 does not know: ReplicationControllers and pod templates in custom resources.
 - Not read: webhook authorizers, ABAC and the Node authorizer. `aws-auth` and EKS access entries are followed by `paths` only, not by the other commands.
-- Of the access to an EKS cluster, `paths` does not know whoever created the cluster, who can be its administrator without an entry or a line that shows it, who may change `aws-auth` or the access entries, `mapAccounts`, and groups with a variable such as `{{SessionName}}`; the last two are a warning. Of a plan, it does not say that the groups or the username of an entry are known only after apply. If the access policies have more than 500,000 rules for all principals and namespaces together, `paths` ends with an error. It goes by the names of IAM roles, not by their accounts. It does not know the `aws-auth` of a live cluster, and says nothing about it.
+- Of the access to an EKS cluster, `paths` does not know whoever created the cluster, who can be its administrator without an entry or a line that shows it, who may change `aws-auth` or the access entries, and `mapAccounts`, which is a warning. Of a plan, it does not say that the groups or the username of an entry are known only after apply. If the access policies have more than 500,000 rules for all principals and namespaces together, `paths` ends with an error. It does not know the `aws-auth` of a live cluster, and says nothing about it.
 - The authenticator decides who is in a group, so it is not visible in RBAC. A user or a group is audited with its own bindings and those of `system:authenticated`. Who is in `system:masters` is unknown.
 - Exec, attach or port-forward in a single namespace without access to Secrets is not a finding. `explain` shows exec and attach as an escalation path.
 - What cannot be resolved is a warning, and a warning changes the exit code only with `--strict`.

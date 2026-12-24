@@ -32,6 +32,8 @@ type ClusterAccess struct {
 type Principal struct {
 	Kind string // "role" or "user"
 	Name string // without the path; the Terraform address of a role whose name is not known
+
+	Account string // the number of its AWS account, or "" when not known
 }
 
 // AccessRule is one rule of an access policy, with the fields of a rule of a Kubernetes ClusterRole.
@@ -185,20 +187,14 @@ func AWSAuth(data map[string]string, source Source) (access []ClusterAccess, war
 			if key == "mapUsers" {
 				arn = l.UserARN
 			}
-			principal, ok := principalOf(arn)
+			principal, ok := mappedPrincipal(arn)
 			if !ok {
-				warnf("%s: %q is not the ARN of an IAM role or user; not followed", key, arn)
+				warnf("%s: %q is not an ARN; not followed", key, arn)
 				continue
 			}
-			a := ClusterAccess{Principal: principal, Username: cmp.Or(l.Username, arn), IsAWSAuth: true, Source: source}
-			for _, group := range l.Groups {
-				if strings.Contains(group, "{{") {
-					warnf("%s: whoever gets IAM %s %s can choose the group %q; not followed", key, principal.Kind, principal.Name, group)
-					continue
-				}
-				a.Groups = append(a.Groups, group)
-			}
-			access = append(access, a)
+			access = append(access, ClusterAccess{
+				Principal: principal, Username: cmp.Or(l.Username, arn), Groups: l.Groups, IsAWSAuth: true, Source: source,
+			})
 		}
 	}
 	var accounts []any
@@ -208,18 +204,43 @@ func AWSAuth(data map[string]string, source Source) (access []ClusterAccess, war
 	return access, warnings
 }
 
+// mappedPrincipal returns the principal of an ARN in aws-auth, where capital letters do not count. One that is neither a role
+// nor a user, such as a federated user, is a user with the whole resource as its name.
+func mappedPrincipal(arn string) (Principal, bool) {
+	parts := strings.SplitN(arn, ":", arnFields)
+	if len(parts) < arnFields || !strings.EqualFold(parts[0], "arn") {
+		return Principal{}, false
+	}
+	resource := parts[arnFields-1]
+	kind, name, _ := strings.Cut(resource, "/")
+	service := strings.ToLower(parts[2])
+	kind = strings.ToLower(kind)
+	if service == "sts" && kind == "assumed-role" {
+		role, _, _ := strings.Cut(name, "/")
+		service, kind, name = "iam", "role", role
+	}
+	account := parts[4]
+	if name != "" {
+		kind += "/" + name
+	}
+	if principal, ok := principalOf("arn:aws:" + service + "::" + account + ":" + kind); ok {
+		return principal, true
+	}
+	return Principal{Kind: "user", Name: resource, Account: account}, resource != ""
+}
+
 // principalOf returns the principal of an ARN, of which the part before the name may be unknown. The root user of an account
 // is the user "root".
 func principalOf(arn string) (Principal, bool) {
 	if name := roleNameOf(arn); name != "" {
-		return Principal{Kind: "role", Name: name}, true
+		return Principal{Kind: "role", Name: name, Account: accountOf(arn)}, true
 	}
 	if strings.HasSuffix(arn, ":root") {
-		return Principal{Kind: "user", Name: "root"}, true
+		return Principal{Kind: "user", Name: "root", Account: accountOf(arn)}, true
 	}
 	const marker = ":user/"
 	if i := strings.LastIndex(arn, marker); i >= 0 && isKnown(arn[i:]) && !strings.HasSuffix(arn, "/") {
-		return Principal{Kind: "user", Name: arn[strings.LastIndex(arn, "/")+1:]}, true
+		return Principal{Kind: "user", Name: arn[strings.LastIndex(arn, "/")+1:], Account: accountOf(arn)}, true
 	}
 	return Principal{}, false
 }
@@ -305,7 +326,7 @@ func (t *terraform) principals(b terraformBlock) []Principal {
 	out := make([]Principal, len(exprs))
 	for i, expr := range exprs {
 		if role := t.roles[resourceReference(expr, "aws_iam_role")]; role != nil {
-			out[i] = Principal{Kind: "role", Name: cmp.Or(role.Name, role.Address)}
+			out[i] = Principal{Kind: "role", Name: cmp.Or(role.Name, role.Address), Account: role.Account}
 		} else if name := t.names[resourceReference(expr, "aws_iam_user")]; name != "" {
 			out[i] = Principal{Kind: "user", Name: name}
 		} else if principal, ok := principalOf(partialText(expr)); ok {

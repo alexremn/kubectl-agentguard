@@ -68,7 +68,7 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 		return nil, err
 	}
 	if opts.Access == nil {
-		if err := r.addClusterAccess(snap, iam); err != nil {
+		if err := r.addClusterAccess(snap, iam, homesOf(snap, iam)); err != nil {
 			return nil, err
 		}
 	}
