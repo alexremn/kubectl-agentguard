@@ -420,6 +420,7 @@ resource "aws_eks_access_policy_association" "bot" {
 			[]string{"IAMRole/999999999999:bot: eks-access cluster-admin"}},
 		{"a role of Terraform gets in for the first time", "    []\n", line(own, "bot"), accessTerraform,
 			[]string{"IAMRole/111122223333:bot: eks-access cluster-admin", "IAMRole/bot: eks-access cluster-admin", "ServiceAccount/agents/bot: iam-role IAMRole/bot, eks-access cluster-admin"}},
+		{"two new roles with the same name", "    []\n", line(own, "ci") + line(other, "ci"), "", []string{"IAMRole/999999999999:ci: eks-access cluster-admin", "IAMRole/ci: eks-access cluster-admin"}},
 		{"the same account", line(own, "ci"), line(own, "CI"), "", []string{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

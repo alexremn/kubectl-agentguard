@@ -33,6 +33,11 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 		return nil, err
 	}
 	h := homesOf(before, iam) // a role of another account that the change lets in is a new one
+	for key, account := range homesOf(both, iam).account {
+		if h.account[key] == "" && !h.isOpen[key] { // nobody had that name
+			h.account[key] = account
+		}
+	}
 	if err := all.addClusterAccess(both, iam, h); err != nil {
 		return nil, err
 	}
