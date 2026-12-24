@@ -2,13 +2,15 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.10.0 - 2026-12-24
+
+If your files have EKS access entries or the ConfigMap `aws-auth`, `paths` can show more with this version, and a change that passed `paths --with` can fail: see below.
 
 ### Added
 
-- `paths` follows IAM roles and users into an EKS cluster: by access entries and access policies in `--iam-dir`, and by the ConfigMap `aws-auth` in `-f`, `--with` or `--iam-dir`. It shows pods that get to a goal with their IAM role, and roles outside of the cluster that do, such as that of a CI system. If `--iam-dir` has access entries, `paths` can show more than before.
+- `paths` follows IAM roles and users into an EKS cluster: by access entries and access policies in `--iam-dir`, and by the ConfigMap `aws-auth` in `-f`, `--with` or `--iam-dir`. It shows pods that get to a goal with their IAM role, and roles outside of the cluster that do, such as that of a CI system. A change of `aws-auth` that adds a path makes `paths --with` exit with 2.
 - `paths --eks-cluster` names the cluster if the access entries are for several. Without it, that is an error.
-- `iamrole:<name>` and `iamuser:<name>` as subjects of `paths`.
+- `iamrole:<name>` and `iamuser:<name>` as subjects of `paths`. Of several roles with the same name, all but the first have the number of their AWS account in front.
 
 ## 0.9.0 - 2026-12-24
 
