@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+On EKS, `paths` can show more with this version, and a change that passed `paths --with` can fail.
+
+### Added
+
+- `paths` shows who can let itself into an EKS cluster as its administrator. `edit-aws-auth`: whoever may change ConfigMaps in `kube-system`, or controls that namespace, can change `aws-auth`. `grant-access`: an IAM role that administers AWS can make an access entry, so a pod with such a role gets to `cluster-admin` and not only to `aws-admin`.
+- `paths --to aws-admin` also lists the IAM roles themselves that a pod or a role with access to the cluster gets, with the step `iam-policy`.
+
 ## 0.10.0 - 2026-12-24
 
 If your files have EKS access entries or the ConfigMap `aws-auth`, `paths` can show more with this version, and a change that passed `paths --with` can fail: see below.

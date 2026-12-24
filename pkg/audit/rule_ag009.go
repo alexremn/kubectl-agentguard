@@ -18,7 +18,14 @@ func (r *resolver) adminViolations(iam *eks.Inventory) map[Subject][]eks.Violati
 	if iam == nil {
 		return nil
 	}
-	return r.byOwner(iam, eks.CheckAdmin(iam))
+	violations := eks.CheckAdmin(iam)
+	r.adminRoles = map[*eks.Role][]eks.Violation{}
+	for i := range violations {
+		if v := &violations[i]; v.Role != nil && len(v.Via) == 0 {
+			r.adminRoles[v.Role] = append(r.adminRoles[v.Role], *v)
+		}
+	}
+	return r.byOwner(iam, violations)
 }
 
 func adminFinding(subject Subject, violations []eks.Violation) Finding {

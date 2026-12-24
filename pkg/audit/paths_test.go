@@ -104,7 +104,7 @@ func TestPaths_GoOnThroughIAMRoles(t *testing.T) {
 	aws := account("agents", "aws")
 	snap := snapshot(serviceAccount(agent, nil), serviceAccount(aws, irsa(roleARN)), grantIn("agents", agent, createPods))
 
-	r := mustPaths(t, snap, iam, PathOptions{From: &agent})
+	r := mustPaths(t, snap, iam, PathOptions{From: &agent, Goal: GoalAWSAdmin})
 
 	if got, want := route(r, agent, GoalAWSAdmin), "run-as ServiceAccount/agents/aws > iam-role aws-admin"; got != want {
 		t.Errorf("path = %q, want %q", got, want)
@@ -212,13 +212,21 @@ func fewestSteps(grants []randomGrant, pods *randomPods, subjects []Subject, aws
 				}
 			}
 		}
-		if at == (state{awsAdmin, false}) {
-			goal(GoalAWSAdmin)
-		}
 		visit := func(to state) {
 			if _, known := steps[to]; !known {
 				steps[to] = next
 				queue = append(queue, to)
+			}
+		}
+		role := state{Subject{Kind: KindIAMRole, Name: "admin"}, false}
+		switch at {
+		case state{awsAdmin, false}:
+			goal(GoalAWSAdmin)
+			visit(role)
+		case role: // it can let itself into the cluster
+			goal(GoalSecrets, GoalClusterAdmin)
+			for _, s := range subjects {
+				visit(state{s, false})
 			}
 		}
 		if next == 1 && pods.isPrivileged[from] {

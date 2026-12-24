@@ -42,15 +42,16 @@ type resolver struct {
 	forbidsHostAccess map[string]bool // see kube.Snapshot
 	custom            []CustomRule
 
-	iam      map[Subject][]eks.Violation // what AG007 reports on whom
-	admin    map[Subject][]eks.Violation // what AG009 reports on whom
-	powers   map[Subject]powers          // cache of powersOf
-	targets  map[string][]target         // cache of targetsIn
-	placeIDs map[string]int              // see placeID
-	gains    map[[2]string]gain          // cache of gainIn, by scope and holdings
-	highest  map[string]Severity         // cache of highestIn
-	byScope  map[string][]Subject        // the ServiceAccounts of a namespace, and all of them under clusterScope
-	warnings []string
+	iam        map[Subject][]eks.Violation   // what AG007 reports on whom
+	admin      map[Subject][]eks.Violation   // what AG009 reports on whom
+	adminRoles map[*eks.Role][]eks.Violation // what CheckAdmin finds in the policies of a role itself
+	powers     map[Subject]powers            // cache of powersOf
+	targets    map[string][]target           // cache of targetsIn
+	placeIDs   map[string]int                // see placeID
+	gains      map[[2]string]gain            // cache of gainIn, by scope and holdings
+	highest    map[string]Severity           // cache of highestIn
+	byScope    map[string][]Subject          // the ServiceAccounts of a namespace, and all of them under clusterScope
+	warnings   []string
 
 	access clusterAccess // see addClusterAccess: empty unless paths asked for it
 }

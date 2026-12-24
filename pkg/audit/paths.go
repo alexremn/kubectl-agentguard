@@ -36,7 +36,7 @@ type PathOptions struct {
 
 // PathStep is one step of a Path: what its holder can do, and which identity or goal that leads to.
 type PathStep struct {
-	Kind     string   `json:"kind"` // a kind of EscalationPath, read-secrets, iam-role or holds
+	Kind     string   `json:"kind"` // a kind of EscalationPath, or one of the steps that only paths have, such as iam-role
 	To       string   `json:"to"`
 	Evidence Evidence `json:"evidence"`
 	Note     string   `json:"note,omitempty"`
@@ -68,7 +68,7 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 		return nil, err
 	}
 	if opts.Access == nil {
-		if err := r.addClusterAccess(snap, iam, homesOf(snap, iam)); err != nil {
+		if err := r.addClusterAccess(snap, iam, setting{homesOf(snap, iam), isEKS(snap, iam)}); err != nil {
 			return nil, err
 		}
 	}
@@ -174,7 +174,7 @@ type step struct {
 	over         *kube.Workload // the pod whose node the step leads over, if it is one that runs already
 	changesLabel bool           // the subject can change what Pod Security forbids in the namespace
 
-	note  string // when the step holds, for eks-access
+	note  string // when the step holds, for what has to do with access to EKS
 	trust string // of the IAM role that the step leads to, as eks.Role.TrustKind says it
 
 	shown *Evidence // set for an IAM role from the start, for a grant once a path needs it
@@ -186,7 +186,7 @@ type reach struct {
 	into     map[string][]*step
 	onNodes  map[Subject]bool // see isOnNode, with the groups of their namespaces
 	warnings []string
-	roleSets map[Subject][]string // the other keys of IAM roles, see addRoleChains
+	roleSets map[Subject][]string // the other keys of IAM roles, see roleChains
 
 	isImpersonationAsked bool // the goal is a permission to impersonate
 }
@@ -291,7 +291,14 @@ func (r *resolver) newReach(access *Access) *reach {
 				put(anyAccount)
 			}
 		}
-		add := func(kind string, h *hit, keys ...string) { addStep(step{kind: kind, hit: *h}, keys...) }
+		var overAWSAuth []step
+		add := func(kind string, h *hit, keys ...string) {
+			addStep(step{kind: kind, hit: *h}, keys...)
+			// Whoever controls the namespace of aws-auth, or all of them one at a time, can change it.
+			if slices.Contains(keys, controlOf(systemNamespace)) || slices.Contains(keys, controlOf(clusterScope)) {
+				overAWSAuth = append(overAWSAuth, step{kind: kind, hit: *h, note: awsAuthNote})
+			}
+		}
 		each := func(hits []hit, visit func(h *hit, scope string)) {
 			for i := range hits {
 				visit(&hits[i], grants[hits[i].grant].scope())
@@ -340,6 +347,14 @@ func (r *resolver) newReach(access *Access) *reach {
 			g.into[GoalAWSAdmin] = append(g.into[GoalAWSAdmin], &step{kind: iamRoleStep, from: s, shown: &evidence})
 		}
 		g.addAccessSteps(&r.access, s)
+		if r.access.setting.hasAWSAuth { // last, because the search takes the first of several steps
+			if h := awsAuthWrite(grants); h != nil {
+				overAWSAuth = append(overAWSAuth, step{kind: editAWSAuthStep, hit: *h, note: awsAuthNote})
+			}
+			for i := range overAWSAuth {
+				addStep(overAWSAuth[i], fullControl(clusterScope)...)
+			}
+		}
 		direct := slices.DeleteFunc(slices.Clone(grants), func(g grant) bool { return g.via != "" }) // a group has its own warning
 		if hits := scan(direct, constrainedImpersonationProbes); len(hits) > 0 {
 			g.warnings = append(g.warnings, fmt.Sprintf("%s holds a constrained impersonation permission (%s): paths do not follow it",
@@ -614,10 +629,10 @@ func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) 
 				out.Note = r.execNote(n.to.subject, then)
 			}
 		}
-		if n.step.kind == eksAccessStep {
+		if n.step.note != "" {
 			out.Note = n.step.note
 		}
-		if out.Evidence.IAM != nil {
+		if n.step.kind == iamRoleStep && out.Evidence.IAM != nil {
 			out.Note = roleNote(out.Evidence.IAM, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")
 		}
 		steps = append(steps, out)

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 
@@ -28,50 +29,98 @@ type PodPath struct {
 // returns it: a path is added if it is there, so nothing that the change seems to take away can hide one. A subject that
 // opts name may be missing before or after; if it is missing in both, the error wraps ErrSubjectNotFound.
 func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathChanges, error) {
-	all, err := newResolver(both, iam)
-	if err != nil {
-		return nil, err
-	}
-	h := homesOf(before, iam) // a role of another account that the change lets in is a new one
+	in := setting{homesOf(before, iam), isEKS(both, iam)} // a role of another account that the change lets in is a new one
 	for key, account := range homesOf(both, iam).account {
-		if h.account[key] == "" && !h.isOpen[key] { // nobody had that name
-			h.account[key] = account
+		if in.account[key] == "" && !in.isOpen[key] { // nobody had that name
+			in.account[key] = account
 		}
 	}
-	if err := all.addClusterAccess(both, iam, h); err != nil {
-		return nil, err
-	}
-	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
-	most, err := all.paths(both, iam, opts, nobody)
-	if err != nil {
-		return nil, err
-	}
-	compared := func(snap *kube.Snapshot) (*resolver, *PathReport, error) {
+	resolved := func(snap *kube.Snapshot) (*resolver, error) {
 		r, err := newResolver(snap, iam)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if err := r.addClusterAccess(snap, iam, h); err != nil {
-			return nil, nil, err
+		if err := r.addClusterAccess(snap, iam, in); err != nil {
+			return nil, err
 		}
-		r.addPeople(all.subjects)
+		return r, nil
+	}
+	all, err := resolved(both)
+	if err != nil {
+		return nil, err
+	}
+	old, err := resolved(before)
+	if err != nil {
+		return nil, err
+	}
+	next, err := resolved(after)
+	if err != nil {
+		return nil, err
+	}
+	old.addPeople(all.subjects)
+	next.addPeople(all.subjects)
+
+	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
+	oneSide := func(r *resolver, snap *kube.Snapshot) (*PathReport, error) {
 		report, err := r.paths(snap, iam, opts, nobody)
 		if errors.Is(err, ErrSubjectNotFound) {
-			return r, &PathReport{Warnings: r.collectWarnings(snap, iam)}, nil
+			return &PathReport{Warnings: r.collectWarnings(snap, iam)}, nil
 		}
-		return r, report, err
+		return report, err
 	}
-	old, was, err := compared(before)
+	compare := func() (*PathChanges, error) {
+		most, err := all.paths(both, iam, opts, nobody)
+		if err != nil {
+			return nil, err
+		}
+		was, err := oneSide(old, before)
+		if err != nil {
+			return nil, err
+		}
+		is, err := oneSide(next, after)
+		if err != nil {
+			return nil, err
+		}
+		c := &PathChanges{Goals: most.Goals, Added: without(most.Paths, was.Paths), Removed: without(was.Paths, is.Paths), Warnings: is.Warnings}
+		c.AddedForPods, err = all.newPodPaths(most, old.podGoals(was), c.Added, opts.From)
+		return c, err
+	}
+	c, err := compare()
+	if err != nil || !in.hasAWSAuth {
+		return c, err
+	}
+	// The cluster may no longer read aws-auth. Then a way over it that was there must not hide a new one.
+	for _, r := range []*resolver{all, old, next} {
+		r.access.setting.hasAWSAuth = false
+	}
+	certain, err := compare()
 	if err != nil {
 		return nil, err
 	}
-	_, is, err := compared(after)
-	if err != nil {
-		return nil, err
+	c.add(certain)
+	return c, nil
+}
+
+// add adds to c what more leads to a goal in others.
+func (c *PathChanges) add(others *PathChanges) {
+	c.Added = append(c.Added, without(others.Added, c.Added)...)
+	isAdded, isKnown := map[pathEnds]bool{}, map[podGoal]bool{}
+	for i := range c.Added {
+		isAdded[endsOf(&c.Added[i])] = true
 	}
-	c := &PathChanges{Goals: most.Goals, Added: without(most.Paths, was.Paths), Removed: without(was.Paths, is.Paths), Warnings: is.Warnings}
-	c.AddedForPods, err = all.newPodPaths(most, old.podGoals(was), c.Added, opts.From)
-	return c, err
+	for i := range c.AddedForPods {
+		isKnown[podGoal{c.AddedForPods[i].Workload, c.AddedForPods[i].Goal}] = true
+	}
+	for i := range others.AddedForPods {
+		if p := &others.AddedForPods[i]; !isKnown[podGoal{p.Workload, p.Goal}] {
+			c.AddedForPods = append(c.AddedForPods, *p)
+		}
+	}
+	c.AddedForPods = slices.DeleteFunc(c.AddedForPods, func(p PodPath) bool { return isAdded[endsOf(&p.Path)] })
+	order := func(a, b *Path) int {
+		return cmp.Or(cmp.Compare(slices.Index(c.Goals, a.Goal), slices.Index(c.Goals, b.Goal)), cmp.Compare(len(a.Steps), len(b.Steps)))
+	}
+	slices.SortStableFunc(c.Added, func(a, b Path) int { return order(&a, &b) })
 }
 
 // podWay is that the pods of a workload reach a goal.

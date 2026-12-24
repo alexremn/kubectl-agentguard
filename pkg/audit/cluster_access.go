@@ -29,10 +29,10 @@ const (
 type clusterAccess struct {
 	grants   map[Subject][]grant           // by access policies
 	steps    map[Subject][]namedStep       // to users, groups and other roles
-	sets     map[Subject][]string          // the keys of the sets of roles that a role is in, see addRoleChains
+	sets     map[Subject][]string          // the keys of the sets of roles that a role is in, see roleChains
 	podRoles map[Subject]map[Subject]*step // the IAM roles of a ServiceAccount
 	spelling map[Subject]string            // the name of a principal, by its subject in small letters
-	homes    homes
+	setting  setting
 	size     int // how many grants
 	warnings []string
 }
@@ -47,6 +47,12 @@ type namedStep struct {
 const maxAccessGrants = 500_000
 
 var errTooMuchAccess = fmt.Errorf("the access policies have more than %d rules for all principals and namespaces together", maxAccessGrants)
+
+// setting is what a comparison must see the same way before and after a change.
+type setting struct {
+	homes
+	hasAWSAuth bool // the cluster may read aws-auth, so whoever changes that gets in; see isEKS
+}
 
 // homes says which account the IAM principals are of whose subjects have only a name. One of another account with the same
 // name has the number of its account in front, so that it does not hide behind the first.
@@ -108,7 +114,7 @@ func (c *clusterAccess) subjects(kind, account, name string) []Subject {
 	if _, ok := c.spelling[key]; !ok {
 		c.spelling[key] = name
 	}
-	named, home, isOpen := Subject{Kind: kind, Name: c.spelling[key]}, c.homes.account[key], c.homes.isOpen[key]
+	named, home, isOpen := Subject{Kind: kind, Name: c.spelling[key]}, c.setting.account[key], c.setting.isOpen[key]
 	if account == "" || account == home || home == "" && !isOpen {
 		return []Subject{named}
 	}
@@ -124,15 +130,12 @@ func (c *clusterAccess) roles(role *eks.Role) []Subject {
 }
 
 // addClusterAccess adds the IAM principals that get into the cluster to the subjects, and the roles that can assume them.
-func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, h homes) error {
+func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, in setting) error {
 	c := &r.access
 	c.grants, c.steps, c.podRoles = map[Subject][]grant{}, map[Subject][]namedStep{}, map[Subject]map[Subject]*step{}
-	c.sets, c.spelling, c.homes = map[Subject][]string{}, map[Subject]string{}, h
+	c.sets, c.spelling, c.setting = map[Subject][]string{}, map[Subject]string{}, in
 	var all []eks.ClusterAccess
 	all, c.warnings = accessOf(snap, iam)
-	if len(all) == 0 {
-		return nil
-	}
 	if iam != nil {
 		for _, role := range iam.Roles {
 			c.roles(role)
@@ -154,8 +157,12 @@ func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, h h
 		}
 	}
 	c.warnUnnamed(iam, all)
-	r.addRoleChains(iam, principals)
+	chains := r.newRoleChains(iam)
+	chains.leadTo(principals, slices.SortedFunc(maps.Keys(principals), compareSubjects))
+	listed := slices.Collect(maps.Keys(principals))
+	chains.leadTo(principals, r.addAdminRoles(iam, principals))
 	r.addPodRoles(iam, principals)
+	c.dropUnreached(principals, listed)
 	r.subjects = append(r.subjects, slices.Collect(maps.Keys(principals))...)
 	slices.SortFunc(r.subjects, compareSubjects)
 	return nil
@@ -305,37 +312,48 @@ func (r *resolver) namespacesLike(patterns []string) []string {
 	return slices.Sorted(maps.Keys(found))
 }
 
-// addRoleChains adds the steps from a role to those that it can assume, and to principals the roles that lead to one of them.
-func (r *resolver) addRoleChains(iam *eks.Inventory, principals map[Subject]bool) {
+// roleChains adds the steps from a role to those that it can assume.
+type roleChains struct {
+	access      *clusterAccess
+	assumptions []eks.Assumption
+	of          map[Subject][]int // the assumptions about a role
+	isAdded     []bool            // by assumption: its callers have the step
+}
+
+func (r *resolver) newRoleChains(iam *eks.Inventory) *roleChains {
+	c := &roleChains{access: &r.access, of: map[Subject][]int{}}
 	if iam == nil {
-		return
+		return c
 	}
-	assumptions := iam.Assumptions()
-	of := map[Subject][]int{} // the assumptions about a role
-	for i := range assumptions {
-		for _, role := range assumptions[i].Roles {
+	c.assumptions = iam.Assumptions()
+	c.isAdded = make([]bool, len(c.assumptions))
+	for i := range c.assumptions {
+		for _, role := range c.assumptions[i].Roles {
 			for _, s := range r.access.roles(role) {
-				of[s] = append(of[s], i)
+				c.of[s] = append(c.of[s], i)
 			}
 		}
 	}
-	isAdded := make([]bool, len(assumptions))
-	queue := slices.SortedFunc(maps.Keys(principals), compareSubjects)
+	return c
+}
+
+// leadTo adds the steps that lead to one of the queue, and to principals the roles that they start at.
+func (c *roleChains) leadTo(principals map[Subject]bool, queue []Subject) {
 	for len(queue) > 0 {
 		to := queue[0]
 		queue = queue[1:]
-		for _, i := range of[to] {
+		for _, i := range c.of[to] {
 			key := fmt.Sprintf("roles of assumption %d", i)
-			r.access.sets[to] = append(r.access.sets[to], key)
-			if isAdded[i] {
+			c.access.sets[to] = append(c.access.sets[to], key)
+			if c.isAdded[i] {
 				continue
 			}
-			isAdded[i] = true
-			for _, caller := range assumptions[i].Callers {
+			c.isAdded[i] = true
+			for _, caller := range c.assumptions[i].Callers {
 				source := kube.Source(caller.Source)
-				for _, from := range r.access.roles(caller) {
+				for _, from := range c.access.roles(caller) {
 					e := &step{kind: assumeRoleStep, from: from, shown: &Evidence{Source: &source}} // followFrom adds the role
-					r.access.steps[from] = append(r.access.steps[from], namedStep{e, []string{key}})
+					c.access.steps[from] = append(c.access.steps[from], namedStep{e, []string{key}})
 					if !principals[from] {
 						principals[from] = true
 						queue = append(queue, from)
