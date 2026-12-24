@@ -2,7 +2,9 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.9.0 - 2026-12-24
+
+A change that passed `paths --with` can fail with this version, and on clusters of kubeadm, k3s or RKE2 AG008 can report more: see below.
 
 ### Changed
 
