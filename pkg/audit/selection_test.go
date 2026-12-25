@@ -180,36 +180,45 @@ func TestAudit_AllSubjectsSkipsOnlyTheBootstrapIdentitiesOfKubernetes(t *testing
 
 // The bindings are those of a cluster of EKS 1.37. EKS puts no label on them.
 func TestTheIdentitiesOfEKSAreLeftOutAsLongAsTheyHaveOnlyWhatEKSGaveThem(t *testing.T) {
-	addons, nodes, vpc := user("eks:addon-manager"), user("eks:node-manager"), user("eks:vpc-resource-controller")
+	addons, nodes, watcher, vpc := user("eks:addon-manager"), user("eks:node-manager"), user("eks:nodewatcher"), user("eks:vpc-resource-controller")
 	telemetry, operations := user("eks:telemetry-server"), group("eks:service-operations")
-	admin := clusterBinding("eks:addon-cluster-admin", "cluster-admin", addons)
-	power := rbacv1.RoleRef{Kind: "ClusterRole", Name: "power"}
+	named := func(kind, name string) rbacv1.RoleRef { return rbacv1.RoleRef{Kind: kind, Name: name} }
+	ofNodes := clusterBinding("eks:node-manager", "eks:node-manager", nodes)
 	tests := []struct {
 		name  string
 		opts  []option
 		check Subject
 		skip  bool
 	}{
-		{"bindings of its name", []option{clusterBinding("eks:node-manager", "power", nodes), bindingIn("kube-system", "eks:node-manager", power, nodes)}, nodes, true},
-		{"a binding that starts with its name", []option{clusterBinding("eks:telemetry-server:system:auth-delegator", "power", telemetry)}, telemetry, true},
-		{"a group", []option{clusterBinding("eks:service-operations", "power", operations)}, operations, true},
-		{"the administrator for add-ons", []option{admin, clusterBinding("eks:addon-manager", "power", addons)}, addons, true},
-		{"bindings of another name that EKS makes", []option{clusterBinding("vpc-resource-controller-rolebinding", "power", vpc), bindingIn("kube-system", "eks-vpc-resource-controller-rolebinding", power, vpc)}, vpc, true},
+		{"a user", []option{ofNodes, bindingIn("kube-system", "eks:node-manager", named("Role", "eks:node-manager"), nodes)}, nodes, true},
+		{"a user with a role of Kubernetes", []option{clusterBinding("eks:telemetry-server:system:auth-delegator", "system:auth-delegator", telemetry)}, telemetry, true},
+		{"a group", []option{clusterBinding("eks:service-operations", "eks:service-operations", operations)}, operations, true},
+		{"the administrator for add-ons", []option{clusterBinding("eks:addon-cluster-admin", "cluster-admin", addons), clusterBinding("eks:addon-manager", "eks:addon-manager", addons)}, addons, true},
+		{"bindings of other names", []option{
+			clusterBinding("vpc-resource-controller-rolebinding", "vpc-resource-controller-role", vpc),
+			bindingIn("kube-system", "eks-vpc-resource-controller-rolebinding", named("Role", "eks-vpc-resource-controller-role"), vpc),
+		}, vpc, true},
 
-		{"one more binding", []option{clusterBinding("eks:node-manager", "power", nodes), clusterBinding("mine", "power", nodes)}, nodes, false},
-		{"one more binding in another namespace", []option{clusterBinding("eks:node-manager", "power", nodes), bindingIn("shop", "eks:node-manager", power, nodes)}, nodes, false},
-		{"cluster-admin through a binding of its name", []option{clusterBinding("eks:node-manager", "cluster-admin", nodes)}, nodes, false},
+		{"one more binding", []option{ofNodes, clusterBinding("mine", "power", nodes)}, nodes, false},
+		{"the name of its binding in another namespace", []option{ofNodes, bindingIn("shop", "eks:node-manager", named("Role", "eks:node-manager"), nodes)}, nodes, false},
+		{"its name for a binding that EKS does not make", []option{
+			clusterBinding("eks:nodewatcher", "eks:nodewatcher", watcher), bindingIn("kube-system", "eks:nodewatcher", named("ClusterRole", "power"), watcher),
+		}, watcher, false},
+		{"its binding to another role", []option{clusterBinding("eks:node-manager", "power", nodes)}, nodes, false},
+		{"its binding to a role of the cluster in place of one of the namespace", []option{ofNodes, bindingIn("kube-system", "eks:node-manager", named("ClusterRole", "eks:node-manager"), nodes)}, nodes, false},
+		{"its binding to cluster-admin", []option{clusterBinding("eks:node-manager", "cluster-admin", nodes)}, nodes, false},
 		{"the binding of another one", []option{clusterBinding("eks:addon-cluster-admin", "cluster-admin", nodes)}, nodes, false},
-		{"a name that only starts like it", []option{clusterBinding("eks:node-manager-2", "power", nodes)}, nodes, false},
 		{"a group that EKS does not make", []option{clusterBinding("eks:developers", "power", group("eks:developers"))}, group("eks:developers"), false},
-		{"a group with the name of a user of EKS", []option{clusterBinding("eks:node-manager", "power", group("eks:node-manager"))}, group("eks:node-manager"), false},
-		{"a user of another name", []option{clusterBinding("eksctl", "power", user("eksctl"))}, user("eksctl"), false},
+		{"a group with the name of a user of EKS", []option{clusterBinding("eks:node-manager", "eks:node-manager", group("eks:node-manager"))}, group("eks:node-manager"), false},
 		{"a ServiceAccount", []option{clusterBinding("eks:tagging-controller", "power", account("kube-system", "tagging-controller"))}, account("kube-system", "tagging-controller"), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			build := func(isOffline bool) *kube.Snapshot {
-				snap := snapshot(append(tt.opts, clusterRole("cluster-admin", fullWildcard), clusterRole("power", fullWildcard))...)
+				snap := snapshot(tt.opts...)
+				for _, role := range []string{"cluster-admin", "power", "eks:node-manager", "eks:nodewatcher", "system:auth-delegator", "eks:service-operations", "eks:addon-manager", "vpc-resource-controller-role"} {
+					clusterRole(role, fullWildcard)(snap)
+				}
 				snap.Offline = isOffline
 				return snap
 			}
