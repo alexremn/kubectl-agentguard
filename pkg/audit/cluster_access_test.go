@@ -24,7 +24,7 @@ resource "aws_iam_role_policy" "bot" {
 }
 resource "aws_iam_role" "deploy" {
   name               = "deploy"
-  assume_role_policy = jsonencode({ Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = aws_iam_role.bot.arn } }] })
+  assume_role_policy = jsonencode({ Statement = [{ Effect = "Allow", Action = ["sts:AssumeRole", "sts:TagSession"], Principal = { AWS = aws_iam_role.bot.arn } }] })
 }
 resource "aws_eks_pod_identity_association" "bot" {
   cluster_name    = "prod"

@@ -177,6 +177,8 @@ type step struct {
 	note  string // when the step holds, for what has to do with access to EKS
 	trust string // of the IAM role that the step leads to, as eks.Role.TrustKind says it
 
+	isTagged bool // the session of the IAM role that the step leads to has the tags of EKS Pod Identity
+
 	shown *Evidence // set for an IAM role from the start, for a grant once a path needs it
 }
 
@@ -186,7 +188,7 @@ type reach struct {
 	into     map[string][]*step
 	onNodes  map[Subject]bool // see isOnNode, with the groups of their namespaces
 	warnings []string
-	roleSets map[Subject][]string // the other keys of IAM roles, see roleChains
+	access   *clusterAccess
 
 	isImpersonationAsked bool // the goal is a permission to impersonate
 }
@@ -256,7 +258,7 @@ func goalKeys(goal string, access *Access) []string {
 }
 
 func (r *resolver) newReach(access *Access) *reach {
-	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}, roleSets: r.access.sets}
+	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}, access: &r.access}
 	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef][]*kube.Workload{}}
 	for _, s := range r.byScope[clusterScope] {
 		pods.add(s.Namespace, r.workloads[s])
@@ -500,10 +502,19 @@ const (
 
 // place is where a way can be: a subject whose credentials it has, or one that it only acts as. Impersonation gives no token,
 // so it does not lead on to an IAM role. Nor to another impersonation, because the API server asks for the permission of the
-// one who sends the request.
+// one who sends the request. The session of an IAM role has the tags of EKS Pod Identity or not, see roleTags.
 type place struct {
 	subject  Subject
 	actsOnly bool
+	isTagged bool
+}
+
+// statesOf returns the places where a way can be at s.
+func statesOf(s Subject) [2]place {
+	if s.Kind == KindIAMRole {
+		return [2]place{{subject: s}, {subject: s, isTagged: true}}
+	}
+	return [2]place{{subject: s}, {subject: s, actsOnly: true}}
 }
 
 // onward is the next step on a shortest way, and the place it leads to; none when it leads to the goal.
@@ -530,13 +541,16 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 	next := map[place]onward{}
 	var fromNode *place
 	type visit struct {
-		key      string
-		actsOnly bool
+		key                string
+		actsOnly, isTagged bool
 	}
 	seen := map[visit]bool{}
 	var queue []place
 	arrive := func(key string, to *place) {
-		v := visit{key, to != nil && to.actsOnly}
+		v := visit{key: key}
+		if to != nil {
+			v.actsOnly, v.isTagged = to.actsOnly, to.isTagged
+		}
 		if seen[v] {
 			return
 		}
@@ -549,8 +563,11 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 			if to != nil && to.actsOnly != e.actsOnly || target != nil && e.from == *target {
 				continue
 			}
-			for _, from := range []place{{e.from, false}, {e.from, true}} {
-				if _, known := next[from]; known || from.actsOnly && g.needsCredentials(e) {
+			if to != nil && e.kind == iamRoleStep && to.isTagged != e.isTagged {
+				continue
+			}
+			for _, from := range statesOf(e.from) {
+				if _, known := next[from]; known || from.actsOnly && g.needsCredentials(e) || e.kind == assumeRoleStep && from.isTagged != to.isTagged {
 					continue
 				}
 				next[from] = onward{e, to, key, length}
@@ -563,14 +580,20 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 			arrive(key, nil)
 		}
 	} else {
-		queue = append(queue, place{*target, false}, place{*target, true})
+		states := statesOf(*target)
+		queue = append(queue, states[:]...)
 	}
 	for len(queue) > 0 { // all places of one length at a time
 		level := queue
 		queue = nil
 		for _, to := range level {
-			for _, key := range slices.Concat(setsOf(to.subject), g.roleSets[to.subject]) {
+			for _, key := range setsOf(to.subject) {
 				arrive(key, &to)
+			}
+			if !to.isTagged || g.access.tags[to.subject].isAdmitted {
+				for _, key := range g.access.sets[to.subject] {
+					arrive(key, &to)
+				}
 			}
 			if g.onNodes[to.subject] {
 				arrive(onNodes, &to)
@@ -590,7 +613,7 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 
 // follow writes down the way from s to the goal, or nothing when there is none.
 func (r *resolver) follow(w *ways, s Subject, goal string) []PathStep {
-	at := place{subject: s}
+	at := r.access.start(s)
 	if own := r.hostPodOf(s); own != nil && w.fromNode != nil && w.fromNode.subject != s {
 		if direct := w.next[at].length; direct == 0 || direct > 1+w.next[*w.fromNode].length {
 			return r.followOverNode(w, own, goal)

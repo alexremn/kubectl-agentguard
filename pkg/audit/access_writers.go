@@ -98,37 +98,49 @@ func (c *clusterAccess) dropUnreached(principals map[Subject]bool, listed []Subj
 			members[key] = append(members[key], s)
 		}
 	}
-	isReached := map[Subject]bool{}
-	var queue []Subject
-	reach := func(subjects []Subject) {
-		for _, s := range subjects {
-			if !isReached[s] {
-				isReached[s] = true
-				queue = append(queue, s)
-			}
+	type set struct {
+		key      string
+		isTagged bool
+	}
+	isReached, isDone := map[place]bool{}, map[set]bool{}
+	var queue []place
+	reach := func(at place) {
+		if !isReached[at] {
+			isReached[at] = true
+			queue = append(queue, at)
 		}
 	}
-	reach(listed)
+	for _, s := range listed {
+		reach(c.start(s))
+	}
 	for _, roles := range c.podRoles {
-		for s := range roles {
-			reach([]Subject{s})
+		for s, e := range roles {
+			reach(place{subject: s, isTagged: e.isTagged})
+			reach(c.start(s)) // it is listed itself, and others may get it without the tags
 		}
 	}
 	for len(queue) > 0 {
-		s := queue[0]
+		at := queue[0]
 		queue = queue[1:]
-		for _, named := range c.steps[s] {
+		for _, named := range c.steps[at.subject] {
 			if named.step.kind != assumeRoleStep {
 				continue
 			}
 			for _, key := range named.keys {
-				reach(members[key])
-				delete(members, key) // all of them are reached now
+				if isDone[set{key, at.isTagged}] {
+					continue
+				}
+				isDone[set{key, at.isTagged}] = true
+				for _, s := range members[key] {
+					if !at.isTagged || c.tags[s].isAdmitted {
+						reach(place{subject: s, isTagged: at.isTagged})
+					}
+				}
 			}
 		}
 	}
 	for s := range principals {
-		if !isReached[s] {
+		if !isReached[place{subject: s}] && !isReached[place{subject: s, isTagged: true}] {
 			delete(principals, s)
 		}
 	}

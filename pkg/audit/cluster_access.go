@@ -31,11 +31,22 @@ type clusterAccess struct {
 	steps    map[Subject][]namedStep       // to users, groups and other roles
 	sets     map[Subject][]string          // the keys of the sets of roles that a role is in, see roleChains
 	podRoles map[Subject]map[Subject]*step // the IAM roles of a ServiceAccount
+	tags     map[Subject]roleTags          // of the IAM roles in the files
 	spelling map[Subject]string            // the name of a principal, by its subject in small letters
 	setting  setting
 	size     int // how many grants
 	warnings []string
 }
+
+// roleTags is what matters about the session tags of EKS Pod Identity. A session keeps them on its whole way, and AWS
+// refuses it the next role if that does not allow sts:TagSession.
+type roleTags struct {
+	ofPods, all bool // these sessions of the role have the tags, see eks.Inventory.AlwaysTagged
+	isAdmitted  bool // the role allows them
+}
+
+// start is where a way from s begins.
+func (c *clusterAccess) start(s Subject) place { return place{subject: s, isTagged: c.tags[s].all} }
 
 type namedStep struct {
 	step *step
@@ -137,9 +148,7 @@ func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, in 
 	var all []eks.ClusterAccess
 	all, c.warnings = accessOf(snap, iam)
 	if iam != nil {
-		for _, role := range iam.Roles {
-			c.roles(role)
-		}
+		c.addTags(iam)
 	}
 	principals := map[Subject]bool{}
 	for i := range all {
@@ -166,6 +175,28 @@ func (r *resolver) addClusterAccess(snap *kube.Snapshot, iam *eks.Inventory, in 
 	r.subjects = append(r.subjects, slices.Collect(maps.Keys(principals))...)
 	slices.SortFunc(r.subjects, compareSubjects)
 	return nil
+}
+
+// addTags notes what is known about the session tags of the roles. Of several that are one subject, what stops least counts.
+// One without a trust policy says nothing if another has one: it is the record of a policy alone.
+func (c *clusterAccess) addTags(iam *eks.Inventory) {
+	c.tags = map[Subject]roleTags{}
+	hasTrust := map[Subject]bool{}
+	for _, role := range iam.Roles {
+		for _, s := range c.roles(role) {
+			hasTrust[s] = hasTrust[s] || role.Trust != nil
+		}
+	}
+	for _, role := range iam.Roles {
+		ofPods, all := iam.AlwaysTagged(role)
+		for _, s := range c.roles(role) {
+			if role.Trust == nil && hasTrust[s] {
+				continue
+			}
+			t, isKnown := c.tags[s]
+			c.tags[s] = roleTags{ofPods && (t.ofPods || !isKnown), all && (t.all || !isKnown), role.AdmitsSessionTags() || t.isAdmitted}
+		}
+	}
 }
 
 // warnUnnamed names the roles of which it is not known whether they are one that gets in.
@@ -373,7 +404,7 @@ func (r *resolver) addPodRoles(iam *eks.Inventory, principals map[Subject]bool) 
 		if r.access.podRoles[s] == nil {
 			r.access.podRoles[s] = map[Subject]*step{}
 		}
-		r.access.podRoles[s][role] = &step{kind: iamRoleStep, from: s, trust: trust, shown: &Evidence{Summary: how + " IAM role " + role.Name, Source: source}}
+		r.access.podRoles[s][role] = &step{kind: iamRoleStep, from: s, trust: trust, isTagged: r.access.tags[role].ofPods, shown: &Evidence{Summary: how + " IAM role " + role.Name, Source: source}}
 	}
 	trusts := map[Subject]string{}
 	if iam != nil {
@@ -421,7 +452,7 @@ func (g *reach) addAccessSteps(c *clusterAccess, s Subject) {
 func (r *resolver) throughPodRole(w *ways, s Subject, goal string) []PathStep {
 	var best *place
 	for _, role := range slices.SortedFunc(maps.Keys(r.access.podRoles[s]), compareSubjects) {
-		at := place{subject: role}
+		at := place{subject: role, isTagged: r.access.podRoles[s][role].isTagged}
 		if length := w.next[at].length; length > 0 && (best == nil || length < w.next[*best].length) {
 			best = &at
 		}

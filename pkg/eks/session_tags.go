@@ -67,9 +67,18 @@ func (inv *Inventory) noteTags(tags sessionTags, roles []*Role) {
 	}
 }
 
-// admitsTags reports whether the trust policy of the role may allow sts:TagSession to the session of a role. Which role a
+// AlwaysTagged says of which sessions of the role the files tell that they have the tags of EKS Pod Identity: of those that
+// pods get directly, and of all. A role that somebody else gets as well has sessions without them.
+func (inv *Inventory) AlwaysTagged(role *Role) (ofPods, all bool) {
+	if inv.sessionTagsOf(role) != hasTags {
+		return false, false
+	}
+	return true, !slices.ContainsFunc(role.Trust.Statements, func(s Statement) bool { return s.Effect == "Allow" && !trustsOnlyPodIdentity(&s) })
+}
+
+// AdmitsSessionTags reports whether the trust policy of the role may allow sts:TagSession to the session of a role. Which role a
 // statement names is not compared.
-func (r *Role) admitsTags() bool {
+func (r *Role) AdmitsSessionTags() bool {
 	return r.Trust == nil || r.Trust.Incomplete || slices.ContainsFunc(r.Trust.Statements, func(s Statement) bool {
 		return s.Effect == "Allow" && !trustsOnlyServices(&s) && (covers(&s, tagSession) || countUnknown(s.Actions) > 0)
 	})

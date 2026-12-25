@@ -174,7 +174,7 @@ func (g *roleGraph) assumableBy(caller *Role, isTagged bool) []*Role {
 	}
 	next[i] = make([]*Role, 0, len(assumable)) // never nil
 	for _, role := range assumable {
-		if !isTagged || role.admitsTags() {
+		if !isTagged || role.AdmitsSessionTags() {
 			next[i] = append(next[i], role)
 		}
 	}
@@ -431,7 +431,7 @@ func (inv *Inventory) warnUnfollowed() {
 			}
 		})
 	}
-	inv.warnUntagged(graph, reached, "not followed", isPowerful)
+	inv.warnUntagged(graph, reached, "AG007 and AG009 do not follow it", isPowerful)
 	inv.warnRequestTags(reached)
 	isReached := func(role *Role) bool { return reached[role] }
 	for role, source := range graph.trustsUnknown {

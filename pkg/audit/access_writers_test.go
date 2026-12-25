@@ -132,9 +132,7 @@ func TestPaths_PrefersTheAccessEntryToAWSAuth(t *testing.T) {
 
 func TestPaths_AnAdministratorRoleIsOneByItsOwnPolicy(t *testing.T) {
 	const accounts = "\n---\n{apiVersion: v1, kind: ServiceAccount, metadata: {name: bot, namespace: agents}}\n"
-	const refusesTags = `Action = "sts:AssumeRole", Principal = { AWS`
-	terraform := strings.Replace(accessTerraform, refusesTags, `Action = ["sts:AssumeRole", "sts:TagSession"], Principal = { AWS`, 1)
-	snap, iam := loadAccess(t, accounts, terraform+rolePolicy("deploy", "*"))
+	snap, iam := loadAccess(t, accounts, accessTerraform+rolePolicy("deploy", "*"))
 	want := []string{"IAMRole/bot: assume-role IAMRole/deploy, iam-policy aws-admin", "IAMRole/deploy: iam-policy aws-admin", "ServiceAccount/agents/bot: iam-role aws-admin"}
 	if got := wayTexts(mustPaths(t, snap, iam, PathOptions{Goal: GoalAWSAdmin}).Paths); !slices.Equal(got, want) {
 		t.Errorf("paths = %q, want %q", got, want)
