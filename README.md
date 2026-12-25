@@ -106,7 +106,7 @@ Reports every finding for the selected subjects.
 | `-f`, `--filename` | Manifest file or directory to read instead of a cluster. Repeatable; `-` is standard input. |
 | `-n`, `--namespace` | Audit one namespace. See [Which subjects are audited](#which-subjects-are-audited). |
 | `-A`, `--all-namespaces` | Audit every namespace. Wins over `-n`; the default with `-f`. |
-| `--all-subjects` | Audit every subject, not only those that look like an agent or automation. Against a cluster, most identities of Kubernetes' own components are skipped; those that an installer such as kubeadm binds itself are reported. |
+| `--all-subjects` | Audit every subject, not only those that look like an agent or automation. Against a cluster, most identities of the components of Kubernetes and EKS themselves are skipped; those that an installer such as kubeadm binds itself are reported. |
 | `--agent-label` | Audit the ServiceAccounts that match a label selector, or whose workloads do. |
 | `--subject` | Audit only this subject. Repeatable. |
 | `--iam-dir` | Directory with Terraform or JSON IAM policies, for AG007 and AG009. |
@@ -281,7 +281,7 @@ The exit code is 2 if the change adds a path, for a subject or for pods, also wh
 - Nothing is deleted: that an object is missing in the change does not say that it goes away.
 - A path is who gets to which goal. Another way to a goal that the subject reaches anyway is not shown.
 - `added for pods` has the workloads whose pods reach a goal only now, although their ServiceAccount did before: whoever wrote such a manifest now acts as that ServiceAccount. It can be a new workload, or one that gets there only now because of another ServiceAccount, the token or access to its node. A new version of a workload that reached the goal already is not in it, nor is a pod without a token, unless it gets there with an IAM role or over its node. If the cluster does not let you list workloads, those of the change count as new. With `--to` and a ServiceAccount, a new pod that runs as that one itself is not shown.
-- Kubernetes' own identities, which `paths` else leaves out, are looked at like all others.
+- The identities of Kubernetes and EKS themselves, which `paths` else leaves out, are looked at like all others.
 - A symbolic link in a directory of the change is an error, because `kubectl apply` would read it. Warnings, for example about a role that is not in the input, do not change the exit code.
 - With `-f` on files that were written from a cluster, an aggregated ClusterRole keeps the rules that are in the file. Then a change that narrows one of its parts does not show as removed.
 - `--iam-dir` counts for both sides, so a change of IAM policies or access entries does not show. A change of `aws-auth` does, if its manifest is in `--with`. Against a cluster, everybody in it counts as new, because the one of the cluster is not read.
@@ -296,7 +296,7 @@ Flags: `-f`, `--iam-dir`, `--eks-cluster`, `--to`, `--with`, `-o table|json|yaml
 kubectl agentguard who-can delete persistentvolumeclaims -n agents -f examples/vulnerable-agent.yaml
 ```
 
-Shows who has a permission, and who can get to it over other identities, with the steps. `holds` marks those that have it themselves. Whoever can run a pod where a Secret or ConfigMap is can mount it, so that counts for `get` on these. Types are written as for `kubectl`, `TYPE[.GROUP][/NAME]`; give the group for custom resources, which are taken to belong to a namespace. `-n` asks about one namespace, without it any namespace counts.
+Shows who has a permission, and who can get to it over other identities, with the steps. `holds` marks those that have it themselves. Whoever can run a pod where a Secret or ConfigMap is can mount it, so that counts for `get` on these. Types are written as for `kubectl`, `TYPE[.GROUP][/NAME]`; give the group for custom resources, which are taken to belong to a namespace. `-n` asks about one namespace, without it any namespace counts. Against a cluster, the identities of Kubernetes and EKS themselves are left out, as by `paths`; the first line says how many.
 
 Flags: `-f`, `-n`, `--subresource`, `-o table|json|yaml`.
 
@@ -556,7 +556,7 @@ By default `audit` selects subjects that look like an AI agent or automation. Th
 
 The summary line says how many subjects were skipped, and how many of them only because of this heuristic. To choose otherwise:
 
-- `--all-subjects` audits everything. Against a cluster it skips the identities of Kubernetes' own components that it recognizes by their names and default bindings. Some remain, such as `kubeadm:cluster-admins` and `kube-apiserver-kubelet-client` in a cluster made by kubeadm. Offline it skips nothing.
+- `--all-subjects` audits everything. Against a cluster it skips the identities of Kubernetes' own components that it recognizes by their names and default bindings, and the users and groups that EKS makes for itself, such as `eks:node-manager`, as long as all their bindings have the names that EKS uses. These are the 17 of EKS 1.37; another version can have some that are reported. Some remain, such as `kubeadm:cluster-admins` and `kube-apiserver-kubelet-client` in a cluster made by kubeadm. Offline it skips nothing.
 - `--agent-label app.kubernetes.io/component=agent` audits the ServiceAccounts whose labels, or whose workloads' labels, match the selector. It selects no users or groups.
 - `--subject agents/ai-agent` audits only what you name.
 
@@ -665,7 +665,7 @@ General:
 - The authenticator decides who is in a group, so it is not visible in RBAC. A user or a group is audited with its own bindings and those of `system:authenticated`. Who is in `system:masters` is unknown.
 - Exec, attach or port-forward in a single namespace without access to Secrets is not a finding. `explain` shows exec and attach as an escalation path.
 - What cannot be resolved is a warning, and a warning changes the exit code only with `--strict`.
-- The keyword heuristic, the database names of AG006 and the recognition of Kubernetes' own identities in a live `--all-subjects` audit are heuristics on names and labels. They can miss and they can match too much.
+- The keyword heuristic, the database names of AG006 and the recognition of the identities of Kubernetes and EKS themselves, in `paths`, `who-can` and `audit --all-subjects` against a cluster, are heuristics on names and labels, which whoever can write bindings controls. They can miss and they can match too much.
 - The blast radius follows escalation paths for one step only; `paths` follows them all the way.
 - `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. Nor do they follow what AG011, AG012 and AG013 report, or writes to admission policies: a subject with such a grant can reach more than they say. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace (only the way over a node goes by the name of the pod), and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
 - Of a node, `paths` and `who-can` know only the tokens of the ServiceAccounts and IAM roles of the pods on it. They do not know the Secrets that these pods mount, the identity of the kubelet, or what a control plane node has: there it is cluster-admin. They read the Pod Security labels, but not other admission policies (such as Kyverno, Gatekeeper or ValidatingAdmissionPolicy), the defaults and exemptions in the configuration of the API server, or node types that run no privileged pods, such as EKS Fargate. They miss a pod whose way to the node is a PersistentVolume, an ephemeral container that it already has, or a Windows HostProcess container, and somebody who runs pods with one identity and changes the Pod Security label with another. If a grant names a pod, they find its workload by that name, and miss it when Kubernetes has shortened the name, as it does for a DaemonSet from 58 characters and a Deployment from about 47. A pod that is over counts like one that runs. `audit`, `explain` and `suggest` do not follow a pod to its node at all; `audit` says so in a note.

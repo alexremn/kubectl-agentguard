@@ -54,7 +54,7 @@ type PathReport struct {
 	Goals    []string `json:"goals"` // what was looked for
 	Paths    []Path   `json:"paths"` // by goal, the shortest first
 	Subjects int      `json:"subjects"`
-	Skipped  int      `json:"skipped"` // Kubernetes' own identities
+	Skipped  int      `json:"skipped"` // the identities of Kubernetes and EKS themselves
 	Warnings []string `json:"warnings"`
 
 	waysTo map[string]*ways // by goal
@@ -72,7 +72,7 @@ func Paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathRepo
 			return nil, err
 		}
 	}
-	return r.paths(snap, iam, opts, r.isBootstrapIdentity)
+	return r.paths(snap, iam, opts, r.isBuiltIn)
 }
 
 // paths is Paths without the subjects that isLeftOut picks, unless opts.From names one.

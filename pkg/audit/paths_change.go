@@ -60,7 +60,7 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	old.addPeople(all.subjects)
 	next.addPeople(all.subjects)
 
-	nobody := func(Subject) bool { return false } // a change could hide behind one of Kubernetes' own identities
+	nobody := func(Subject) bool { return false } // a change could hide behind one of the identities of Kubernetes or EKS themselves
 	oneSide := func(r *resolver, snap *kube.Snapshot) (*PathReport, error) {
 		report, err := r.paths(snap, iam, opts, nobody)
 		if errors.Is(err, ErrSubjectNotFound) {

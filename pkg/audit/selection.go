@@ -62,7 +62,7 @@ func (r *resolver) skippedByName(opts Options, selected []Subject) int {
 	}
 	n := 0
 	for _, s := range r.inNamespace(opts.Namespace) {
-		if _, found := slices.BinarySearchFunc(selected, s, compareSubjects); !found && !r.isBootstrapIdentity(s) {
+		if _, found := slices.BinarySearchFunc(selected, s, compareSubjects); !found && !r.isBuiltIn(s) {
 			n++
 		}
 	}
@@ -72,7 +72,7 @@ func (r *resolver) skippedByName(opts Options, selected []Subject) int {
 func (r *resolver) isWanted(s Subject, opts Options) bool {
 	switch {
 	case opts.AllSubjects:
-		return !r.isBootstrapIdentity(s)
+		return !r.isBuiltIn(s)
 	case opts.AgentSelector != nil:
 		return r.matchesSelector(s, opts.AgentSelector)
 	default:
@@ -107,6 +107,44 @@ func isBroadIdentity(s Subject) bool {
 	default:
 		return false
 	}
+}
+
+// isBuiltIn recognizes the identities that the cluster itself made, as long as they hold only what it gave them.
+func (r *resolver) isBuiltIn(s Subject) bool { return r.isBootstrapIdentity(s) || r.isEKSIdentity(s) }
+
+// eksIdentities has the users and groups that EKS makes for its own components, as of a cluster of version 1.37, with the
+// names of their bindings other than their own name. It is a list, because anybody can call a group "eks:developers".
+var eksIdentities = map[Subject][]string{
+	{Kind: KindUser, Name: "eks:addon-manager"}:                 {eksAddonAdmin},
+	{Kind: KindUser, Name: "eks:authenticator"}:                 nil,
+	{Kind: KindUser, Name: "eks:az-poller"}:                     nil,
+	{Kind: KindUser, Name: "eks:cluster-event-watcher"}:         nil,
+	{Kind: KindUser, Name: "eks:coredns-autoscaler"}:            nil,
+	{Kind: KindUser, Name: "eks:fargate-manager"}:               nil,
+	{Kind: KindUser, Name: "eks:fargate-scheduler"}:             nil,
+	{Kind: KindUser, Name: "eks:kms-storage-migrator"}:          nil,
+	{Kind: KindUser, Name: "eks:network-policy-controller"}:     nil,
+	{Kind: KindUser, Name: "eks:network-webhooks"}:              nil,
+	{Kind: KindUser, Name: "eks:node-manager"}:                  nil,
+	{Kind: KindUser, Name: "eks:nodewatcher"}:                   nil,
+	{Kind: KindUser, Name: "eks:pod-identity-mutating-webhook"}: nil,
+	{Kind: KindUser, Name: "eks:telemetry-server"}:              {"eks:telemetry-server:system:auth-delegator", "eks:telemetry-server:extension-apiserver-authentication-reader"},
+	{Kind: KindUser, Name: "eks:vpc-resource-controller"}:       {"vpc-resource-controller-rolebinding", "eks-vpc-resource-controller-rolebinding"},
+	{Kind: KindGroup, Name: "eks:kube-proxy-windows"}:           nil,
+	{Kind: KindGroup, Name: "eks:service-operations"}:           nil,
+}
+
+const eksAddonAdmin = "eks:addon-cluster-admin" // the one binding of EKS to cluster-admin
+
+// isEKSIdentity recognizes the identities of EKS itself. EKS puts no label on their bindings, so this is about names
+// alone, and whoever can write bindings controls those.
+func (r *resolver) isEKSIdentity(s Subject) bool {
+	more, isListed := eksIdentities[s]
+	return isListed && !r.offline && !slices.ContainsFunc(r.bindings[s], func(b *binding) bool {
+		name := b.ref.Name
+		return name != s.Name && !slices.Contains(more, name) || b.namespace != "" && b.namespace != systemNamespace ||
+			b.isToClusterAdmin() && name != eksAddonAdmin
+	})
 }
 
 // isBootstrapIdentity recognizes the identities of Kubernetes' own components, as long as they hold only what

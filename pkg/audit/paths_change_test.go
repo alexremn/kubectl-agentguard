@@ -118,6 +118,17 @@ func TestComparePaths_LooksAtTheComponentsOfKubernetesToo(t *testing.T) {
 	}
 }
 
+func TestComparePaths_LooksAtTheIdentitiesOfEKSToo(t *testing.T) {
+	nodes := user("eks:node-manager")
+	with := func(rules ...rbacv1.PolicyRule) *kube.Snapshot {
+		return snapshot(clusterRole("eks:node-manager", rules...), clusterBinding("eks:node-manager", "eks:node-manager", nodes))
+	}
+	c := mustCompare(t, with(getPods), with(everything), PathOptions{Goal: GoalClusterAdmin})
+	if got, want := ends(c.Added), []string{nodes.String() + " > cluster-admin"}; !slices.Equal(got, want) {
+		t.Errorf("added = %v, want %v", got, want)
+	}
+}
+
 // Users and groups are no objects: they are there, with what their groups have, also when no binding names them.
 func TestComparePaths_ANameInABindingMakesNoNewUser(t *testing.T) {
 	alice, bob := user("alice"), user("bob")

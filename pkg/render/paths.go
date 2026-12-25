@@ -109,7 +109,7 @@ func PathsTable(w io.Writer, r *audit.PathReport) error {
 		}
 		text := fmt.Sprintf("%s: reached by %d of %s", goal, n, count(r.Subjects, "subject"))
 		if r.Skipped > 0 {
-			text += fmt.Sprintf(" (%d of Kubernetes itself left out)", r.Skipped)
+			text += fmt.Sprintf(" (%d of the cluster itself left out)", r.Skipped)
 		}
 		b.WriteString(Sanitize(text) + "\n")
 		for _, line := range lines {
