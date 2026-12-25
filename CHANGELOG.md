@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - Against a cluster, `paths`, `who-can` and `audit --all-subjects` leave out the users and groups that EKS makes for itself, such as `eks:node-manager` and `eks:addon-manager`, as they do with those of Kubernetes. One that has another binding, or a binding to another role, than EKS gives it is shown. So is a way over such an identity, and `paths user:eks:node-manager` shows where it gets. Nothing changes for the files of `-f` and for `paths --with`.
-- An entry of `--exceptions` for one of these identities now matches no finding in `audit --all-subjects` against a cluster. That is a warning, so `--strict` fails until the entry is removed.
+- An entry of `--exceptions` for one of these identities now matches no finding in `audit -A --all-subjects` against a cluster. That is a warning, so `--strict` fails until the entry is removed.
 
 ## 0.11.2 - 2026-12-25
 
