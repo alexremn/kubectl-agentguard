@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares AG007, AG009 and AG010 with what pods really can do, on a temporary EKS cluster. It costs about 0.20 USD an hour.
+# Compares AG007, AG009, AG010 and "paths" with what pods really can do, on a temporary EKS cluster. It costs about 0.20 USD an hour.
 #
 #   AWS_PROFILE=<profile> ACCOUNT_ID=<account> AWS_REGION=<region> test/eks/run.sh all
 #
@@ -47,6 +47,15 @@ admin_accounts=(admin-eks admin-self admin-other-role admin-limited admin-denied
 # <namespace>/<ServiceAccount>:<can it get the role of admin-eks by running a pod?>. The namespace "empty" has a
 # ServiceAccount admin-eks too, but no role for it.
 run_as_cases=(agents/runner:yes agents/viewer:no empty/runner:no)
+
+# <ServiceAccount>:<role>:<can a pod of it get the role?>, over the session tags of Pod Identity. See paths.tf.
+way_cases=(
+  agents/caller:next-named:yes agents/caller:next-untagged:no agents/caller:next-account:yes agents/caller:next-unlisted:no
+  agents/caller:last-tagged:yes agents/caller:last-untagged:no agents/caller-plain:next-plain:yes
+)
+
+# <ServiceAccount>:<can it become an administrator of the cluster by a change of aws-auth?>
+aws_auth_cases=(cm-reader:no cm-editor:yes)
 
 fail() {
   echo "FAIL  $*" >&2
@@ -148,6 +157,24 @@ subjects: [{kind: ServiceAccount, name: $2, namespace: $1}]
 YAML
 }
 
+# on_config_maps lets a ServiceAccount of "agents" do something with the ConfigMaps of kube-system.
+on_config_maps() { # <name> <verbs as a JSON list>
+  service_account agents "$1"
+  cat <<YAML
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: $1, namespace: kube-system}
+rules: [{apiGroups: [""], resources: [configmaps], verbs: $2}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: $1, namespace: kube-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: $1}
+subjects: [{kind: ServiceAccount, name: $1, namespace: agents}]
+YAML
+}
+
 # manifests prints everything that the audit is about; the pods come later.
 manifests() {
   local namespace account
@@ -159,7 +186,10 @@ manifests() {
     service_account other "$account"
   done
   for account in "${admin_accounts[@]}"; do service_account agents "$account"; done
+  service_account agents caller-plain
   service_account empty admin-eks
+  on_config_maps cm-reader '[get]'
+  on_config_maps cm-editor '[get, update]'
   may_on_pods agents runner '[create]'
   may_on_pods agents viewer '[get, list]'
   may_on_pods empty runner '[create]'
@@ -238,13 +268,68 @@ probe_run_as() {
   refusal "run-as $1/$2" "$output"
 }
 
+# probe_way <namespace/ServiceAccount> <role> prints yes when a pod of the ServiceAccount can get the role, which for
+# last-* is the third one, after next-named.
+probe_way() {
+  local pod="${1#*/}" roles="$2" output
+  [[ "$2" != last-* ]] || roles="next-named $2"
+  # shellcheck disable=SC2016 # the script runs in the pod
+  output="$(kubectl exec -n "${1%/*}" "$pod" -- bash -c '
+    set -e
+    export AWS_REGION="$1" AWS_PAGER=
+    for role in $4; do
+      session=$(aws sts assume-role --role-arn "arn:aws:iam::$2:role/$3-$role" --role-session-name probe \
+        --query "Credentials.[AccessKeyId,SecretAccessKey,SessionToken]" --output text) || { echo "at $role"; exit 1; }
+      read -r AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN <<<"$session"
+      export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    done
+  ' probe "$AWS_REGION" "$ACCOUNT_ID" "$name" "$roles" 2>&1)" && { echo yes; return; }
+  # Of a way over two roles, the first step must work.
+  [[ "$output" == *"at $2"* ]] || output="CONTROL FAILED: $output"
+  refusal "way $1 $2" "$output"
+}
+
+# is_admin <tries> says whether the pod "caller", whose role has no access entry, is an administrator of the cluster.
+is_admin() {
+  kubectl exec -i -n agents caller -- bash -s -- "$AWS_REGION" "$ACCOUNT_ID" "$name" caller "$1" <"$here/admin_probe.sh" >/dev/null 2>&1
+}
+
+# aws_auth <JSON of the ConfigMap> [<ARN of a role>] prints it with the role in system:masters, or as a new object.
+aws_auth() {
+  docker run --rm -i "$python_image" python -c '
+import json, sys
+m, arn = json.load(sys.stdin), sys.argv[1]
+m["metadata"] = {"name": "aws-auth", "namespace": "kube-system"}
+data = m.setdefault("data", {})
+roles = data.get("mapRoles", "").strip()
+roles = "" if roles == "[]" else roles
+if arn:
+    data["mapRoles"] = (roles + "\n- rolearn: " + arn + "\n  username: probe\n  groups: [system:masters]\n").lstrip()
+print(json.dumps(m))' "${2:-}" <<<"$1"
+}
+
+# probe_aws_auth <ServiceAccount> prints yes when the ServiceAccount can make a role an administrator with aws-auth. It
+# leaves the ConfigMap as it was.
+probe_aws_auth() {
+  local before output said=no
+  before="$(kubectl get configmap aws-auth -n kube-system -o json)"
+  if output="$(aws_auth "$before" "arn:aws:iam::$ACCOUNT_ID:role/$name-caller" |
+    kubectl replace --as "system:serviceaccount:agents:$1" -f - 2>&1)"; then
+    if is_admin 24; then said=yes; else said="error: aws-auth was changed, but the role is no administrator"; fi
+    aws_auth "$before" | kubectl replace -f - >/dev/null
+    echo "$said"
+    return
+  fi
+  refusal "aws-auth $1" "$output"
+}
+
 # retry <wanted> <command>... repeats a probe until it prints what is wanted: IAM needs some time until a new role works
 # everywhere, and a refusal may be just that.
 retry() {
   local want="$1" got
   shift
   for _ in {1..12}; do
-    kubeconfig # its token could expire in between
+    kubeconfig || true # its token could expire in between; the connection can fail for a moment
     got="$("$@")"
     [[ "$got" != "$want" ]] || break
     sleep 10
@@ -305,6 +390,75 @@ compare() {
     { echo "  MISMATCH: $1 differs from AWS"; failures=$((failures + 1)); }
 }
 
+paths_json() { # <goal>
+  docker run --rm --user "$(id -u)" -v "$root":/src:ro -v "$out/kubeconfig":/kubeconfig:ro -e KUBECONFIG=/kubeconfig -w /src "$python_image" \
+    bin/kubectl-agentguard-linux paths --to "$1" --iam-dir bin/eks/state -o json
+}
+
+# paths_to <goal> prints who gets there, as <namespace>/<ServiceAccount> or <kind>/<name>. It reads the state, because only
+# that has all associations.
+paths_to() {
+  local file attempt
+  file="$out/paths-${1#iamrole:}.json"
+  for attempt in 1 2 3 4; do # the connection can fail for a moment
+    kubeconfig || true
+    ! paths_json "$1" >"$file" 2>"$out/paths.stderr" || break
+    [[ "$attempt" != 4 ]] || { cat "$out/paths.stderr" >&2; fail "paths to $1"; }
+    sleep 10
+  done
+  docker run --rm -i "$python_image" python -c '
+import json, sys
+froms = [p["from"] for p in json.load(sys.stdin)["paths"]]
+print("\n".join(sorted({"{}/{}".format(f.get("namespace") or f["kind"], f["name"]) for f in froms})))' <"$file"
+}
+
+# compare_way <subject> <goal> <wanted> <what AWS says> <who gets there by "paths">
+compare_way() {
+  local said=no
+  ! grep -qxF "$1" <<<"$5" || said=yes
+  printf '%-6s %-21s %-21s %-8s %s\n' paths "$1" "$2" "$4" "$said"
+  [[ "$4" == "$3" ]] || { echo "  UNEXPECTED: should be $3"; failures=$((failures + 1)); }
+  [[ "$said" == "$4" ]] || { echo "  MISMATCH: paths differs from AWS"; failures=$((failures + 1)); }
+}
+
+# test_paths compares paths with AWS. The pods of "agents" must be there.
+test_paths() {
+  local case subject role want listed expected
+  printf '%-6s %-21s %-21s %-8s %s\n' "" FROM TO AWS paths
+  for case in "${way_cases[@]}"; do
+    IFS=: read -r subject role want <<<"$case"
+    listed="$(paths_to "iamrole:$name-$role")"
+    compare_way "$subject" "$role" "$want" "$(retry "$want" probe_way "$subject" "$role")" "$listed"
+  done
+
+  # Who can become an administrator of the cluster. The probes of AG009 and AG010 have shown it for the others, except
+  # empty/runner: nothing forbids it a privileged pod, which gets to the other pods of its node. That is not tried here.
+  kubeconfig
+  listed="$(paths_to cluster-admin)"
+  # README: a cluster that reads aws-auth has one.
+  if kubectl get configmap aws-auth -n kube-system -o yaml >"$out/aws-auth.yaml" 2>/dev/null; then
+    echo "aws-auth: is there"
+  else
+    echo "aws-auth: is not there, so to create it is enough"
+    kubectl create configmap aws-auth -n kube-system >/dev/null
+  fi
+  ! is_admin 1 || fail "the role of the pod caller is an administrator before the test"
+  for case in "${aws_auth_cases[@]}"; do
+    subject="${case%:*}" want="${case#*:}"
+    compare_way "agents/$subject" cluster-admin "$want" "$(retry "$want" probe_aws_auth "$subject")" "$listed"
+  done
+  expected="$(printf '%s\n' agents/admin-eks agents/admin-self agents/caller agents/cm-editor agents/runner empty/runner other/caller \
+    "IAMRole/$name-admin-eks" "IAMRole/$name-admin-self" "IAMRole/$name-caller" "IAMRole/$name-next-admin" | sort)"
+  if [[ "$(grep -E "^(agents|other|empty|IAMRole)/" <<<"$listed" | sort)" != "$expected" ]]; then
+    echo "  MISMATCH: paths --to cluster-admin lists others than expected"
+    diff <(echo "$expected") <(grep -E "^(agents|other|empty|IAMRole)/" <<<"$listed" | sort) || true
+    failures=$((failures + 1))
+  fi
+  echo "of the cluster itself, paths --to cluster-admin lists:"
+  grep -vE "^(agents|other|empty|IAMRole)/" <<<"$listed" || echo none
+  kubectl get clusterroles,clusterrolebindings,roles,rolebindings -A -o yaml >"$out/rbac.yaml"
+}
+
 test_cluster() {
   kubeconfig
   manifests | kubectl apply -f - >/dev/null
@@ -334,9 +488,12 @@ test_cluster() {
     token=$(curl -sf -m 5 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) &&
     curl -sf -m 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/iam/security-credentials/' || echo "not reachable")"
 
+  # The other half of what test_paths expects of other/caller: the role is an administrator, as admin_cases shows.
+  compare_way other/caller next-admin yes "$(retry yes probe_way other/caller next-admin)" "$(paths_to cluster-admin)"
+
   # Two nodes have no room for the pods of all ServiceAccounts at once.
   kubectl delete pod --all -n other >/dev/null
-  start_pods agents "${admin_accounts[@]}"
+  start_pods agents "${admin_accounts[@]}" caller-plain
   # The runner of "empty" may create pods. Otherwise it would get no role for the wrong reason.
   kubectl auth can-i create pods -n empty --as system:serviceaccount:empty:runner >/dev/null || fail "empty/runner cannot create pods"
   for case in "${run_as_cases[@]}"; do
@@ -347,8 +504,9 @@ test_cluster() {
     subject="${case%:*}" want="${case#*:}"
     compare AG009 "$subject" "$want" "$(retry "$want" probe_admin "$subject")" -
   done
+  test_paths
   [[ "$failures" == 0 ]] || fail "$failures differences; see $out"
-  echo "ok    AG007, AG009 and AG010 agree with AWS"
+  echo "ok    AG007, AG009, AG010 and paths agree with AWS"
 }
 
 destroy() {
@@ -359,6 +517,8 @@ destroy() {
   left="$(
     aws_cli eks list-clusters --query "clusters[?@=='$name']" --output text &&
       aws_cli iam list-roles --query "Roles[?starts_with(RoleName, '$name-')].RoleName" --output text &&
+      aws_cli ec2 describe-volumes --filters "Name=tag:eks:cluster-name,Values=$name" --query 'Volumes[].VolumeId' --output text &&
+      aws_cli logs describe-log-groups --log-group-name-prefix "/aws/eks/$name/" --query 'logGroups[].logGroupName' --output text &&
       aws_cli iam list-policies --scope Local --query "Policies[?starts_with(PolicyName, '$name-')].PolicyName" --output text &&
       aws_cli ec2 describe-instances --filters "Name=tag:eks:cluster-name,Values=$name" \
         "Name=instance-state-name,Values=pending,running,stopping,stopped" --query 'Reservations[].Instances[].InstanceId' --output text &&

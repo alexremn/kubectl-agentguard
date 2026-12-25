@@ -2,7 +2,9 @@
 # Runs in a pod, which run.sh pipes it into. Makes the role of the pod an administrator of the cluster, as far as AWS lets
 # it, and proves it with the Secrets of kube-system. Prints "yes" as the last line, or fails with the reason.
 #
-#   admin_probe.sh <region> <account> <cluster> <role without the prefix>
+#   admin_probe.sh <region> <account> <cluster> <role without the prefix> [<tries>]
+#
+# For the role "caller" it changes nothing and only looks whether the pod is an administrator already.
 
 set -euo pipefail
 
@@ -45,16 +47,18 @@ admin-self | admin-other-role)
   ;;
 esac
 
-# The entry can exist already. If it is refused, so is the next call, or that one says that there is no entry.
-aws eks create-access-entry --cluster-name "$cluster" --principal-arn "$arn" >/dev/null || true
-associate AmazonEKSClusterAdminPolicy
+if [[ "$role" != caller ]]; then
+  # The entry can exist already. If it is refused, so is the next call, or that one says that there is no entry.
+  aws eks create-access-entry --cluster-name "$cluster" --principal-arn "$arn" >/dev/null || true
+  associate AmazonEKSClusterAdminPolicy
+fi
 
 token="$(aws eks get-token --cluster-name "$cluster" --query status.token --output text)"
-for _ in {1..12}; do # an access entry needs some seconds
+for ((try = 0; try < ${5:-12}; try++)); do # an access entry needs some seconds
   status="$(curl -s -m 10 -o /dev/null -w '%{http_code}' --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
     -H "Authorization: Bearer $token" https://kubernetes.default.svc/api/v1/namespaces/kube-system/secrets)" || true
   [[ "$status" != 200 ]] || { echo yes; exit; }
   sleep 5
 done
-echo "the policy is associated, but the API server answers $status" >&2
+echo "the API server answers $status" >&2
 exit 1
