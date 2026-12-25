@@ -28,6 +28,7 @@ type roleGraph struct {
 	roles     []*Role
 	byName    map[string][]*Role
 	byAddress map[string][]*Role // by directory and Terraform address
+	byID      map[string][]*Role
 
 	// By what the trust policy of a role says. For unpinned, statements that pin the session tags do not count.
 	trusts        [2]trusts        // for sessions without and with session tags
@@ -59,7 +60,7 @@ type doubt struct {
 func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
 	roles := inv.Roles
 	g := &roleGraph{
-		which: which, roles: roles, tags: map[*Role]sessionTags{}, byName: map[string][]*Role{}, byAddress: map[string][]*Role{},
+		which: which, roles: roles, tags: map[*Role]sessionTags{}, byName: map[string][]*Role{}, byAddress: map[string][]*Role{}, byID: map[string][]*Role{},
 		trustsUnknown: map[*Role]Source{},
 		index:         map[*Role]int{}, next: [2][][]*Role{make([][]*Role, len(roles)), make([][]*Role, len(roles))}, seen: make([]int, len(roles)),
 	}
@@ -69,6 +70,9 @@ func newRoleGraph(inv *Inventory, which sessions) *roleGraph {
 	for i, role := range roles {
 		g.index[role] = i
 		g.byName[role.Name] = append(g.byName[role.Name], role)
+		if role.ID != "" {
+			g.byID[role.ID] = append(g.byID[role.ID], role)
+		}
 		key := addressKey(role.Source, role.Address)
 		g.byAddress[key] = append(g.byAddress[key], role)
 	}
@@ -135,6 +139,8 @@ func (g *roleGraph) addTrust(role *Role, s *Statement, into []trusts) {
 			g.trustsUnknown[role] = s.Source
 		case isAccount(principal):
 			trustAccount()
+		case len(g.byID[principal]) > 0: // AWS shows the ID of a role that is new, or that was deleted
+			callers = g.byID[principal]
 		case isSession: // has the name of the role without its path
 			name, _, _ := strings.Cut(session, "/")
 			target.role, target.isAnyPath = "role/"+name, true

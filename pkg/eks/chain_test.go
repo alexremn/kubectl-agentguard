@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -296,6 +297,43 @@ func TestLoad_FollowsOnlyWhatCanBeARole(t *testing.T) {
 			}
 			if len(inv.Warnings) != 0 {
 				t.Errorf("warnings = %q, want none", inv.Warnings)
+			}
+		})
+	}
+}
+
+// AWS shows the ID of a role in the trust policy of another one for a while after the role was made, and Terraform keeps it in
+// its state.
+func TestCheck_FollowsAssumeRoleIfTheTrustPolicyHasTheIDOfTheRole(t *testing.T) {
+	const id, other = "AROAEXAMPLEEXAMPLE001", "AROAEXAMPLEEXAMPLE002"
+	trust := func(id string) string {
+		return `{"Statement": {"Effect": "Allow", "Action": ["sts:AssumeRole", "sts:TagSession"], "Principal": {"AWS": "` + id + `"}}}`
+	}
+	const open, pass = `{"Statement": [` + openStatementJSON + `]}`, `{"Statement": {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "*"}}`
+	details := func(trusted string) string {
+		return `{"RoleDetailList": [
+			{"RoleName": "agent", "RoleId": "` + id + `", "AssumeRolePolicyDocument": ` + open + `},
+			{"RoleName": "power", "RoleId": "` + other + `", "AssumeRolePolicyDocument": ` + trust(trusted) + `, "RolePolicyList": [{"PolicyName": "p", "PolicyDocument": ` + pass + `}]}]}`
+	}
+	state := func(trusted string) string {
+		return `{"values": {"root_module": {"resources": [
+			{"address": "aws_iam_role.agent", "type": "aws_iam_role", "values": {"name": "agent", "unique_id": "` + id + `", "assume_role_policy": ` + strconv.Quote(open) + `}},
+			{"address": "aws_iam_role.power", "type": "aws_iam_role", "values": {"name": "power", "unique_id": "` + other + `", "assume_role_policy": ` + strconv.Quote(trust(trusted)) + `}},
+			{"address": "aws_iam_role_policy.power", "type": "aws_iam_role_policy", "values": {"role": "power", "policy": ` + strconv.Quote(pass) + `}}]}}}`
+	}
+	for _, tt := range []struct {
+		name, file string
+		want       int
+	}{
+		{"account details", details(id), 1},
+		{"account details, of a deleted role", details("AROAEXAMPLEEXAMPLE003"), 0},
+		{"state", state(id), 1},
+		{"state, of a deleted role", state("AROAEXAMPLEEXAMPLE003"), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := chainSummaries(Check(mustLoad(t, writeFiles(t, map[string]string{"roles.json": tt.file}))))
+			if len(got) != tt.want || tt.want == 1 && !strings.HasPrefix(got[0], "power <- agent: ") {
+				t.Errorf("violations = %q, want %d of power through agent", got, tt.want)
 			}
 		})
 	}

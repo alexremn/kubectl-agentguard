@@ -156,6 +156,9 @@ func (f *jsonFile) walk(v any, role *Role) {
 			if arn, ok := v["Arn"].(string); ok {
 				role.Account = accountOf(arn)
 			}
+			if id, ok := v["RoleId"].(string); ok {
+				role.ID = id
+			}
 			if v[trust] != nil { // "aws iam get-role-policy" does not print it
 				f.within("."+trust, func() { f.addTrust(role, v[trust], trust) })
 			}
@@ -185,7 +188,7 @@ func (f *jsonFile) addResource(resourceType, address string, values map[string]a
 		if role.Name == "" {
 			role.Address = address // all there is to tell the role by
 		}
-		role.Path, role.Account = text("path"), accountOf(text("arn"))
+		role.Path, role.Account, role.ID = text("path"), accountOf(text("arn")), text("unique_id")
 		f.within(".assume_role_policy", func() { f.addTrust(role, values["assume_role_policy"], address) })
 		for _, arn := range stringList(values["managed_policy_arns"]) {
 			f.attach(role, arn)

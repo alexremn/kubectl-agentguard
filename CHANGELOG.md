@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- A trust policy that names a role by its ID (`AROA...`) is followed, if the JSON of the Terraform state or of `aws iam` has the ID of that role. AWS shows the ID for a while after the role was made, and Terraform keeps it in its state. Before, AG007, AG009 and `paths` missed such a way.
+
 ## 0.11.1 - 2026-12-25
 
 ### Fixed

@@ -55,6 +55,7 @@ type Role struct {
 	Name     string      // IAM role name when statically known, else ""
 	Path     string      // "/team/", or "" when not known
 	Account  string      // the number of its AWS account, or "" when not known
+	ID       string      // "AROA...", which AWS shows in trust policies at times, or "" when not known
 	Address  string      // Terraform address or "" for JSON
 	Trust    *Document   // assume-role policy; nil when not found
 	Policies []*Document // identity policies linked to the role
