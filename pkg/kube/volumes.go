@@ -26,11 +26,12 @@ import (
 // Volumes is what the audit knows about the data in PersistentVolumeClaims.
 type Volumes struct {
 	Claims   []Claim // sorted and unique by namespace and name; of a cluster only those that have a volume
-	Others   []Claim // those of a change on the disk of one of Claims: no data of their own is lost with them
+	Others   []Claim // those of a change, or without a volume: no data of their own is lost, but they can get the disk of one of Claims
 	Warnings []string
 
 	data      volumeCollector
 	isOffline bool
+	tooMany   map[stored]bool // the disks with more than maxSharing objects
 }
 
 // Claim is a PersistentVolumeClaim with what becomes of its data.
@@ -259,10 +260,12 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 	isDefined := map[[2]string]bool{}
 	for i := range d.claims {
 		c := &d.claims[i]
-		isDefined[[2]string{c.Namespace, c.Name}] = true
-		if isOffline || c.Spec.VolumeName != "" { // else it has no data yet
-			add(&out.Claims, c)
+		if !isOffline && c.Spec.VolumeName == "" { // it has no data yet
+			add(&out.Others, c)
+			continue
 		}
+		isDefined[[2]string{c.Namespace, c.Name}] = true
+		add(&out.Claims, c)
 	}
 	for i := range d.made {
 		if c := &d.made[i]; !isDefined[[2]string{c.Namespace, c.Name}] { // the controller takes the one that is there
@@ -311,12 +314,12 @@ func mergeClaims(claims []Claim) []Claim {
 // one of them happens to that of all.
 func (v *Volumes) findSharedDisks() {
 	volumes, claims := map[stored][]string{}, map[stored][][2]string{}
-	isCut := false
+	v.tooMany = map[stored]bool{}
 	for i := range slices.Backward(v.data.volumes) { // those of a change first: they must not fall behind the limit
 		if csi := v.data.volumes[i].Spec.CSI; csi != nil {
 			disk := stored{csi.Driver, csi.VolumeHandle}
 			if len(volumes[disk]) >= maxSharing {
-				isCut = true
+				v.tooMany[disk] = true
 				continue
 			}
 			volumes[disk] = appendNew(volumes[disk], v.data.volumes[i].Name)
@@ -332,7 +335,7 @@ func (v *Volumes) findSharedDisks() {
 	all(func(c *Claim) {
 		for _, disk := range c.disks {
 			if len(claims[disk]) >= maxSharing {
-				isCut = true
+				v.tooMany[disk] = true
 				continue
 			}
 			claims[disk] = append(claims[disk], [2]string{c.Namespace, c.Name})
@@ -345,7 +348,7 @@ func (v *Volumes) findSharedDisks() {
 		}
 		c.SameDisk = slices.DeleteFunc(c.SameDisk, func(other [2]string) bool { return other == [2]string{c.Namespace, c.Name} })
 	})
-	if isCut {
+	if len(v.tooMany) > 0 {
 		v.Warnings = append(v.Warnings, fmt.Sprintf("more than %d volumes or claims are for the same disk: only the first %d are looked at", maxSharing, maxSharing))
 	}
 }
@@ -433,12 +436,12 @@ func worseOf(a, b corev1.PersistentVolumeReclaimPolicy) corev1.PersistentVolumeR
 // with returns v with the volumes and snapshots of a change. A new claim has no data to lose, and a snapshot is none before
 // the cluster says so. But both can be for a disk, or a stored snapshot, that is there already. isBoth keeps the old volumes
 // beside the new ones, and the worse one of the old and the new policy of a snapshot.
-func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
+func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 	if v == nil {
-		return nil
+		return nil, nil
 	}
 	d := v.data
-	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), change.claims
+	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), slices.Concat(change.claims, change.made)
 
 	old, isChanged := map[string]*corev1.PersistentVolume{}, map[string]bool{}
 	for i := range v.data.volumes {
@@ -486,7 +489,34 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 		}
 		isSeen[name] = true
 	}
-	return d.resolve(v.isOffline)
+	out := d.resolve(v.isOffline)
+	if err := out.checkSharing(change); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// checkSharing returns an error if a change has more objects for the disk of a claim than are looked at: one of them could
+// hide behind the others.
+func (v *Volumes) checkSharing(change *volumeCollector) error {
+	isTouched := map[stored]bool{}
+	for i := range change.volumes {
+		if csi := change.volumes[i].Spec.CSI; csi != nil {
+			isTouched[stored{csi.Driver, csi.VolumeHandle}] = true
+		}
+	}
+	for i := range v.Others {
+		for _, disk := range v.Others[i].disks {
+			isTouched[disk] = true
+		}
+	}
+	for i := range v.Claims {
+		c := &v.Claims[i]
+		if slices.ContainsFunc(c.disks, func(disk stored) bool { return isTouched[disk] && v.tooMany[disk] }) {
+			return fmt.Errorf("the change has a volume or claim for the same disk as the claim %s/%s, and more than %d are for that one: too many to look at", c.Namespace, c.Name, maxSharing)
+		}
+	}
+	return nil
 }
 
 // aliasWarnings names the new objects of a change for a disk or a stored snapshot that is there already. Who gets at them is

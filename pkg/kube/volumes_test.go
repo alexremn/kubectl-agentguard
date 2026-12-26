@@ -547,3 +547,65 @@ func TestWith_ANewSnapshotIsNoBackupYet(t *testing.T) {
 		t.Errorf("backups = %+v and %+v, want none", a, b)
 	}
 }
+
+const (
+	csiClaim = volumeManifests + `{apiVersion: v1, kind: PersistentVolume, metadata: {name: csi}, spec: {csi: {driver: csi, volumeHandle: h}}}
+---
+{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: x, namespace: shop}, spec: {volumeName: csi}}`
+	aliasFor = "{apiVersion: v1, kind: PersistentVolume, metadata: {name: alias}, spec: {claimRef: {namespace: evil, name: %s}, csi: {driver: csi, volumeHandle: h}}}\n---\n"
+)
+
+func TestWith_AClaimThatAStatefulSetOfTheChangeMakesOnTheSameDisk(t *testing.T) {
+	change := fmt.Sprintf(aliasFor, "data-db-0") + "{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: evil}, spec: {volumeClaimTemplates: [{metadata: {name: data}}]}}"
+	after, both, err := mustLoadStdin(t, csiClaim).With([]string{"-"}, strings.NewReader(change), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []*Volumes{after.Volumes, both.Volumes} {
+		if !slices.Equal(v.Claims[0].SameDisk, [][2]string{{"evil", "data-db-0"}}) {
+			t.Errorf("claims = %+v, others = %+v", v.Claims, v.Others)
+		}
+	}
+}
+
+// A claim of the cluster that waits for a volume is no goal, but it can get the disk of another one.
+func TestWith_AWaitingClaimThatGetsTheSameDisk(t *testing.T) {
+	cluster := fake.NewClientset(
+		&corev1.PersistentVolume{ObjectMeta: objectMeta("", "csi"), Spec: corev1.PersistentVolumeSpec{PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi", VolumeHandle: "h"}}}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: objectMeta("shop", "x"), Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "csi"}},
+		&corev1.PersistentVolumeClaim{ObjectMeta: objectMeta("evil", "waits")})
+	before, err := LoadLive(context.Background(), cluster, LiveOptions{Volumes: snapshotClient()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claimTexts(before); !slices.Equal(got, []string{"shop/x Retain"}) {
+		t.Fatalf("claims before = %q", got)
+	}
+	claim := "{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: waits, namespace: evil}, spec: {volumeName: alias}}"
+	for name, change := range map[string]string{"the volume names the claim": fmt.Sprintf(aliasFor, "waits"), "the claim names the volume": strings.Replace(fmt.Sprintf(aliasFor, "waits"), "claimRef: {namespace: evil, name: waits}, ", "", 1) + claim} {
+		_, both, err := before.With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := both.Volumes.Claims; len(got) != 1 || !slices.Equal(got[0].SameDisk, [][2]string{{"evil", "waits"}}) {
+			t.Errorf("%s: claims = %+v", name, got)
+		}
+	}
+}
+
+// Otherwise a change could hide one object behind many others.
+func TestWith_RefusesTooManyObjectsForOneDisk(t *testing.T) {
+	var change strings.Builder
+	for i := range 101 {
+		fmt.Fprintf(&change, "{apiVersion: v1, kind: PersistentVolume, metadata: {name: v%d}, spec: {csi: {driver: csi, volumeHandle: h}}}\n---\n{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: c%d, namespace: evil}, spec: {volumeName: v%d}}\n---\n", i, i, i)
+	}
+	_, _, err := mustLoadStdin(t, csiClaim).With([]string{"-"}, strings.NewReader(change.String()), "")
+	wantError(t, err, "same disk as the claim shop/x")
+	if _, _, err := mustLoadStdin(t, volumeManifests).With([]string{"-"}, strings.NewReader(change.String()), ""); err != nil {
+		t.Errorf("no claim of ours is on that disk: %v", err)
+	}
+	const other = "{apiVersion: v1, kind: PersistentVolume, metadata: {name: other}, spec: {csi: {driver: csi, volumeHandle: other}}}"
+	if _, _, err := mustLoadStdin(t, csiClaim+"\n---\n"+change.String()).With([]string{"-"}, strings.NewReader(other), ""); err != nil {
+		t.Errorf("a change of something else: %v", err)
+	}
+}
