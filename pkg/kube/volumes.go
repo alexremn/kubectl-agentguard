@@ -26,24 +26,30 @@ import (
 // Volumes is what the audit knows about the data in PersistentVolumeClaims.
 type Volumes struct {
 	Claims   []Claim // sorted and unique by namespace and name; of a cluster only those that have a volume
+	Others   []Claim // those of a change on the disk of one of Claims: no data of their own is lost with them
 	Warnings []string
+
+	data      volumeCollector
+	isOffline bool
 }
 
 // Claim is a PersistentVolumeClaim with what becomes of its data.
 type Claim struct {
 	Namespace, Name string
-	Volumes         []string                             // the name of its PersistentVolume, if it is known; more than one if files define the claim more than once
+	Volumes         []string                             // the names of its PersistentVolume, if it is known, and of the others for the same disk
 	Reclaim         corev1.PersistentVolumeReclaimPolicy // "" when not known
 	Backups         []Backup
+	SameDisk        [][2]string // the namespaces and names of the other claims on the same disk
 
 	disks []stored // of its volumes, if they are CSI volumes
 }
 
 // Backup is a snapshot that is ready to bring the data of a claim back. Only a cluster can tell.
 type Backup struct {
-	Namespace, Name string // of the VolumeSnapshot
-	Content         string // the VolumeSnapshotContent
-	IsKept          bool   // the stored snapshot stays when these objects are deleted
+	Namespace, Name string   // of the VolumeSnapshot
+	Content         string   // the VolumeSnapshotContent
+	IsKept          bool     // the stored snapshot stays when these objects are deleted
+	Aliases         []Backup // the other objects for the same stored snapshot
 
 	stored stored
 }
@@ -62,6 +68,7 @@ type Mount struct {
 const (
 	maxReplicaClaims = 100
 	maxMadeClaims    = 10_000 // for all of them
+	maxSharing       = 100    // volumes or claims for the same disk
 
 	// MaxNameLength is that of the API server.
 	MaxNameLength = 253
@@ -73,6 +80,7 @@ var snapshotContents = schema.GroupVersionResource{Group: "snapshot.storage.k8s.
 type volumeCollector struct {
 	claims   []corev1.PersistentVolumeClaim
 	made     []corev1.PersistentVolumeClaim // those that a StatefulSet in a file would have
+	others   []corev1.PersistentVolumeClaim // those that only a change has
 	volumes  []corev1.PersistentVolume
 	classes  []storagev1.StorageClass
 	contents []snapshotContent
@@ -212,7 +220,7 @@ func (c *collector) addSnapshotContent(o *unstructured.Unstructured) {
 
 // resolve makes the Volumes once everything is read.
 func (d *volumeCollector) resolve(isOffline bool) *Volumes {
-	out := &Volumes{Warnings: d.warnings}
+	out := &Volumes{Warnings: slices.Clone(d.warnings), data: *d, isOffline: isOffline}
 	byName, byClaim := map[string][]*corev1.PersistentVolume{}, map[[2]string][]*corev1.PersistentVolume{}
 	for i := range d.volumes {
 		v := &d.volumes[i]
@@ -222,71 +230,159 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 			byClaim[key] = append(byClaim[key], v)
 		}
 	}
-	backups := map[[2]string][]Backup{} // by driver and volume
-	for i := range d.contents {
-		content := &d.contents[i]
-		if s := &content.Spec; !isOffline && content.Status.ReadyToUse && content.Metadata.DeletionTimestamp == nil && s.Source.VolumeHandle != "" {
-			key := [2]string{s.Driver, s.Source.VolumeHandle}
-			backups[key] = append(backups[key], Backup{
-				Namespace: s.VolumeSnapshotRef.Namespace, Name: s.VolumeSnapshotRef.Name, Content: content.Metadata.Name, IsKept: s.DeletionPolicy == "Retain",
-				stored: stored{s.Driver, content.Status.SnapshotHandle},
-			})
-		}
-	}
-	add := func(c *corev1.PersistentVolumeClaim) {
+	backups := d.backups(isOffline)
+	add := func(to *[]Claim, c *corev1.PersistentVolumeClaim) {
 		claim, volumes := Claim{Namespace: c.Namespace, Name: c.Name}, byName[c.Spec.VolumeName]
 		if c.Spec.VolumeName != "" {
 			claim.Volumes = []string{c.Spec.VolumeName}
-		} else if volumes = byClaim[[2]string{c.Namespace, c.Name}]; len(volumes) > 0 {
-			claim.Volumes = []string{volumes[0].Name}
+		} else {
+			volumes = byClaim[[2]string{c.Namespace, c.Name}]
 		}
 		for i, v := range volumes { // files can define it twice
 			if i == 0 {
 				claim.Reclaim = policyOf(v)
 			}
 			claim.Reclaim = worseOf(claim.Reclaim, policyOf(v))
+			claim.Volumes = appendNew(claim.Volumes, v.Name)
 			if csi := v.Spec.CSI; csi != nil {
-				claim.disks = append(claim.disks, stored{csi.Driver, csi.VolumeHandle})
+				claim.disks = appendNew(claim.disks, stored{csi.Driver, csi.VolumeHandle})
 			}
 		}
 		if len(volumes) > 0 && volumes[0].Spec.CSI != nil {
-			claim.Backups = backups[[2]string{volumes[0].Spec.CSI.Driver, volumes[0].Spec.CSI.VolumeHandle}]
+			claim.Backups = backups[claim.disks[0]]
 		}
 		if len(claim.Volumes) == 0 {
 			claim.Reclaim = d.policyOfClass(c.Spec.StorageClassName)
 		}
-		out.Claims = append(out.Claims, claim)
+		*to = append(*to, claim)
 	}
 	isDefined := map[[2]string]bool{}
 	for i := range d.claims {
 		c := &d.claims[i]
 		isDefined[[2]string{c.Namespace, c.Name}] = true
 		if isOffline || c.Spec.VolumeName != "" { // else it has no data yet
-			add(c)
+			add(&out.Claims, c)
 		}
 	}
 	for i := range d.made {
 		if c := &d.made[i]; !isDefined[[2]string{c.Namespace, c.Name}] { // the controller takes the one that is there
-			add(c)
+			isDefined[[2]string{c.Namespace, c.Name}] = true
+			add(&out.Claims, c)
 		}
 	}
-	slices.SortStableFunc(out.Claims, compareClaims)
-	merged := out.Claims[:0]
-	for _, claim := range out.Claims {
+	for i := range d.others {
+		if c := &d.others[i]; !isDefined[[2]string{c.Namespace, c.Name}] {
+			add(&out.Others, c)
+		}
+	}
+	out.Claims, out.Others = mergeClaims(out.Claims), mergeClaims(out.Others)
+	out.findSharedDisks()
+	return out
+}
+
+func appendNew[T comparable](list []T, more ...T) []T {
+	for _, e := range more {
+		if !slices.Contains(list, e) {
+			list = append(list, e)
+		}
+	}
+	return list
+}
+
+// mergeClaims sorts the claims and makes one of those with the same name.
+func mergeClaims(claims []Claim) []Claim {
+	slices.SortStableFunc(claims, compareClaims)
+	merged := claims[:0]
+	for i := range claims {
+		claim := &claims[i]
 		last := len(merged) - 1
-		if last < 0 || compareClaims(merged[last], claim) != 0 {
-			merged = append(merged, claim)
+		if last < 0 || compareClaims(merged[last], *claim) != 0 {
+			merged = append(merged, *claim)
 			continue
 		}
-		merged[last].Reclaim = worseOf(merged[last].Reclaim, claim.Reclaim)
-		merged[last].disks = append(merged[last].disks, claim.disks...)
-		for _, volume := range claim.Volumes {
-			if !slices.Contains(merged[last].Volumes, volume) {
-				merged[last].Volumes = append(merged[last].Volumes, volume)
+		m := &merged[last]
+		m.Reclaim = worseOf(m.Reclaim, claim.Reclaim)
+		m.disks, m.Volumes = appendNew(m.disks, claim.disks...), appendNew(m.Volumes, claim.Volumes...)
+	}
+	return merged
+}
+
+// findSharedDisks completes the claims with the other volumes and claims for the same disk: what happens to the data through
+// one of them happens to that of all.
+func (v *Volumes) findSharedDisks() {
+	volumes, claims := map[stored][]string{}, map[stored][][2]string{}
+	isCut := false
+	for i := range slices.Backward(v.data.volumes) { // those of a change first: they must not fall behind the limit
+		if csi := v.data.volumes[i].Spec.CSI; csi != nil {
+			disk := stored{csi.Driver, csi.VolumeHandle}
+			if len(volumes[disk]) >= maxSharing {
+				isCut = true
+				continue
+			}
+			volumes[disk] = appendNew(volumes[disk], v.data.volumes[i].Name)
+		}
+	}
+	all := func(visit func(*Claim)) {
+		for _, list := range [][]Claim{v.Others, v.Claims} {
+			for i := range list {
+				visit(&list[i])
 			}
 		}
 	}
-	out.Claims = merged
+	all(func(c *Claim) {
+		for _, disk := range c.disks {
+			if len(claims[disk]) >= maxSharing {
+				isCut = true
+				continue
+			}
+			claims[disk] = append(claims[disk], [2]string{c.Namespace, c.Name})
+		}
+	})
+	all(func(c *Claim) {
+		for _, disk := range c.disks {
+			c.Volumes = appendNew(c.Volumes, volumes[disk]...)
+			c.SameDisk = appendNew(c.SameDisk, claims[disk]...)
+		}
+		c.SameDisk = slices.DeleteFunc(c.SameDisk, func(other [2]string) bool { return other == [2]string{c.Namespace, c.Name} })
+	})
+	if isCut {
+		v.Warnings = append(v.Warnings, fmt.Sprintf("more than %d volumes or claims are for the same disk: only the first %d are looked at", maxSharing, maxSharing))
+	}
+}
+
+// backups returns the snapshots that are ready, by the disk that they are of.
+func (d *volumeCollector) backups(isOffline bool) map[stored][]Backup {
+	if isOffline { // a status in a file says nothing about a cluster
+		return nil
+	}
+	backupOf := func(c *snapshotContent) Backup {
+		return Backup{
+			Namespace: c.Spec.VolumeSnapshotRef.Namespace, Name: c.Spec.VolumeSnapshotRef.Name, Content: c.Metadata.Name, IsKept: c.Spec.DeletionPolicy == "Retain",
+			stored: stored{c.Spec.Driver, cmp.Or(c.Status.SnapshotHandle, c.Spec.Source.SnapshotHandle)},
+		}
+	}
+	same := map[stored][]Backup{}
+	for i := range d.contents {
+		if b := backupOf(&d.contents[i]); b.stored.handle != "" {
+			same[b.stored] = append(same[b.stored], b)
+		}
+	}
+	out := map[stored][]Backup{}
+	for i := range d.contents {
+		content := &d.contents[i]
+		if s := &content.Spec; content.Status.ReadyToUse && content.Metadata.DeletionTimestamp == nil && s.Source.VolumeHandle != "" {
+			b, disk := backupOf(content), stored{s.Driver, s.Source.VolumeHandle}
+			if b.stored.handle != "" && slices.ContainsFunc(out[disk], func(other Backup) bool { return other.stored == b.stored }) {
+				continue // it is among the aliases
+			}
+			for _, other := range same[b.stored] {
+				if other.Content != b.Content {
+					b.Aliases = append(b.Aliases, other)
+				}
+			}
+			out[disk] = append(out[disk], b)
+		}
+	}
 	return out
 }
 
@@ -334,73 +430,100 @@ func worseOf(a, b corev1.PersistentVolumeReclaimPolicy) corev1.PersistentVolumeR
 	return a
 }
 
-// with returns v with the policies of the volumes and snapshots in a change. A new claim has no data to lose, a snapshot is
-// none before the cluster says so, and what a claim is bound to does not change. But a new object that deletes the same disk
-// or stored snapshot as an old one puts that at risk. isBoth keeps the worse one of the old and
-// the new policy.
+// with returns v with the volumes and snapshots of a change. A new claim has no data to lose, and a snapshot is none before
+// the cluster says so. But both can be for a disk, or a stored snapshot, that is there already. isBoth keeps the old volumes
+// beside the new ones, and the worse one of the old and the new policy of a snapshot.
 func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 	if v == nil {
 		return nil
 	}
-	reclaim, isKept := map[string]corev1.PersistentVolumeReclaimPolicy{}, map[string]bool{}
-	deletes, drops := map[stored]string{}, map[stored]string{} // the objects of the change that take a disk or a snapshot along
+	d := v.data
+	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), change.claims
+
+	old, isChanged := map[string]*corev1.PersistentVolume{}, map[string]bool{}
+	for i := range v.data.volumes {
+		old[v.data.volumes[i].Name] = &v.data.volumes[i]
+	}
+	var changed []corev1.PersistentVolume
 	for i := range change.volumes {
-		changed := &change.volumes[i]
-		policy := changed.Spec.PersistentVolumeReclaimPolicy
-		if policy == "" { // kubectl apply leaves what a manifest does not say
+		n := change.volumes[i]
+		isChanged[n.Name] = true
+		if o := old[n.Name]; o != nil { // kubectl apply leaves what a manifest does not say
+			n.Spec.PersistentVolumeReclaimPolicy = cmp.Or(n.Spec.PersistentVolumeReclaimPolicy, o.Spec.PersistentVolumeReclaimPolicy)
+			if n.Spec.PersistentVolumeSource == (corev1.PersistentVolumeSource{}) {
+				n.Spec.PersistentVolumeSource = o.Spec.PersistentVolumeSource
+			}
+			n.Spec.ClaimRef = cmp.Or(n.Spec.ClaimRef, o.Spec.ClaimRef)
+		}
+		changed = append(changed, n)
+	}
+	d.volumes = nil // the old ones first: they say which snapshots a claim has
+	for i := range v.data.volumes {
+		if o := &v.data.volumes[i]; isBoth || !isChanged[o.Name] {
+			d.volumes = append(d.volumes, *o)
+		}
+	}
+	d.volumes = append(d.volumes, changed...)
+
+	d.contents = slices.Clone(v.data.contents)
+	at := map[string]int{}
+	for i := range d.contents {
+		at[d.contents[i].Metadata.Name] = i
+	}
+	isSeen := map[string]bool{}
+	for j := range change.contents {
+		n := change.contents[j]
+		name := n.Metadata.Name
+		i, isKnown := at[name]
+		if !isKnown {
+			n.Status.ReadyToUse, n.Status.SnapshotHandle = false, ""
+			at[name], isSeen[name] = len(d.contents), true
+			d.contents = append(d.contents, n)
 			continue
 		}
-		if other, isTwice := reclaim[changed.Name]; isTwice {
-			policy = worseOf(other, policy)
+		if o := &d.contents[i]; n.Spec.DeletionPolicy != "" && (o.Spec.DeletionPolicy == "Retain" || !isBoth && !isSeen[name]) {
+			o.Spec.DeletionPolicy = n.Spec.DeletionPolicy
 		}
-		reclaim[changed.Name] = policy
-		if csi := changed.Spec.CSI; csi != nil && policy != corev1.PersistentVolumeReclaimRetain {
-			deletes[stored{csi.Driver, csi.VolumeHandle}] = changed.Name
+		isSeen[name] = true
+	}
+	return d.resolve(v.isOffline)
+}
+
+// aliasWarnings names the new objects of a change for a disk or a stored snapshot that is there already. Who gets at them is
+// not always known, and to apply them can be enough to lose the data.
+func (v *Volumes) aliasWarnings(change *volumeCollector) []string {
+	claimOf, isOld := map[stored]string{}, map[string]bool{}
+	for i := range v.Claims {
+		c := &v.Claims[i]
+		for _, disk := range c.disks {
+			claimOf[disk] = cmp.Or(claimOf[disk], c.Namespace+"/"+c.Name)
+		}
+		for _, b := range c.Backups {
+			claimOf[b.stored] = cmp.Or(claimOf[b.stored], c.Namespace+"/"+c.Name)
+			isOld["content "+b.Content] = true
+		}
+	}
+	for i := range v.data.volumes {
+		isOld["volume "+v.data.volumes[i].Name] = true
+	}
+	var out []string
+	warn := func(object string, of stored, what string) {
+		if claim, isTaken := claimOf[of]; isTaken {
+			out = append(out, fmt.Sprintf("%s of the change is for %s of the claim %s: whoever gets at it, or makes it go, gets at that data too", object, what, claim))
+		}
+	}
+	for i := range change.volumes {
+		switch v := &change.volumes[i]; {
+		case isOld["volume "+v.Name]:
+		case v.Spec.CSI != nil:
+			warn("PersistentVolume/"+v.Name, stored{v.Spec.CSI.Driver, v.Spec.CSI.VolumeHandle}, "the disk")
+		case policyOf(v) != corev1.PersistentVolumeReclaimRetain:
+			out = append(out, fmt.Sprintf("PersistentVolume/%s of the change does not keep its disk, and is no CSI volume: whether a claim has the same disk is not known", v.Name))
 		}
 	}
 	for i := range change.contents {
-		if c := &change.contents[i]; c.Spec.DeletionPolicy != "" {
-			other, isTwice := isKept[c.Metadata.Name]
-			isKept[c.Metadata.Name] = c.Spec.DeletionPolicy == "Retain" && (other || !isTwice)
-			if handle := c.Spec.Source.SnapshotHandle; handle != "" && c.Spec.DeletionPolicy != "Retain" {
-				drops[stored{c.Spec.Driver, handle}] = c.Metadata.Name
-			}
-		}
-	}
-	out := &Volumes{Claims: slices.Clone(v.Claims), Warnings: slices.Concat(v.Warnings, change.warnings)}
-	isWarned := map[[2]string]bool{}
-	warn := func(kind, name, what string) {
-		if !isWarned[[2]string{kind, name}] {
-			isWarned[[2]string{kind, name}] = true
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%s/%s of the change is for the %s as well and does not keep it: when it goes, the data goes too", kind, name, what))
-		}
-	}
-	for i := range out.Claims {
-		claim := &out.Claims[i]
-		for _, volume := range claim.Volumes {
-			if policy, isChanged := reclaim[volume]; isChanged {
-				if isBoth || len(claim.Volumes) > 1 {
-					policy = worseOf(claim.Reclaim, policy)
-				}
-				claim.Reclaim = policy
-			}
-		}
-		for _, disk := range claim.disks {
-			if name, isDeleted := deletes[disk]; isDeleted && !slices.Contains(claim.Volumes, name) {
-				claim.Reclaim = worseOf(claim.Reclaim, corev1.PersistentVolumeReclaimDelete)
-				warn("PersistentVolume", name, "disk of the claim "+claim.Namespace+"/"+claim.Name)
-			}
-		}
-		claim.Backups = slices.Clone(claim.Backups)
-		for j := range claim.Backups {
-			b := &claim.Backups[j]
-			if kept, isChanged := isKept[b.Content]; isChanged {
-				b.IsKept = kept && (b.IsKept || !isBoth)
-			}
-			if name, isDropped := drops[b.stored]; isDropped && name != b.Content {
-				b.IsKept = false
-				warn("VolumeSnapshotContent", name, "stored snapshot "+b.Namespace+"/"+b.Name)
-			}
+		if c := &change.contents[i]; !isOld["content "+c.Metadata.Name] && c.Spec.Source.SnapshotHandle != "" {
+			warn("VolumeSnapshotContent/"+c.Metadata.Name, stored{c.Spec.Driver, c.Spec.Source.SnapshotHandle}, "a stored snapshot")
 		}
 	}
 	return out

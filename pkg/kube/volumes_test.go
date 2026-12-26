@@ -20,7 +20,8 @@ import (
 // claimTexts shows the claims: "shop/db Delete", with the snapshots that count as a backup of each.
 func claimTexts(snap *Snapshot) []string {
 	out := make([]string, 0, len(snap.Volumes.Claims))
-	for _, c := range snap.Volumes.Claims {
+	for i := range snap.Volumes.Claims {
+		c := &snap.Volumes.Claims[i]
 		text := fmt.Sprintf("%s/%s %s", c.Namespace, c.Name, c.Reclaim)
 		for _, b := range c.Backups {
 			text += fmt.Sprintf(" [%s/%s in %s kept=%t]", b.Namespace, b.Name, b.Content, b.IsKept)
@@ -416,42 +417,133 @@ func TestLoadFiles_KnowsWhatOnlyAnInitContainerWrites(t *testing.T) {
 	}
 }
 
-// Whoever applies a second object for the same disk can have it deleted, whatever the first one says.
-func TestWith_AnotherObjectForTheSameDisk(t *testing.T) {
-	const base = volumeManifests + `{apiVersion: v1, kind: PersistentVolume, metadata: {name: csi}, spec: {persistentVolumeReclaimPolicy: Retain, csi: {driver: csi, volumeHandle: h}}}
+// What happens to a disk through one object happens to the data of all others for it.
+func TestVolumes_FindsTheObjectsForTheSameDisk(t *testing.T) {
+	const old = volumeManifests + `{apiVersion: v1, kind: PersistentVolume, metadata: {name: csi}, spec: {persistentVolumeReclaimPolicy: Retain, csi: {driver: csi, volumeHandle: h}}}
 ---
 {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: x, namespace: shop}, spec: {volumeName: csi}}`
-	volume := func(policy, handle string) string {
-		return "{apiVersion: v1, kind: PersistentVolume, metadata: {name: alias}, spec: {persistentVolumeReclaimPolicy: " + policy + ", csi: {driver: csi, volumeHandle: " + handle + "}}}"
+	alias := func(handle string) string {
+		return `{apiVersion: v1, kind: PersistentVolume, metadata: {name: alias}, spec: {persistentVolumeReclaimPolicy: Delete, claimRef: {namespace: evil, name: copy}, csi: {driver: csi, volumeHandle: ` + handle + `}}}
+---
+{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: copy, namespace: evil}, spec: {}}`
 	}
-	for change, want := range map[string]string{volume("Delete", "h"): "shop/x Delete", volume("Retain", "h"): "shop/x Retain", volume("Delete", "other"): "shop/x Retain"} {
-		after, _, err := mustLoadStdin(t, base).With([]string{"-"}, strings.NewReader(change), "")
+	isShared := func(c *Claim) bool {
+		return slices.Equal(c.SameDisk, [][2]string{{"evil", "copy"}}) && slices.Contains(c.Volumes, "alias") && slices.Contains(c.Volumes, "csi") && c.Reclaim == "Retain"
+	}
+	there := mustLoadStdin(t, old+"\n---\n"+alias("h")).Volumes
+	if len(there.Claims) != 2 || !isShared(&there.Claims[1]) || !slices.Equal(there.Claims[0].SameDisk, [][2]string{{"shop", "x"}}) {
+		t.Errorf("both there: claims = %+v", there.Claims)
+	}
+	for handle, want := range map[string]bool{"h": true, "other": false} {
+		after, both, err := mustLoadStdin(t, old).With([]string{"-"}, strings.NewReader(alias(handle)), "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		isWarned := slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool {
-			return strings.Contains(w, "PersistentVolume/alias") && strings.Contains(w, "shop/x")
-		})
-		if got := claimTexts(after); !slices.Equal(got, []string{want}) || isWarned != (want == "shop/x Delete") {
-			t.Errorf("%s: claims = %q, warnings = %q, want %s", change, got, after.Volumes.Warnings, want)
+		for _, v := range []*Volumes{after.Volumes, both.Volumes} {
+			if len(v.Claims) != 1 || len(v.Others) != 1 || v.Others[0].Reclaim != "Delete" || isShared(&v.Claims[0]) != want {
+				t.Errorf("%s in a change: claims = %+v, others = %+v, want shared = %t", handle, v.Claims, v.Others, want)
+			}
+			if isWarned := slices.ContainsFunc(v.Warnings, func(w string) bool {
+				return strings.Contains(w, "PersistentVolume/alias") && strings.Contains(w, "shop/x")
+			}); isWarned != want {
+				t.Errorf("%s: warnings = %q", handle, v.Warnings)
+			}
 		}
 	}
+	after, _, err := mustLoadStdin(t, old).With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: PersistentVolume, metadata: {name: ebs}, spec: {persistentVolumeReclaimPolicy: Delete, awsElasticBlockStore: {volumeID: h}}}"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool {
+		return strings.Contains(w, "PersistentVolume/ebs") && strings.Contains(w, "no CSI volume")
+	}) {
+		t.Errorf("a disk that cannot be compared: warnings = %q", after.Volumes.Warnings)
+	}
+}
 
+func TestVolumes_FindsTheObjectsForTheSameStoredSnapshot(t *testing.T) {
 	kept := contentFor("good", "h-one", func(spec, status, _ map[string]any) {
 		spec["deletionPolicy"], status["snapshotHandle"] = "Retain", "s-one"
 	})
+	alias := func(handle string) *unstructured.Unstructured {
+		return contentFor("alias", "", func(spec, status, _ map[string]any) {
+			spec["source"] = map[string]any{"snapshotHandle": handle}
+			delete(status, "readyToUse")
+		})
+	}
+	load := func(contents ...runtime.Object) *Snapshot {
+		snap, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient(contents...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	check := func(name string, v *Volumes, want bool) {
+		t.Helper()
+		b := v.Claims[0].Backups
+		if len(b) != 1 || !b[0].IsKept || (len(b[0].Aliases) == 1 && b[0].Aliases[0].Content == "alias" && !b[0].Aliases[0].IsKept) != want {
+			t.Errorf("%s: backups = %+v, want an alias = %t", name, b, want)
+		}
+	}
+	check("both there", load(kept, alias("s-one")).Volumes, true)
+	check("another one there", load(kept, alias("s-two")).Volumes, false)
+	for handle, want := range map[string]bool{"s-one": true, "s-two": false} {
+		change := "{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, metadata: {name: alias}, spec: {driver: csi, deletionPolicy: Delete, source: {snapshotHandle: " + handle + "}}, status: {readyToUse: true}}"
+		after, _, err := load(kept).With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(handle+" in a change", after.Volumes, want)
+		if isWarned := slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool { return strings.Contains(w, "VolumeSnapshotContent/alias") }); isWarned != want {
+			t.Errorf("%s: warnings = %q", handle, after.Volumes.Warnings)
+		}
+	}
+	two := contentFor("second", "h-one", func(_, status, _ map[string]any) { status["snapshotHandle"] = "s-one" })
+	if b := load(kept, two).Volumes.Claims[0].Backups; len(b) != 1 || len(b[0].Aliases) != 1 {
+		t.Errorf("two ready ones for one stored snapshot: %+v, want one with an alias", b)
+	}
+}
+
+// A change cannot borrow the snapshots of another disk.
+func TestWith_TheOldVolumeSaysWhichSnapshotsThereAre(t *testing.T) {
+	kept := contentFor("good", "h-other", func(spec, _, _ map[string]any) { spec["deletionPolicy"] = "Retain" })
 	before, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient(kept)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for handle, want := range map[string]bool{"s-one": false, "s-two": true} {
-		after, _, err := before.With([]string{"-"}, strings.NewReader("{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, metadata: {name: alias}, spec: {driver: csi, deletionPolicy: Delete, source: {snapshotHandle: "+handle+"}}}"), "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		isWarned := slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool { return strings.Contains(w, "VolumeSnapshotContent/alias") })
-		if got := after.Volumes.Claims[0].Backups[0].IsKept; got != want || isWarned == want {
-			t.Errorf("%s: kept = %t, warnings = %q, want %t", handle, got, after.Volumes.Warnings, want)
-		}
+	_, both, err := before.With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: PersistentVolume, metadata: {name: one}, spec: {csi: {driver: csi, volumeHandle: h-other}}}"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := both.Volumes.Claims[0].Backups; len(b) != 0 {
+		t.Errorf("backups = %+v, want none", b)
+	}
+}
+
+func TestLoadFiles_BoundsTheObjectsForOneDisk(t *testing.T) {
+	var manifest strings.Builder
+	manifest.WriteString(volumeManifests)
+	for i := range 150 {
+		fmt.Fprintf(&manifest, "\n---\n{apiVersion: v1, kind: PersistentVolume, metadata: {name: v%d}, spec: {csi: {driver: csi, volumeHandle: h}}}\n---\n{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: c%d, namespace: shop}, spec: {volumeName: v%d}}", i, i, i)
+	}
+	v := mustLoadStdin(t, manifest.String()).Volumes
+	if n := len(v.Claims[0].SameDisk); n < 99 || n > 100 || !slices.ContainsFunc(v.Warnings, func(w string) bool { return strings.Contains(w, "same disk") }) {
+		t.Errorf("%d claims on the same disk, warnings = %q", n, v.Warnings)
+	}
+}
+
+// A change can say what it likes in the status of a snapshot.
+func TestWith_ANewSnapshotIsNoBackupYet(t *testing.T) {
+	before, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const change = "{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, metadata: {name: new}, spec: {driver: csi, deletionPolicy: Retain, source: {volumeHandle: h-one}}, status: {readyToUse: true, snapshotHandle: s}}"
+	after, both, err := before.With([]string{"-"}, strings.NewReader(change), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := after.Volumes.Claims[0].Backups, both.Volumes.Claims[0].Backups; len(a)+len(b) != 0 {
+		t.Errorf("backups = %+v and %+v, want none", a, b)
 	}
 }

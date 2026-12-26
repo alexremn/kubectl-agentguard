@@ -495,3 +495,46 @@ func TestComparePaths_ANewPodThatWritesToAVolumeOnlyAsItStarts(t *testing.T) {
 		t.Errorf("exec: way = %q", way)
 	}
 }
+
+// The data of a claim is lost through every other claim on the same disk.
+func TestPaths_AnotherClaimOnTheSameDisk(t *testing.T) {
+	base := func(s *kube.Snapshot) {
+		s.Volumes = &kube.Volumes{
+			Claims: []kube.Claim{{Namespace: "shop", Name: "orders-db", Volumes: []string{"disk", "alias"}, Reclaim: retained, SameDisk: [][2]string{{"evil", "copy"}}}},
+			Others: []kube.Claim{{Namespace: "evil", Name: "copy", Volumes: []string{"alias", "disk"}, Reclaim: deleted, SameDisk: [][2]string{{"shop", "orders-db"}}}},
+		}
+	}
+	for want, grant := range map[string]option{
+		"delete-volume": grantIn("evil", agent, rule("", "persistentvolumeclaims", "delete")),
+		"mount-volume":  grantIn("evil", agent, rule("", "pods", "create")),
+		"change-volume": clusterGrant(agent, rule("", "persistentvolumes", "patch", "alias")),
+	} {
+		if way, note := lossOf(t, base, podSecurity(true, "evil"), grant); way != want || note != "on the same disk as evil/copy" {
+			t.Errorf("way = %q, note = %q, want %s", way, note, want)
+		}
+	}
+	if way, _ := lossOf(t, base, podSecurity(true, "evil"), grantIn("other", agent, rule("", "persistentvolumeclaims", "delete"))); way != "" {
+		t.Errorf("in another namespace: way = %q", way)
+	}
+
+	no := false
+	after := snapshot(base, workload("Job", "wipe", account("evil", "default"), &no, nil), mountsClaim("copy", kube.Mount{IsWritten: true}))
+	c, err := ComparePaths(snapshot(ordersDB(retained)), after, after, nil, PathOptions{Goal: GoalDataLoss})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.AddedForPods) != 1 || c.AddedForPods[0].Goal != theClaim {
+		t.Errorf("a pod that writes to the other claim: %+v", c.AddedForPods)
+	}
+}
+
+func TestPaths_AnotherObjectForTheSameStoredSnapshot(t *testing.T) {
+	backup := kube.Backup{Namespace: "shop", Name: "nightly", Content: "content-1", IsKept: true, Aliases: []kube.Backup{{Namespace: "evil", Name: "copy", Content: "content-2"}}}
+	for namespace, want := range map[string]string{"evil": "delete-volume", "shop": ""} {
+		way, _ := lossOf(t, ordersDB(deleted, backup), grantIn("shop", agent, rule("", "persistentvolumeclaims", "delete")),
+			grantIn(namespace, agent, rule("snapshot.storage.k8s.io", "volumesnapshots", "delete")))
+		if way != want {
+			t.Errorf("snapshots in %s: way = %q, want %q", namespace, way, want)
+		}
+	}
+}

@@ -207,12 +207,13 @@ type claimUse struct {
 type claimUses struct {
 	of      map[[2]string][]claimUse // by the namespace and the name of the claim
 	users   map[string]bool          // as podKeys names them
+	claims  map[[2]string]*kube.Claim
 	running []*kube.Workload
 	named   map[string][]*kube.Workload // those of all namespaces, by ownerName
 }
 
 func (r *resolver) claimUses() *claimUses {
-	u := &claimUses{of: map[[2]string][]claimUse{}, users: map[string]bool{}, named: map[string][]*kube.Workload{}}
+	u := &claimUses{of: map[[2]string][]claimUse{}, users: map[string]bool{}, claims: map[[2]string]*kube.Claim{}, named: map[string][]*kube.Workload{}}
 	sets := map[kube.ObjectRef][]*kube.Workload{}
 	add := func(w *kube.Workload, claim, pod string) {
 		mount, ok := w.MountOf(claim)
@@ -242,11 +243,18 @@ func (r *resolver) claimUses() *claimUses {
 			}
 		}
 	}
-	if r.volumes == nil || len(sets) == 0 {
+	if r.volumes == nil {
 		return u
 	}
-	for i := range r.volumes.Claims {
-		c := &r.volumes.Claims[i]
+	for _, claims := range [][]kube.Claim{r.volumes.Claims, r.volumes.Others} {
+		for i := range claims {
+			u.claims[[2]string{claims[i].Namespace, claims[i].Name}] = &claims[i]
+		}
+	}
+	if len(sets) == 0 {
+		return u
+	}
+	for _, c := range u.claims {
 		cut := strings.LastIndex(c.Name, "-")
 		if cut < 0 || len(c.Name) > kube.MaxNameLength {
 			continue
@@ -316,7 +324,8 @@ func ownersOf(name string) []string {
 // loss is what the ways to a goal need to know if that is the loss of a claim.
 type loss struct {
 	claim   *kube.Claim
-	uses    []claimUse // whoever is root on the node of one of these pods gets at the claim
+	claims  []*kube.Claim // with the others on the same disk
+	uses    []claimUse    // whoever is root on the node of one of these pods gets at the data
 	backups []backupWays
 }
 
@@ -349,39 +358,23 @@ func (l *lossWays) search(keys []string) *ways {
 }
 
 func (l *lossWays) to(c *kube.Claim) *ways {
-	out := &loss{claim: c, uses: l.uses.of[[2]string{c.Namespace, c.Name}]}
-	var keys []string
-	if c.Reclaim != "Retain" {
-		keys = append(dataKeys(theClaims, c.Namespace, c.Name), dataKeys(theNamespaces, clusterScope, c.Namespace)...)
-		for i := range out.uses {
-			set := out.uses[i].workload
-			if !set.IsOwnerOf(c.Name) {
-				continue
-			}
-			if set.DeletesClaims {
-				keys = append(keys, dataKeys(theSets, c.Namespace, set.Ref.Name)...)
-			}
-			if set.DeletesClaimsWhenScaled {
-				keys = append(keys, dataKeys(theReplicas, c.Namespace, set.Ref.Name)...)
-			}
+	out := &loss{claim: c, claims: []*kube.Claim{c}}
+	for _, other := range c.SameDisk {
+		if o := l.uses.claims[other]; o != nil {
+			out.claims = append(out.claims, o)
 		}
+	}
+	var keys []string
+	for _, claim := range out.claims {
+		uses := l.uses.of[[2]string{claim.Namespace, claim.Name}]
+		out.uses = append(out.uses, uses...)
+		keys = append(keys, claimKeys(claim, uses)...)
 	}
 	keys = append(keys, dataKeys(theVolumes, clusterScope, "")...)
 	for _, volume := range c.Volumes {
 		keys = append(keys, dataKeys(theVolumes, clusterScope, volume)...)
 	}
-	keys = append(keys, dataKeys(thePods, c.Namespace, "")...)
-	for i := range out.uses {
-		use := &out.uses[i]
-		name := cmp.Or(use.pod, ownerName(use.workload.Ref.Kind, use.workload.Ref.Name))
-		if use.mount.IsWritten {
-			keys = append(keys, dataKeys(theCommands, c.Namespace, name)...)
-		}
-		if !use.mount.IsReadOnly {
-			keys = append(keys, dataKeys(theContainers, c.Namespace, name)...)
-		}
-	}
-	keys = append(keys, GoalClusterAdmin, controlOf(c.Namespace), controlOf(clusterScope))
+	keys = append(keys, GoalClusterAdmin, controlOf(clusterScope))
 	if len(out.uses) > 0 {
 		keys = append(keys, dataKey(theNodes, clusterScope, ""), dataKey(theNodesMaybe, clusterScope, ""))
 	}
@@ -393,20 +386,55 @@ func (l *lossWays) to(c *kube.Claim) *ways {
 	return &found
 }
 
+// claimKeys returns the keys of the steps that destroy the data through this claim.
+func claimKeys(c *kube.Claim, uses []claimUse) []string {
+	var keys []string
+	if c.Reclaim != "Retain" {
+		keys = append(dataKeys(theClaims, c.Namespace, c.Name), dataKeys(theNamespaces, clusterScope, c.Namespace)...)
+		for i := range uses {
+			set := uses[i].workload
+			if !set.IsOwnerOf(c.Name) {
+				continue
+			}
+			if set.DeletesClaims {
+				keys = append(keys, dataKeys(theSets, c.Namespace, set.Ref.Name)...)
+			}
+			if set.DeletesClaimsWhenScaled {
+				keys = append(keys, dataKeys(theReplicas, c.Namespace, set.Ref.Name)...)
+			}
+		}
+	}
+	keys = append(keys, dataKeys(thePods, c.Namespace, "")...)
+	for i := range uses {
+		use := &uses[i]
+		name := cmp.Or(use.pod, ownerName(use.workload.Ref.Kind, use.workload.Ref.Name))
+		if use.mount.IsWritten {
+			keys = append(keys, dataKeys(theCommands, c.Namespace, name)...)
+		}
+		if !use.mount.IsReadOnly {
+			keys = append(keys, dataKeys(theContainers, c.Namespace, name)...)
+		}
+	}
+	return append(keys, controlOf(c.Namespace))
+}
+
 // backupKeys returns the keys of the steps that destroy a snapshot. One that is kept is lost only to those who can change
 // that. To change or delete the content of the others counts, although it may take more than that.
 func backupKeys(b *kube.Backup) []string {
 	keys := append(dataKeys(theContentRules, clusterScope, b.Content), GoalClusterAdmin)
-	if b.IsKept {
-		return keys
+	if !b.IsKept {
+		keys = append(keys, dataKeys(theSnapshots, b.Namespace, b.Name)...)
+		keys = append(keys, dataKeys(theNamespaces, clusterScope, b.Namespace)...)
+		keys = append(keys, dataKeys(theContents, clusterScope, b.Content)...)
+		for _, name := range snapshotTypes {
+			keys = append(keys, dataKeys(theTypes, clusterScope, name)...)
+		}
+		keys = append(keys, controlOf(b.Namespace), controlOf(clusterScope))
 	}
-	keys = append(keys, dataKeys(theSnapshots, b.Namespace, b.Name)...)
-	keys = append(keys, dataKeys(theNamespaces, clusterScope, b.Namespace)...)
-	keys = append(keys, dataKeys(theContents, clusterScope, b.Content)...)
-	for _, name := range snapshotTypes {
-		keys = append(keys, dataKeys(theTypes, clusterScope, name)...)
+	for i := range b.Aliases {
+		keys = append(keys, backupKeys(&b.Aliases[i])...)
 	}
-	return append(keys, controlOf(b.Namespace), controlOf(clusterScope))
+	return keys
 }
 
 // isOnNode reports whether whoever is root on a node reaches the goal from there, without another identity.
@@ -428,6 +456,13 @@ func (r *resolver) explainLoss(l *loss, s Subject, steps []PathStep) []PathStep 
 		last.Note = joinNotes(last.Note, "if the volume goes with the claim: its reclaim policy is not known")
 	case last.Kind == execStep && last.Note == "":
 		last.Note = l.entry(last.Evidence.ResourceNames).Ref.String() + " mounts it"
+	}
+	if len(l.claims) > 1 {
+		note := "on the same disk as " + l.claims[1].Namespace + "/" + l.claims[1].Name
+		if more := len(l.claims) - 2; more > 0 {
+			note += fmt.Sprintf(" and %d more", more)
+		}
+		last.Note = joinNotes(last.Note, note)
 	}
 	for _, b := range l.backups {
 		way := r.follow(b.ways, s, "")
@@ -465,7 +500,10 @@ func (r *resolver) writer(l *loss, pod *kube.Workload) []PathStep {
 	if l == nil {
 		return nil
 	}
-	if mount, ok := pod.MountOf(l.claim.Name); !ok || !mount.IsWritten && !mount.IsWrittenByInit || pod.Ref.Namespace != l.claim.Namespace {
+	if !slices.ContainsFunc(l.claims, func(c *kube.Claim) bool {
+		mount, _ := pod.MountOf(c.Name)
+		return (mount.IsWritten || mount.IsWrittenByInit) && pod.Ref.Namespace == c.Namespace
+	}) {
 		return nil
 	}
 	return []PathStep{{
