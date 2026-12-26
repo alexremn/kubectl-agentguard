@@ -209,9 +209,11 @@ aws-admin: reached by 1 of 1 subject
 | `cluster-admin` | Full control of the cluster. |
 | `secrets` | Reading every Secret, or those of `kube-system`, also by running a pod that mounts them. |
 | `aws-admin` | An IAM role with a policy that AG009 looks for, its own or one that it can assume. Needs `--iam-dir`. |
+| `data-loss` | Destroying the data of a PersistentVolumeClaim for good, for each claim. See [Losing data](#losing-data). |
+| `pvc:<namespace>/<name>` | The same for one claim. |
 | a subject | Acting as it, written as in [Subjects](#subjects). |
 
-The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Without `--to`, the goals are the first three. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
 
 #### From AWS into the cluster
 
@@ -257,6 +259,44 @@ From a pod that runs already the way leads only to pods on the same node. The to
 - is privileged and may run as root,
 - mounts the directory of the kubelet's pods, the socket of the container engine, or a directory above them, and may run as root or in the group of root, which is what a container with only `runAsUser` or `runAsNonRoot` gets, or
 - sees the processes of the node, through `hostPID` or a mounted `/proc`, and may run as root. The exception is one that drops all capabilities and does not add `SYS_PTRACE` or `SYS_ADMIN`.
+
+#### Losing data
+
+```sh
+kubectl agentguard paths --to data-loss -f examples/data-loss.yaml
+kubectl agentguard paths shop/coding-agent --to data-loss
+```
+
+Shows for each PersistentVolumeClaim who can destroy its data so that nothing in the cluster brings it back:
+
+```
+pvc:shop/data-orders-db-0: reached by 1 of 3 subjects
+  ServiceAccount/shop/debug-agent, 1 step
+    1. exec-into -> pvc:shop/data-orders-db-0: create on pods/exec named orders-db-0 in namespace shop, through [...]
+
+pvc:shop/uploads: reached by 2 of 3 subjects
+  ServiceAccount/shop/coding-agent, 1 step
+    1. delete-volume -> pvc:shop/uploads: delete on persistentvolumeclaims in namespace shop, through [...]
+[...]
+```
+
+The last step is one of these. The steps before it are those of the other goals.
+
+- `delete-volume`: deleting the claim, its namespace, or a StatefulSet that deletes its claims (`persistentVolumeClaimRetentionPolicy`), or scaling that one down. This counts only if the volume goes with the claim. With the reclaim policy `Retain` it stays.
+- `change-volume`: `patch` or `update` on the PersistentVolume. That is enough to destroy it, also with `Retain`.
+- `mount-volume`: running a pod in the namespace of the claim. It can mount the claim and overwrite what is there.
+- `exec-into`: a command, another image or a new container in a running pod that can write to the claim.
+- `run-privileged` and `privileged-pod`: root on the node of a pod that uses the claim, as in [Over a node](#over-a-node).
+- `full-control` and the like, of the namespace or the cluster.
+
+A snapshot saves the data, but only from those who cannot destroy it too. So a subject is listed if it can also destroy every snapshot of the claim, over any number of steps, and the last step says how. A snapshot goes with its VolumeSnapshot, the namespace of that, or the type VolumeSnapshot in the cluster, unless its content has the deletion policy `Retain`. Whoever may change VolumeSnapshotContents counts as able to destroy it in any case.
+
+- Only snapshots that the cluster reports as ready count, and only if they are of the present volume. Those in the files of `-f` do not, because their status says nothing about a cluster. How old a snapshot is does not matter here.
+- **Backups outside the cluster's snapshots are not looked at**, such as those of Velero or of the database itself. A warning says so.
+- In files, the reclaim policy comes from the PersistentVolume or the StorageClass. If neither is there, the step says that it is not known. A StatefulSet has the claims of its replicas, up to 100 for each template and 10,000 in all; a warning says when there are more.
+- With `--with`, the claims are those from before the change, because a new one has no data yet. A change of the reclaim policy of a PersistentVolume counts, and so does one of the deletion policy of a VolumeSnapshotContent. A snapshot that only the change has does not.
+- With `--with`, a workload that can write to a claim only since the change is in `added for pods` as `mount-volume`, also without a token and also if it is meant to be there: whoever wrote its manifest decides what it does to the data. It is not there if its pods reached the goal before, or if there is a snapshot that they cannot destroy.
+- Against a cluster this needs `list` on three more resources, see [Live](#live). They are only read for these goals.
 
 #### What a change would do
 
@@ -400,6 +440,17 @@ rules:
   verbs: [list]
 - apiGroups: [batch]
   resources: [jobs, cronjobs]
+  verbs: [list]
+```
+
+For `paths --to data-loss` and `--to pvc:...` it also needs these. Without the last one there is a warning, and no snapshot counts:
+
+```yaml
+- apiGroups: [""]
+  resources: [persistentvolumeclaims, persistentvolumes]
+  verbs: [list]
+- apiGroups: [snapshot.storage.k8s.io]
+  resources: [volumesnapshotcontents]
   verbs: [list]
 ```
 
@@ -672,6 +723,7 @@ General:
 - The blast radius follows escalation paths for one step only; `paths` follows them all the way.
 - `paths` and `who-can` know the steps that [paths](#paths) lists and no others, so what "nor does any rule cover" says above holds for them too. Nor do they follow what AG011, AG012 and AG013 report, or writes to admission policies: a subject with such a grant can reach more than they say. They take a namespace as a whole: a grant limited to one pod or workload counts as access to every ServiceAccount of its namespace (only the way over a node goes by the name of the pod), and a grant to change one role or binding as access to any. They do not follow constrained impersonation, which is a warning, `bind` on Roles, `bind` limited to ClusterRoles other than `cluster-admin`, `escalate` with only `create` (a new role could be aggregated into one that the subject has), or the way from a pod to the IAM role of its node. They reach the subjects that the input names; of the others only what all ServiceAccounts of a namespace are allowed. An IAM role belongs to the ServiceAccount that has the annotation or the Pod Identity association; one that a role trusts without either is not followed, although its token is enough, and `audit` reports a role on its own if no ServiceAccount is linked to it.
 - Of a node, `paths` and `who-can` know only the tokens of the ServiceAccounts and IAM roles of the pods on it. They do not know the Secrets that these pods mount, the identity of the kubelet, or what a control plane node has: there it is cluster-admin. They read the Pod Security labels, but not other admission policies (such as Kyverno, Gatekeeper or ValidatingAdmissionPolicy), the defaults and exemptions in the configuration of the API server, or node types that run no privileged pods, such as EKS Fargate. They miss a pod whose way to the node is a PersistentVolume, an ephemeral container that it already has, or a Windows HostProcess container, and somebody who runs pods with one identity and changes the Pod Security label with another. If a grant names a pod, they find its workload by that name, and miss it when Kubernetes has shortened the name, as it does for a DaemonSet from 58 characters and a Deployment from about 47. In files, a pod that is over counts like one that runs. Against a cluster it does not, nor does a Job that has finished, although it can come back, such as a hook of Helm that is made anew with each upgrade. The tool believes the status there, which whoever can write `pods/status` or `jobs/status` can change. `audit`, `explain` and `suggest` do not follow a pod to its node at all; `audit` says so in a note.
+- `paths --to data-loss` does not know every way to lose data. It does not follow owner references: whoever can change a claim can name an owner that does not exist, and the garbage collector then deletes the claim. It does not look at operators that own claims, at volumes that are left after their claim was deleted, at object storage, or at what somebody with rights in AWS can do to a disk or a stored snapshot. A snapshot on the same storage as the volume counts as a backup. A claim that can only be read by all its pods (`ReadOnlyMany`) counts like any other.
 - `paths` stops with an error when the result would have more than 100,000 steps and resource names. Name a subject then.
 - A pod has a token of the API server if it mounts that of its ServiceAccount or projects one with an audience that Kubernetes, kubeadm, k3s or RKE2 use by default. An audience of your own (`--api-audiences`, `--service-account-issuer`) is not known: a pod that turns automounting off and projects a token with it counts as one without a token. Nor does the audit read Secrets: a pod that mounts the Secret with the token of another ServiceAccount does not count as that one, for `paths --with` neither.
 - `paths --with` takes the pods of a workload in the change to be what its manifest says. An admission webhook can give them more, and so can fields that the manifest omits and `kubectl apply` therefore leaves: `privileged` from the old one and `runAsUser: 0` from the new one are access to the node only together.

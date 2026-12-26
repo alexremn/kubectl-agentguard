@@ -54,6 +54,23 @@ kind: ClusterRoleBinding
 metadata: {name: agentguard-without-workloads}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: agentguard-without-workloads}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agentguard-without-workloads}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: agentguard-volume-listers}
+rules:
+- {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings, clusterroles, clusterrolebindings], verbs: [list]}
+- {apiGroups: [""], resources: [serviceaccounts, pods, namespaces], verbs: [list]}
+- {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets, replicasets], verbs: [list]}
+- {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [list]}
+- {apiGroups: [""], resources: [persistentvolumeclaims, persistentvolumes], verbs: [list]}
+- {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: agentguard-volume-listers}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: agentguard-volume-listers}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agentguard-volume-listers}]
 `
 
 // podCreators are roles with different power over pods and the namespace. The pod that is worth reaching runs elsewhere.

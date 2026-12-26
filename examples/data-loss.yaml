@@ -1,0 +1,125 @@
+# Who can destroy the data of a volume? See "Losing data" in the README.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coding-agent
+  namespace: shop
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: debug-agent
+  namespace: shop
+---
+# The volume of a claim goes with the claim unless the policy says Retain.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast
+provisioner: ebs.csi.aws.com
+reclaimPolicy: Delete
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: kept
+provisioner: ebs.csi.aws.com
+reclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+  namespace: shop
+spec:
+  storageClassName: fast
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: orders-db
+  namespace: shop
+spec:
+  serviceName: orders-db
+  selector:
+    matchLabels:
+      app: orders-db
+  template:
+    metadata:
+      labels:
+        app: orders-db
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: postgres
+        image: postgres:18
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      storageClassName: kept
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 50Gi
+---
+# Deletes claims: that destroys uploads, but not the volume of the database, which is kept.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: clean-up-claims
+  namespace: shop
+rules:
+- apiGroups: [""]
+  resources: [persistentvolumeclaims]
+  verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clean-up-claims
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: clean-up-claims
+subjects:
+- kind: ServiceAccount
+  name: coding-agent
+---
+# Runs commands in the pod of the database, which can write to its volume.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: debug-orders-db
+  namespace: shop
+rules:
+- apiGroups: [""]
+  resources: [pods/exec]
+  resourceNames: [orders-db-0]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: debug-orders-db
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: debug-orders-db
+subjects:
+- kind: ServiceAccount
+  name: debug-agent

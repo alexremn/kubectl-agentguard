@@ -11,6 +11,7 @@ Offline input for trying the tool, and its exact output. Run the commands from t
 | `exceptions.yaml` | An accepted finding of `vulnerable-agent.yaml`, for `audit --exceptions`. |
 | `rules.yaml` | Two rules of your own for `--rules`. One of them reports the `ai-agent`. |
 | `change.yaml` | A change to `vulnerable-agent.yaml` for `paths --with`: with it, one more ServiceAccount gets to cluster-admin. |
+| `data-loss.yaml` | Two volumes, and who can destroy their data, for `paths --to data-loss`. |
 | `eks/` | An access entry and an `aws-auth` that let two IAM roles into the cluster, for `paths`. |
 | `expected/` | The output of the commands below. |
 
@@ -25,6 +26,7 @@ kubectl agentguard explain agents/ai-agent -f examples/vulnerable-agent.yaml    
 kubectl agentguard paths agents/ai-agent -f examples/vulnerable-agent.yaml --iam-dir examples/iam            # paths.txt, exit code 0
 kubectl agentguard paths --to cluster-admin -f examples/eks/aws-auth.yaml -f examples/vulnerable-agent.yaml --iam-dir examples/eks   # paths-eks.txt, exit code 0
 kubectl agentguard paths --to cluster-admin -f examples/vulnerable-agent.yaml --with examples/change.yaml   # paths-with.txt, exit code 2
+kubectl agentguard paths --to data-loss -f examples/data-loss.yaml                                          # paths-data-loss.txt, exit code 0
 kubectl agentguard who-can delete pvc -n agents -f examples/vulnerable-agent.yaml                           # who-can.txt, exit code 0
 kubectl agentguard suggest agents/ai-agent -f examples/vulnerable-agent.yaml                                # suggest.yaml, exit code 0
 ```

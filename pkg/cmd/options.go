@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/alexremn/kubectl-agentguard/internal/buildinfo"
@@ -29,6 +30,8 @@ const (
 type inputOptions struct {
 	configFlags *genericclioptions.ConfigFlags
 	filenames   []string
+
+	readsVolumes bool // of a cluster too, for paths --to data-loss
 }
 
 func (o *inputOptions) addFlags(cmd *cobra.Command) {
@@ -52,6 +55,11 @@ func (o *inputOptions) load(ctx context.Context, stdin io.Reader, defaultNamespa
 	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, err
+	}
+	if o.readsVolumes {
+		if live.Volumes, err = dynamic.NewForConfig(config); err != nil {
+			return nil, err
+		}
 	}
 	return kube.LoadLive(ctx, client, live)
 }

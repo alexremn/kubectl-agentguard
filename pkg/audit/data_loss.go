@@ -1,0 +1,464 @@
+package audit
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/alexremn/kubectl-agentguard/pkg/kube"
+)
+
+// GoalDataLoss stands for every PersistentVolumeClaim of the input. The goal of one is claimGoal.
+const GoalDataLoss = "data-loss"
+
+const claimPrefix = "pvc:"
+
+func claimGoal(c *kube.Claim) string { return claimPrefix + c.Namespace + "/" + c.Name }
+
+// The kinds of the last step to the loss of a claim, besides those that also lead elsewhere.
+const (
+	deleteVolumeStep = "delete-volume"
+	changeVolumeStep = "change-volume"
+	mountVolumeStep  = "mount-volume"
+	execStep         = "exec-into"
+)
+
+const elsewhereWarning = "data-loss looks at the snapshots of the cluster only: backups elsewhere, such as those of Velero, are not known and do not count"
+
+// IsAboutData reports whether a goal needs kube.Snapshot.Volumes.
+func IsAboutData(goal string) bool {
+	return goal == GoalDataLoss || strings.HasPrefix(goal, claimPrefix)
+}
+
+// claimsAsked returns the claims that goal is about, or nil and false for any other goal.
+func (r *resolver) claimsAsked(goal string) (claims []*kube.Claim, isAsked bool, err error) {
+	if !IsAboutData(goal) {
+		return nil, false, nil
+	}
+	name, isClaim := strings.CutPrefix(goal, claimPrefix)
+	if namespace, claim, ok := strings.Cut(name, "/"); isClaim && (!ok || namespace == "" || claim == "") {
+		return nil, true, fmt.Errorf("invalid goal %q: want %s<namespace>/<name>", goal, claimPrefix)
+	}
+	if r.volumes != nil {
+		for i := range r.volumes.Claims {
+			if c := &r.volumes.Claims[i]; !isClaim || claimGoal(c) == goal {
+				claims = append(claims, c)
+			}
+		}
+	}
+	if isClaim && len(claims) == 0 {
+		return nil, true, fmt.Errorf("the input has no PersistentVolumeClaim %s with a volume", name)
+	}
+	return claims, true, nil
+}
+
+func (r *resolver) volumeWarnings() []string {
+	warnings := []string{elsewhereWarning}
+	if r.volumes == nil || len(r.volumes.Claims) == 0 {
+		warnings = append(warnings, "the input has no PersistentVolumeClaim with a volume")
+	}
+	if r.volumes != nil {
+		warnings = append(warnings, r.volumes.Warnings...)
+	}
+	return warnings
+}
+
+// What the steps to a loss are about. The key of such a step has the place of the object, and its name if the grant has one.
+const (
+	theClaims       = "claims"
+	theNamespaces   = "namespaces"
+	theSets         = "StatefulSets"
+	theReplicas     = "replicas"
+	theVolumes      = "volumes"
+	thePods         = "new pods"
+	theCommands     = "commands"       // in a container that writes to the claim
+	theContainers   = "new containers" // in a pod that can write to the claim
+	theSnapshots    = "snapshots"
+	theContents     = "snapshot contents"
+	theContentRules = "changes of snapshot contents"
+	theTypes        = "types"
+	theNodes        = "nodes"
+	theNodesMaybe   = "nodes, maybe"
+)
+
+func dataKey(what, scope, name string) string { return "data: " + what + " " + scope + "/" + name }
+
+// dataKeys are the keys of the steps to an object with that name.
+func dataKeys(what, namespace, name string) []string {
+	if namespace == clusterScope {
+		return []string{dataKey(what, clusterScope, ""), dataKey(what, clusterScope, name)}
+	}
+	return append(dataKeys(what, clusterScope, name), dataKey(what, namespace, ""), dataKey(what, namespace, name))
+}
+
+const snapshotGroup = "snapshot.storage.k8s.io"
+
+var (
+	snapshotTypes = []string{"volumesnapshots." + snapshotGroup, "volumesnapshotcontents." + snapshotGroup}
+	changeVerbs   = []string{"patch", "update"}
+
+	claimProbes     = []probe{{resource: "persistentvolumeclaims", verbs: deleteVerbs}}
+	namespaceProbes = []probe{{resource: "namespaces", verbs: []string{"delete"}}} // a RoleBinding grants it for the namespace of the binding
+	// The controllers do the rest once the policy says Delete and the volume, or the snapshot, is no longer in use.
+	volumeProbes = []probe{{resource: "persistentvolumes", verbs: changeVerbs, clusterScoped: true}}
+
+	setNote      = "its StatefulSet deletes its claims"
+	setProbes    = []probe{{group: "apps", resource: "statefulsets", verbs: deleteVerbs}}
+	scaleProbes  = []probe{{group: "apps", resource: "statefulsets/scale", verbs: changeVerbs}}
+	typeProbes   = []probe{{group: "apiextensions.k8s.io", resource: "customresourcedefinitions", verbs: deleteVerbs, clusterScoped: true}}
+	snapProbes   = []probe{{group: snapshotGroup, resource: "volumesnapshots", verbs: deleteVerbs}}
+	contentDrops = []probe{{group: snapshotGroup, resource: "volumesnapshotcontents", verbs: deleteVerbs, clusterScoped: true}}
+	contentEdits = []probe{{group: snapshotGroup, resource: "volumesnapshotcontents", verbs: changeVerbs, clusterScoped: true}}
+
+	// Unlike podImageProbes also for a pod with a name: another image gets at the volumes of just that one.
+	commandProbes = append([]probe{{resource: "pods", verbs: changeVerbs}}, podCommandProbes...)
+)
+
+// addDataSteps adds what grants can do to volumes and snapshots. certain and others are the steps that lead over a node.
+func (r *resolver) addDataSteps(grants []grant, uses *claimUses, certain, others []step, addStep func(proto step, keys ...string)) {
+	add := func(kind, what, note string, probes []probe) {
+		hits := scan(grants, probes)
+		for i := range hits {
+			g := &grants[hits[i].grant]
+			var keys []string
+			for _, name := range namesOf(g, &hits[i]) {
+				if what == theNamespaces && g.scope() != clusterScope {
+					if name == "" || name == g.scope() {
+						keys = append(keys, dataKey(what, clusterScope, g.scope()))
+					}
+					continue
+				}
+				keys = append(keys, dataKey(what, g.scope(), name))
+			}
+			if len(keys) > 0 {
+				addStep(step{kind: kind, hit: hits[i], note: note}, keys...)
+			}
+		}
+	}
+	add(deleteVolumeStep, theClaims, "", claimProbes)
+	add(deleteVolumeStep, theNamespaces, "", namespaceProbes)
+	add(deleteVolumeStep, theSets, setNote, setProbes)
+	add(deleteVolumeStep, theReplicas, setNote, scaleProbes)
+	add(changeVolumeStep, theVolumes, "", volumeProbes)
+	add(deleteVolumeStep, theSnapshots, "", snapProbes)
+	add(deleteVolumeStep, theContents, "", contentDrops)
+	add(changeVolumeStep, theContentRules, "", contentEdits)
+	add(deleteVolumeStep, theTypes, "", typeProbes)
+
+	runs := runPodHits(grants)
+	for i := range runs { // a pod can mount every claim of its namespace, whatever the name of the object that makes it
+		addStep(step{kind: mountVolumeStep, hit: runs[i]}, dataKey(thePods, grants[runs[i].grant].scope(), ""))
+	}
+	for what, probes := range map[string][]probe{theCommands: commandProbes, theContainers: servedInjectionProbes} {
+		hits := scan(grants, probes)
+		for i := range hits {
+			g := &grants[hits[i].grant]
+			keys := []string{dataKey(what, g.scope(), "")}
+			if len(g.rule.ResourceNames) > 0 {
+				keys = uses.podKeys(what, g.scope(), g.rule.ResourceNames)
+			}
+			if len(keys) > 0 {
+				addStep(step{kind: execStep, hit: hits[i]}, keys...)
+			}
+		}
+	}
+	for what, steps := range map[string][]step{theNodes: certain, theNodesMaybe: others} {
+		for i := range steps {
+			e := steps[i]
+			e.grant = grants[e.hit.grant] // the note is about its namespace
+			e.note = strings.ReplaceAll(r.nodeNote(&e), sameNode, sameNodeAsVolume)
+			addStep(e, dataKey(what, clusterScope, ""))
+		}
+	}
+}
+
+const sameNodeAsVolume = "if a pod that mounts it is on the same node"
+
+// namesOf returns the names that a grant is limited to, or "" for every object. A name "" in the grant stands for the
+// requests without a name, of which only deletecollection matters here.
+func namesOf(g *grant, h *hit) []string {
+	if len(g.rule.ResourceNames) == 0 {
+		return []string{""}
+	}
+	isForAll := slices.Contains(h.verbs, "deletecollection") || slices.Contains(h.verbs, "*")
+	return slices.DeleteFunc(slices.Clone(g.rule.ResourceNames), func(name string) bool { return name == "" && !isForAll })
+}
+
+// claimUse is that the pods of a running workload use a claim.
+type claimUse struct {
+	workload *kube.Workload
+	mount    kube.Mount
+	pod      string // the only one, as a name in podKeys, or "" for all of them
+}
+
+// claimUses finds what uses a claim, and what of that a pod can belong to by its name.
+type claimUses struct {
+	of      map[[2]string][]claimUse // by the namespace and the name of the claim
+	users   map[string]bool          // as podKeys names them
+	running []*kube.Workload
+	named   map[string][]*kube.Workload // those of all namespaces, by ownerName
+}
+
+func (r *resolver) claimUses() *claimUses {
+	u := &claimUses{of: map[[2]string][]claimUse{}, users: map[string]bool{}, named: map[string][]*kube.Workload{}}
+	sets := map[kube.ObjectRef][]*kube.Workload{}
+	add := func(w *kube.Workload, claim, pod string) {
+		mount, ok := w.MountOf(claim)
+		if !ok {
+			return
+		}
+		use := claimUse{workload: w, mount: mount}
+		name := ownerName(w.Ref.Kind, w.Ref.Name)
+		if pod != "" {
+			name = podName(pod)
+			use.pod = name
+		}
+		u.users[name] = true
+		key := [2]string{w.Ref.Namespace, claim}
+		u.of[key] = append(u.of[key], use)
+	}
+	for _, s := range r.byScope[clusterScope] {
+		for _, w := range r.running[s] {
+			u.running = append(u.running, w)
+			name := ownerName(w.Ref.Kind, w.Ref.Name)
+			u.named[name] = append(u.named[name], w)
+			for claim := range w.Claims {
+				add(w, claim, w.PodOf(claim))
+			}
+			if len(w.ClaimTemplates) > 0 {
+				sets[w.Ref] = append(sets[w.Ref], w)
+			}
+		}
+	}
+	if r.volumes == nil || len(sets) == 0 {
+		return u
+	}
+	for i := range r.volumes.Claims {
+		c := &r.volumes.Claims[i]
+		cut := strings.LastIndex(c.Name, "-")
+		if cut < 0 || len(c.Name) > kube.MaxNameLength {
+			continue
+		}
+		// "<template>-<StatefulSet>-<number>", and both names can have a "-" of their own
+		for at := range cut {
+			if c.Name[at] != '-' {
+				continue
+			}
+			for _, w := range sets[kube.ObjectRef{Kind: "StatefulSet", Namespace: c.Namespace, Name: c.Name[at+1 : cut]}] {
+				if _, isKnown := w.Claims[c.Name]; !isKnown {
+					add(w, c.Name, w.PodOf(c.Name))
+				}
+			}
+		}
+	}
+	return u
+}
+
+func ownerName(kind, name string) string { return kind + "/" + name }
+func podName(name string) string         { return "the pod " + name }
+
+// withPods returns the running workloads that a pod with one of these names can belong to, in any namespace.
+func (u *claimUses) withPods(names []string) []*kube.Workload {
+	var out []*kube.Workload
+	isKnown := map[string]bool{}
+	for _, name := range names {
+		for _, owner := range ownersOf(name) {
+			if !isKnown[owner] {
+				isKnown[owner] = true
+				out = append(out, u.named[owner]...)
+			}
+		}
+	}
+	return out
+}
+
+// podKeys returns the keys of what the pods with these names belong to, as far as that uses a claim.
+func (u *claimUses) podKeys(what, scope string, names []string) []string {
+	var keys []string
+	for _, name := range names {
+		for _, user := range append(ownersOf(name), podName(name)) {
+			if u.users[user] {
+				keys = append(keys, dataKey(what, scope, user))
+			}
+		}
+	}
+	return keys
+}
+
+// ownersOf returns the workloads that a pod with that name can belong to, as podIndex.ownerOf has it.
+func ownersOf(name string) []string {
+	var owners []string
+	for _, kinds := range ownersByParts {
+		for _, kind := range kinds {
+			owners = append(owners, ownerName(kind, name))
+		}
+		cut := strings.LastIndex(name, "-")
+		if cut < 0 {
+			break
+		}
+		name = name[:cut]
+	}
+	return owners
+}
+
+// loss is what the ways to a goal need to know if that is the loss of a claim.
+type loss struct {
+	claim   *kube.Claim
+	uses    []claimUse // whoever is root on the node of one of these pods gets at the claim
+	backups []backupWays
+}
+
+type backupWays struct {
+	backup *kube.Backup
+	ways   *ways
+}
+
+// lossWays returns the ways to the loss of claims. Many of them have the same ones, so each is looked for only once.
+type lossWays struct {
+	g     *reach
+	uses  *claimUses
+	found map[string]*ways // by keys
+}
+
+func (l *lossWays) search(keys []string) *ways {
+	isKnownKey := map[string]bool{}
+	keys = slices.DeleteFunc(keys, func(key string) bool { // the order stays: it decides between ways of the same length
+		isDropped := isKnownKey[key] || len(l.g.into[key]) == 0
+		isKnownKey[key] = true
+		return isDropped
+	})
+	id := strings.Join(keys, "\x00")
+	w, known := l.found[id]
+	if !known {
+		w = l.g.backwardsFrom(keys, nil)
+		l.found[id] = w
+	}
+	return w
+}
+
+func (l *lossWays) to(c *kube.Claim) *ways {
+	out := &loss{claim: c, uses: l.uses.of[[2]string{c.Namespace, c.Name}]}
+	var keys []string
+	if c.Reclaim != "Retain" {
+		keys = append(dataKeys(theClaims, c.Namespace, c.Name), dataKeys(theNamespaces, clusterScope, c.Namespace)...)
+		for i := range out.uses {
+			set := out.uses[i].workload
+			if !set.IsOwnerOf(c.Name) {
+				continue
+			}
+			if set.DeletesClaims {
+				keys = append(keys, dataKeys(theSets, c.Namespace, set.Ref.Name)...)
+			}
+			if set.DeletesClaimsWhenScaled {
+				keys = append(keys, dataKeys(theReplicas, c.Namespace, set.Ref.Name)...)
+			}
+		}
+	}
+	keys = append(keys, dataKeys(theVolumes, clusterScope, "")...)
+	for _, volume := range c.Volumes {
+		keys = append(keys, dataKeys(theVolumes, clusterScope, volume)...)
+	}
+	keys = append(keys, dataKeys(thePods, c.Namespace, "")...)
+	for i := range out.uses {
+		use := &out.uses[i]
+		name := cmp.Or(use.pod, ownerName(use.workload.Ref.Kind, use.workload.Ref.Name))
+		if use.mount.IsWritten {
+			keys = append(keys, dataKeys(theCommands, c.Namespace, name)...)
+		}
+		if !use.mount.IsReadOnly {
+			keys = append(keys, dataKeys(theContainers, c.Namespace, name)...)
+		}
+	}
+	keys = append(keys, GoalClusterAdmin, controlOf(c.Namespace), controlOf(clusterScope))
+	if len(out.uses) > 0 {
+		keys = append(keys, dataKey(theNodes, clusterScope, ""), dataKey(theNodesMaybe, clusterScope, ""))
+	}
+	for i := range c.Backups {
+		out.backups = append(out.backups, backupWays{&c.Backups[i], l.search(backupKeys(&c.Backups[i]))})
+	}
+	found := *l.search(keys)
+	found.loss = out
+	return &found
+}
+
+// backupKeys returns the keys of the steps that destroy a snapshot. One that is kept is lost only to those who can change
+// that. To change or delete the content of the others counts, although it may take more than that.
+func backupKeys(b *kube.Backup) []string {
+	keys := append(dataKeys(theContentRules, clusterScope, b.Content), GoalClusterAdmin)
+	if b.IsKept {
+		return keys
+	}
+	keys = append(keys, dataKeys(theSnapshots, b.Namespace, b.Name)...)
+	keys = append(keys, dataKeys(theNamespaces, clusterScope, b.Namespace)...)
+	keys = append(keys, dataKeys(theContents, clusterScope, b.Content)...)
+	for _, name := range snapshotTypes {
+		keys = append(keys, dataKeys(theTypes, clusterScope, name)...)
+	}
+	return append(keys, controlOf(b.Namespace), controlOf(clusterScope))
+}
+
+// isOnNode reports whether whoever is root on a node reaches the goal from there, without another identity.
+func (l *loss) isOnNode() bool { return l != nil && len(l.uses) > 0 }
+
+// destroysBackups reports whether s can destroy every snapshot that would bring the claim back.
+func (r *resolver) destroysBackups(l *loss, s Subject) bool {
+	return l == nil || !slices.ContainsFunc(l.backups, func(b backupWays) bool { return len(r.follow(b.ways, s, "")) == 0 })
+}
+
+// explainLoss completes the last step of a way of s to the loss of a claim.
+func (r *resolver) explainLoss(l *loss, s Subject, steps []PathStep) []PathStep {
+	if l == nil || len(steps) == 0 {
+		return steps
+	}
+	last := &steps[len(steps)-1]
+	switch {
+	case last.Kind == deleteVolumeStep && l.claim.Reclaim == "":
+		last.Note = joinNotes(last.Note, "if the volume goes with the claim: its reclaim policy is not known")
+	case last.Kind == execStep && last.Note == "":
+		last.Note = l.entry(last.Evidence.ResourceNames).Ref.String() + " mounts it"
+	}
+	for _, b := range l.backups {
+		way := r.follow(b.ways, s, "")
+		end := way[len(way)-1].Evidence.Summary
+		if len(way) > 1 {
+			end = fmt.Sprintf("in %d steps, as %s: %s", len(way), way[len(way)-2].To, end)
+		}
+		last.Note = joinNotes(last.Note, fmt.Sprintf("it can destroy the snapshot %s/%s too: %s", b.backup.Namespace, b.backup.Name, end))
+	}
+	return steps
+}
+
+// entry returns the workload through whose pods somebody gets at the claim: one that writes to it if there is one.
+func (l *loss) entry(podNames []string) *kube.Workload {
+	var owners []string
+	for _, name := range podNames {
+		owners = append(append(owners, ownersOf(name)...), podName(name))
+	}
+	fits := func(use *claimUse) bool {
+		return len(podNames) == 0 || slices.Contains(owners, cmp.Or(use.pod, ownerName(use.workload.Ref.Kind, use.workload.Ref.Name)))
+	}
+	best := l.uses[0].workload
+	for i := range l.uses {
+		if use := &l.uses[i]; !use.mount.IsReadOnly && fits(use) {
+			if best = use.workload; use.mount.IsWritten {
+				break
+			}
+		}
+	}
+	return best
+}
+
+// writer returns the step of a pod that writes to the claim itself, or nil. No permission is behind it, just its manifest.
+func (r *resolver) writer(l *loss, pod *kube.Workload) []PathStep {
+	if l == nil {
+		return nil
+	}
+	if mount, ok := pod.MountOf(l.claim.Name); !ok || !mount.IsWritten || pod.Ref.Namespace != l.claim.Namespace {
+		return nil
+	}
+	return []PathStep{{
+		Kind: mountVolumeStep, To: claimGoal(l.claim),
+		Evidence: Evidence{Summary: pod.Ref.String() + " mounts it and can write to it", Workload: &pod.Ref, Source: r.source(pod.Ref)},
+	}}
+}

@@ -76,6 +76,7 @@ func TestPathsWith_RejectsWhatItCannotCompare(t *testing.T) {
 		{[]string{"-f", base, "--with", "does/not/exist"}, "--with"},
 		{[]string{"-f", base, "--with", ""}, "--with"},
 		{[]string{"-f", base, "--with", writeTemp(t, "a: b")}, "no RBAC or workload objects"},
+		{[]string{"-f", base, "--with", writeTemp(t, "{apiVersion: v1, kind: PersistentVolume, metadata: {name: disk}}")}, "no RBAC or workload objects"},
 	} {
 		r := run(t, deployer, append([]string{"paths", "--to", "cluster-admin"}, tt.args...)...)
 		if r.code() != 1 || !strings.Contains(r.err.Error(), tt.want) || r.stdout != "" {

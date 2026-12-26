@@ -90,6 +90,9 @@ func pathLines(p *audit.Path) []string {
 // PathsTable writes the paths by goal, one step per line. It does not write the warnings: they belong on stderr.
 func PathsTable(w io.Writer, r *audit.PathReport) error {
 	var b strings.Builder
+	if len(r.Goals) == 0 { // of data-loss
+		b.WriteString("no volumes to look at\n")
+	}
 	for i, goal := range r.Goals {
 		if i > 0 {
 			b.WriteString("\n")
