@@ -29,13 +29,31 @@ type PodPath struct {
 // returns it: a path is added if it is there, so nothing that the change seems to take away can hide one. A subject that
 // opts name may be missing before or after; if it is missing in both, the error wraps ErrSubjectNotFound.
 func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathChanges, error) {
+	again := runsAgain(before, after)
+	if len(again) == 0 {
+		return comparePaths(before, after, both, iam, opts)
+	}
+	// To apply the manifest of a Job that has run already does nothing, to make the Job anew runs it. That it runs is no news,
+	// but whatever else is new in either case counts.
+	c, err := comparePaths(before, withFinished(after, again, true), withFinished(both, again, true), iam, opts)
+	if err != nil {
+		return nil, err
+	}
+	others, err := comparePaths(withFinished(before, again, false), after, both, iam, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.add(others)
+	return c, nil
+}
+
+func comparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts PathOptions) (*PathChanges, error) {
 	in := setting{homesOf(before, iam), isEKS(both, iam)} // a role of another account that the change lets in is a new one
 	for key, account := range homesOf(both, iam).account {
 		if in.account[key] == "" && !in.isOpen[key] { // nobody had that name
 			in.account[key] = account
 		}
 	}
-	before = asBeforeItRan(before, after)
 	resolved := func(snap *kube.Snapshot) (*resolver, error) {
 		r, err := newResolver(snap, iam)
 		if err != nil {
@@ -102,24 +120,38 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	return c, nil
 }
 
-// asBeforeItRan returns before with the finished workloads that after has again, for the same ServiceAccount, as if they
-// had not finished: to apply the manifest of a Job that has run already is no news.
-func asBeforeItRan(before, after *kube.Snapshot) *kube.Snapshot {
-	type run struct {
-		ref            kube.ObjectRef
-		serviceAccount string
-	}
-	isAgain := map[run]bool{}
-	for i := range after.Workloads {
-		if w := &after.Workloads[i]; !w.Finished {
-			isAgain[run{w.Ref, w.ServiceAccount}] = true
+// run is a workload and the ServiceAccount that its pods run as.
+type run struct {
+	ref            kube.ObjectRef
+	serviceAccount string
+}
+
+func runOf(w *kube.Workload) run { return run{w.Ref, w.ServiceAccount} }
+
+// runsAgain returns the finished workloads of before that after has as unfinished ones.
+func runsAgain(before, after *kube.Snapshot) map[run]bool {
+	hasFinished, out := map[run]bool{}, map[run]bool{}
+	for i := range before.Workloads {
+		if w := &before.Workloads[i]; w.Finished {
+			hasFinished[runOf(w)] = true
 		}
 	}
-	out := *before
-	out.Workloads = slices.Clone(before.Workloads)
+	for i := range after.Workloads {
+		if w := &after.Workloads[i]; !w.Finished && hasFinished[runOf(w)] {
+			out[runOf(w)] = true
+		}
+	}
+	return out
+}
+
+// withFinished returns a copy of snap in which the given workloads have finished or not.
+func withFinished(snap *kube.Snapshot, workloads map[run]bool, finished bool) *kube.Snapshot {
+	out := *snap
+	out.Workloads = slices.Clone(snap.Workloads)
 	for i := range out.Workloads {
-		w := &out.Workloads[i]
-		w.Finished = w.Finished && !isAgain[run{w.Ref, w.ServiceAccount}]
+		if w := &out.Workloads[i]; workloads[runOf(w)] {
+			w.Finished = finished
+		}
 	}
 	return &out
 }

@@ -161,6 +161,33 @@ func TestComparePaths_AFinishedJob(t *testing.T) {
 	}
 }
 
+// The finished Job in the change must not hide what else it adds, whether the Job runs again or not.
+func TestComparePaths_AFinishedJobHidesNothing(t *testing.T) {
+	installer := account("ops", "installer")
+	job, pod := workload("Job", "install", installer, nil, nil), workload("Deployment", "ops", installer, nil, nil)
+	done := func(s *kube.Snapshot) { job(s); finished(s) }
+	base := []option{clusterGrant(installer, everything), serviceAccount(agent, nil), podSecurity(false, "agents", "ops")}
+	with := func(more ...option) *kube.Snapshot { return snapshot(slices.Concat(base, more)...) }
+	creates := grantIn("agents", agent, createPods)
+	for _, tt := range []struct {
+		name                string
+		before, after, both *kube.Snapshot
+	}{
+		{"a pod that runs as the same account", with(creates, done), with(creates, job, pod), with(creates, done, job, pod)},
+		{"somebody who may run pods, if the Job runs again", with(done), with(job, creates), with(done, job, creates)},
+	} {
+		for _, goal := range []string{GoalClusterAdmin, "ops/installer"} {
+			c, err := ComparePaths(tt.before, tt.after, tt.both, nil, PathOptions{Goal: goal})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.Added) != 1 || c.Added[0].From != agent || c.Added[0].Steps[0].Kind != "run-privileged" || len(c.Removed) > 0 {
+				t.Errorf("%s, to %s: added = %v, removed = %v, want one of %s", tt.name, goal, ends(c.Added), ends(c.Removed), agent)
+			}
+		}
+	}
+}
+
 // The change starts a pod that a privileged one would get to, if that one still ran.
 func TestComparePaths_AFinishedPodGetsNothingNew(t *testing.T) {
 	admin, tool := account("ops", "admin"), account("infra", "tool")
