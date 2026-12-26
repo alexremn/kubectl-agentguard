@@ -81,7 +81,8 @@ var snapshotContents = schema.GroupVersionResource{Group: "snapshot.storage.k8s.
 type volumeCollector struct {
 	claims   []corev1.PersistentVolumeClaim
 	made     []corev1.PersistentVolumeClaim // those that a StatefulSet in a file would have
-	others   []corev1.PersistentVolumeClaim // those that only a change has
+	others   []corev1.PersistentVolumeClaim // those of a change
+	isBound  map[[2]string]bool             // the claims that had a volume before the change: they keep it
 	volumes  []corev1.PersistentVolume
 	classes  []storagev1.StorageClass
 	contents []snapshotContent
@@ -273,16 +274,10 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 			add(&out.Claims, c)
 		}
 	}
-	isBound := map[[2]string]bool{}
-	for i := range out.Claims {
-		if c := &out.Claims[i]; len(c.Volumes) > 0 {
-			isBound[[2]string{c.Namespace, c.Name}] = true
-		}
-	}
 	for i := range d.others {
 		c := &d.others[i]
 		switch key := [2]string{c.Namespace, c.Name}; {
-		case isBound[key]: // for good
+		case d.isBound[key]:
 		case isDefined[key]:
 			add(&out.Claims, c)
 		default:
@@ -457,6 +452,12 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 		if ref := change.volumes[i].Spec.ClaimRef; ref != nil { // it can be a claim that nothing here has, such as one of many replicas
 			d.others = append(d.others, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: cmp.Or(ref.Namespace, corev1.NamespaceDefault), Name: ref.Name}})
 		}
+	}
+
+	d.isBound = map[[2]string]bool{}
+	for i := range v.Claims {
+		c := &v.Claims[i]
+		d.isBound[[2]string{c.Namespace, c.Name}] = len(c.Volumes) > 0
 	}
 
 	old, isChanged := map[string]*corev1.PersistentVolume{}, map[string]bool{}

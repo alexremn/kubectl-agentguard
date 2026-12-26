@@ -588,7 +588,9 @@ func TestWith_AWaitingClaimThatGetsTheSameDisk(t *testing.T) {
 		t.Fatalf("claims before = %q", got)
 	}
 	claim := "{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: waits, namespace: evil}, spec: {volumeName: alias}}"
-	for name, change := range map[string]string{"the volume names the claim": fmt.Sprintf(aliasFor, "waits"), "the claim names the volume": strings.Replace(fmt.Sprintf(aliasFor, "waits"), "claimRef: {namespace: evil, name: waits}, ", "", 1) + claim} {
+	byName := strings.Replace(fmt.Sprintf(aliasFor, "waits"), "claimRef: {namespace: evil, name: waits}, ", "", 1) + claim
+	const decoy = "\n---\n{apiVersion: v1, kind: PersistentVolume, metadata: {name: decoy}, spec: {claimRef: {namespace: evil, name: waits}, csi: {driver: csi, volumeHandle: other}}}"
+	for name, change := range map[string]string{"the volume names the claim": fmt.Sprintf(aliasFor, "waits"), "the claim names the volume": byName, "another volume names the claim too": byName + decoy} {
 		_, both, err := before.With([]string{"-"}, strings.NewReader(change), "")
 		if err != nil {
 			t.Fatal(err)
