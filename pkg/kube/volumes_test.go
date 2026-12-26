@@ -215,6 +215,45 @@ func TestLoadLive_WhetherASnapshotGoesWithItsContent(t *testing.T) {
 	}
 }
 
+// What a change says about the VolumeSnapshot of a content is no proof: only the controller binds them.
+func TestWith_AChangeCannotSayThatAContentIsHeld(t *testing.T) {
+	const alias = "{metadata: {name: alias}, spec: {driver: csi, deletionPolicy: Delete, source: {snapshotHandle: s-one}, volumeSnapshotRef: {namespace: evil, name: s, uid: x}}}"
+	for name, tt := range map[string]struct {
+		change string
+		want   []string // the other objects for the stored snapshot
+	}{
+		"another content":           {alias, []string{"evil/s in alias, goes with it: true"}},
+		"the same snapshot":         {"{metadata: {name: good}, spec: {volumeSnapshotRef: {namespace: shop, name: of-good}}}", nil},
+		"nothing about it":          {"{metadata: {name: good}, spec: {deletionPolicy: Delete}}", nil},
+		"no longer bound":           {`{metadata: {name: good}, spec: {volumeSnapshotRef: {uid: ""}}}`, []string{"shop/of-good in good, goes with it: true"}},
+		"a snapshot of another one": {"{metadata: {name: good}, spec: {volumeSnapshotRef: {namespace: evil, name: s}}}", []string{"evil/s in good, goes with it: true"}},
+	} {
+		good := contentFor("good", "h-one", func(_, status, _ map[string]any) { status["snapshotHandle"] = "s-one" })
+		before, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient(good)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		change := "{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, " + tt.change[1:]
+		after, both, err := before.With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []*Snapshot{after, both} {
+			backups := s.Volumes.Claims[0].Backups
+			if len(backups) != 1 || backups[0].GoesWithContent || backups[0].Name != "of-good" {
+				t.Fatalf("%s: backups = %+v", name, backups)
+			}
+			var got []string
+			for _, b := range backups[0].Aliases {
+				got = append(got, fmt.Sprintf("%s/%s in %s, goes with it: %t", b.Namespace, b.Name, b.Content, b.GoesWithContent))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("%s: others = %q, want %q", name, got, tt.want)
+			}
+		}
+	}
+}
+
 func TestLoadLive_ReadsVolumesOnlyWhenAsked(t *testing.T) {
 	client := volumeCluster()
 	snap, err := LoadLive(context.Background(), client, LiveOptions{})

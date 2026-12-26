@@ -108,9 +108,9 @@ type snapshotContent struct {
 			SnapshotHandle string `json:"snapshotHandle"` // of one that is there already
 		} `json:"source"`
 		VolumeSnapshotRef struct {
-			Namespace string `json:"namespace"`
-			Name      string `json:"name"`
-			UID       string `json:"uid"` // only if they are bound
+			Namespace string  `json:"namespace"`
+			Name      string  `json:"name"`
+			UID       *string `json:"uid"` // only if they are bound
 		} `json:"volumeSnapshotRef"`
 	} `json:"spec"`
 	Status struct {
@@ -374,7 +374,7 @@ func (d *volumeCollector) backups(isOffline bool) map[stored][]Backup {
 		_, isMarked := c.Metadata.Annotations[beingDeleted]
 		return Backup{
 			Namespace: c.Spec.VolumeSnapshotRef.Namespace, Name: c.Spec.VolumeSnapshotRef.Name, Content: c.Metadata.Name, IsKept: c.Spec.DeletionPolicy == "Retain",
-			GoesWithContent: isMarked || c.Spec.VolumeSnapshotRef.UID == "",
+			GoesWithContent: isMarked || c.Spec.VolumeSnapshotRef.UID == nil || *c.Spec.VolumeSnapshotRef.UID == "",
 			stored:          stored{c.Spec.Driver, cmp.Or(c.Status.SnapshotHandle, c.Spec.Source.SnapshotHandle)},
 		}
 	}
@@ -393,7 +393,7 @@ func (d *volumeCollector) backups(isOffline bool) map[stored][]Backup {
 				continue // it is among the aliases
 			}
 			for _, other := range same[b.stored] {
-				if other.Content != b.Content {
+				if other.Content != b.Content || other.Namespace != b.Namespace || other.Name != b.Name || other.GoesWithContent != b.GoesWithContent {
 					b.Aliases = append(b.Aliases, other)
 				}
 			}
@@ -505,6 +505,7 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 		i, isKnown := at[name]
 		if !isKnown {
 			n.Status.ReadyToUse, n.Status.SnapshotHandle = false, ""
+			n.Spec.VolumeSnapshotRef.UID = nil // only the controller binds them
 			at[name], isSeen[name] = len(d.contents), true
 			d.contents = append(d.contents, n)
 			continue
@@ -516,6 +517,16 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 			o.Spec.DeletionPolicy = n.Spec.DeletionPolicy
 		}
 		isSeen[name] = true
+	}
+	for j := range change.contents { // one that gets another VolumeSnapshot counts with both
+		again, ref := d.contents[at[change.contents[j].Metadata.Name]], change.contents[j].Spec.VolumeSnapshotRef
+		old := again.Spec.VolumeSnapshotRef
+		ref.Namespace, ref.Name = cmp.Or(ref.Namespace, old.Namespace), cmp.Or(ref.Name, old.Name)
+		if ref.Namespace != old.Namespace || ref.Name != old.Name || ref.UID != nil && old.UID != nil && *ref.UID != *old.UID {
+			ref.UID = nil
+			again.Spec.VolumeSnapshotRef, again.Status.ReadyToUse = ref, false
+			d.contents = append(d.contents, again)
+		}
 	}
 	out := d.resolve(v.isOffline)
 	if err := out.checkSharing(change); err != nil {
