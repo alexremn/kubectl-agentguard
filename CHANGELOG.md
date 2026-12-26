@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- `paths --to data-loss` no longer says that a right to delete VolumeSnapshotContents, or that type, is enough to destroy a snapshot. The snapshot controller keeps the stored snapshot until its VolumeSnapshot is deleted. It still counts for a content that no VolumeSnapshot is bound to, or whose VolumeSnapshot is being deleted.
+
 ## 0.13.0 - 2026-12-26
 
 ### Added

@@ -50,6 +50,7 @@ type Backup struct {
 	Namespace, Name string   // of the VolumeSnapshot
 	Content         string   // the VolumeSnapshotContent
 	IsKept          bool     // the stored snapshot stays when these objects are deleted
+	GoesWithContent bool     // else it takes more than to delete the content: the controller waits for the VolumeSnapshot to go
 	Aliases         []Backup // the other objects for the same stored snapshot
 
 	stored stored
@@ -90,10 +91,14 @@ type volumeCollector struct {
 	isFull   bool // there are maxMadeClaims in made
 }
 
+// beingDeleted is the annotation of a content whose VolumeSnapshot is being deleted, or was.
+const beingDeleted = "snapshot.storage.kubernetes.io/volumesnapshot-being-deleted"
+
 type snapshotContent struct {
 	Metadata struct {
-		Name              string  `json:"name"`
-		DeletionTimestamp *string `json:"deletionTimestamp"`
+		Name              string            `json:"name"`
+		DeletionTimestamp *string           `json:"deletionTimestamp"`
+		Annotations       map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Spec struct {
 		DeletionPolicy string `json:"deletionPolicy"`
@@ -105,6 +110,7 @@ type snapshotContent struct {
 		VolumeSnapshotRef struct {
 			Namespace string `json:"namespace"`
 			Name      string `json:"name"`
+			UID       string `json:"uid"` // only if they are bound
 		} `json:"volumeSnapshotRef"`
 	} `json:"spec"`
 	Status struct {
@@ -365,9 +371,11 @@ func (d *volumeCollector) backups(isOffline bool) map[stored][]Backup {
 		return nil
 	}
 	backupOf := func(c *snapshotContent) Backup {
+		_, isMarked := c.Metadata.Annotations[beingDeleted]
 		return Backup{
 			Namespace: c.Spec.VolumeSnapshotRef.Namespace, Name: c.Spec.VolumeSnapshotRef.Name, Content: c.Metadata.Name, IsKept: c.Spec.DeletionPolicy == "Retain",
-			stored: stored{c.Spec.Driver, cmp.Or(c.Status.SnapshotHandle, c.Spec.Source.SnapshotHandle)},
+			GoesWithContent: isMarked || c.Spec.VolumeSnapshotRef.UID == "",
+			stored:          stored{c.Spec.Driver, cmp.Or(c.Status.SnapshotHandle, c.Spec.Source.SnapshotHandle)},
 		}
 	}
 	same := map[stored][]Backup{}
@@ -500,6 +508,9 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 			at[name], isSeen[name] = len(d.contents), true
 			d.contents = append(d.contents, n)
 			continue
+		}
+		if _, isMarked := n.Metadata.Annotations[beingDeleted]; isMarked {
+			d.contents[i].Metadata.Annotations = n.Metadata.Annotations
 		}
 		if o := &d.contents[i]; n.Spec.DeletionPolicy != "" && (o.Spec.DeletionPolicy == "Retain" || !isBoth && !isSeen[name]) {
 			o.Spec.DeletionPolicy = n.Spec.DeletionPolicy

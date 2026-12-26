@@ -30,6 +30,10 @@ const shopVolumes = `
 ---
 {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: cleaner, namespace: volumes}, rules: [{apiGroups: [""], resources: [persistentvolumeclaims], verbs: [delete]}]}
 ---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: volumes-contents}, rules: [{apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [delete]}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: volumes-contents}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: volumes-contents}, subjects: [{kind: ServiceAccount, name: cleaner, namespace: volumes}]}
+---
 {apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: {name: cleaner, namespace: volumes}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cleaner}, subjects: [{kind: ServiceAccount, name: cleaner, namespace: volumes}]}
 `
 
@@ -48,7 +52,7 @@ const readySnapshot = `
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotContent
 metadata: {name: content-1}
-spec: {driver: test.csi, deletionPolicy: Delete, source: {volumeHandle: handle-1}, volumeSnapshotRef: {namespace: volumes, name: nightly}}
+spec: {driver: test.csi, deletionPolicy: Delete, source: {volumeHandle: handle-1}, volumeSnapshotRef: {namespace: volumes, name: nightly, uid: "1"}}
 status: {readyToUse: true}
 `
 
@@ -87,6 +91,6 @@ func TestPaths_LosingDataInARealCluster(t *testing.T) {
 	}
 	createForThisTest(t, readySnapshot)
 	if got := losers(); len(got) != 0 {
-		t.Errorf("with a snapshot that it cannot delete: %q, want nobody", got)
+		t.Errorf("with a snapshot of which it can only delete the content: %q, want nobody", got)
 	}
 }

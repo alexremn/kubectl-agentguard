@@ -95,8 +95,7 @@ func dataKeys(what, namespace, name string) []string {
 const snapshotGroup = "snapshot.storage.k8s.io"
 
 var (
-	snapshotTypes = []string{"volumesnapshots." + snapshotGroup, "volumesnapshotcontents." + snapshotGroup}
-	changeVerbs   = []string{"patch", "update"}
+	changeVerbs = []string{"patch", "update"}
 
 	claimProbes     = []probe{{resource: "persistentvolumeclaims", verbs: deleteVerbs}}
 	namespaceProbes = []probe{{resource: "namespaces", verbs: []string{"delete"}}} // a RoleBinding grants it for the namespace of the binding
@@ -419,15 +418,16 @@ func claimKeys(c *kube.Claim, uses []claimUse) []string {
 }
 
 // backupKeys returns the keys of the steps that destroy a snapshot. One that is kept is lost only to those who can change
-// that. To change or delete the content of the others counts, although it may take more than that.
+// that. To change the content of the others counts, although it may take more than that.
 func backupKeys(b *kube.Backup) []string {
 	keys := append(dataKeys(theContentRules, clusterScope, b.Content), GoalClusterAdmin)
 	if !b.IsKept {
 		keys = append(keys, dataKeys(theSnapshots, b.Namespace, b.Name)...)
 		keys = append(keys, dataKeys(theNamespaces, clusterScope, b.Namespace)...)
-		keys = append(keys, dataKeys(theContents, clusterScope, b.Content)...)
-		for _, name := range snapshotTypes {
-			keys = append(keys, dataKeys(theTypes, clusterScope, name)...)
+		keys = append(keys, dataKeys(theTypes, clusterScope, "volumesnapshots."+snapshotGroup)...)
+		if b.GoesWithContent {
+			keys = append(keys, dataKeys(theContents, clusterScope, b.Content)...)
+			keys = append(keys, dataKeys(theTypes, clusterScope, "volumesnapshotcontents."+snapshotGroup)...)
 		}
 		keys = append(keys, controlOf(b.Namespace), controlOf(clusterScope))
 	}

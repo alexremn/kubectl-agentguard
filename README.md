@@ -291,7 +291,7 @@ The last step is one of these. The steps before it are those of the other goals.
 
 If another claim or PersistentVolume is for the same disk, all of this through that one counts as well, and the step names it.
 
-A snapshot saves the data, but only from those who cannot destroy it too. So a subject is listed if it can also destroy every snapshot of the claim, over any number of steps, and the last step says how. A snapshot goes with its VolumeSnapshot, the namespace of that, or the type VolumeSnapshot in the cluster, unless its content has the deletion policy `Retain`. Whoever may change or create VolumeSnapshotContents counts as able to destroy it in any case.
+A snapshot saves the data, but only from those who cannot destroy it too. So a subject is listed if it can also destroy every snapshot of the claim, over any number of steps, and the last step says how. A snapshot goes with its VolumeSnapshot, the namespace of that, or the type VolumeSnapshot in the cluster, unless its content has the deletion policy `Retain`. Deleting only the VolumeSnapshotContent, or that type, destroys nothing while a VolumeSnapshot holds it, so it counts only if none is bound to it or if that one is being deleted. Whoever may change or create VolumeSnapshotContents counts as able to destroy it in any case.
 
 - Only snapshots that the cluster reports as ready count, and only if they are of the present volume. Those in the files of `-f` do not, because their status says nothing about a cluster. How old a snapshot is does not matter here.
 - **Backups outside the cluster's snapshots are not looked at**, such as those of Velero or of the database itself. A warning says so.

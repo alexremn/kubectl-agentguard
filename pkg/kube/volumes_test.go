@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ func contentFor(name, handle string, edit func(spec, status, metadata map[string
 	metadata := map[string]any{"name": name}
 	spec := map[string]any{
 		"driver": "csi", "deletionPolicy": "Delete", "source": map[string]any{"volumeHandle": handle},
-		"volumeSnapshotRef": map[string]any{"namespace": "shop", "name": "of-" + name},
+		"volumeSnapshotRef": map[string]any{"namespace": "shop", "name": "of-" + name, "uid": "1"},
 	}
 	status := map[string]any{"readyToUse": true}
 	if edit != nil {
@@ -173,6 +174,43 @@ func TestLoadLive_CountsOnlyASnapshotThatBringsTheDataBack(t *testing.T) {
 	for _, action := range slices.Concat(client.Actions(), snapshots.Actions()) {
 		if action.GetVerb() != "list" {
 			t.Errorf("sent %s %s", action.GetVerb(), action.GetResource())
+		}
+	}
+}
+
+// The snapshot controller deletes a stored snapshot with its content only if no VolumeSnapshot is bound to that, or if it is
+// being deleted.
+func TestLoadLive_WhetherASnapshotGoesWithItsContent(t *testing.T) {
+	const beingDeleted = "snapshot.storage.kubernetes.io/volumesnapshot-being-deleted"
+	bound := contentFor("bound", "h-one", nil)
+	marked := contentFor("marked", "h-one", func(_, _, metadata map[string]any) { metadata["annotations"] = map[string]any{beingDeleted: "yes"} })
+	unbound := contentFor("unbound", "h-one", func(spec, _, _ map[string]any) {
+		spec["volumeSnapshotRef"] = map[string]any{"namespace": "shop", "name": "s"}
+	})
+	before, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient(bound, marked, unbound)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goes := func(s *Snapshot) map[string]bool {
+		out := map[string]bool{}
+		for _, b := range s.Volumes.Claims[0].Backups {
+			out[b.Content] = b.GoesWithContent
+		}
+		return out
+	}
+	if got, want := goes(before), map[string]bool{"bound": false, "marked": true, "unbound": true}; !maps.Equal(got, want) {
+		t.Errorf("goes with its content: %v, want %v", got, want)
+	}
+	change := "{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, metadata: {name: bound, annotations: {%s: x}}}"
+	for annotation, want := range map[string]bool{"note": false, beingDeleted: true} {
+		after, both, err := before.With([]string{"-"}, strings.NewReader(fmt.Sprintf(change, annotation)), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []*Snapshot{after, both} {
+			if got := goes(s); got["bound"] != want || !got["marked"] {
+				t.Errorf("a change that sets %s: %v", annotation, got)
+			}
 		}
 	}
 }

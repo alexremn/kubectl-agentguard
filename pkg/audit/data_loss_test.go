@@ -182,9 +182,9 @@ func TestPaths_ASnapshotSavesAVolume(t *testing.T) {
 		{"another snapshot", []option{inShop("volumesnapshots", "delete", "weekly")}, false, false},
 		{"the namespace", []option{everywhere("", "namespaces", "delete", "shop")}, true, false},
 		{"the contents", []option{everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "patch")}, true, true},
-		{"this content", []option{everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", "content-1")}, true, false},
-		{"another content", []option{everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", "content-2")}, false, false},
+		{"this content", []option{everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", "content-1")}, false, false},
 		{"the type of snapshots", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete")}, true, false},
+		{"only the type of contents", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete", "volumesnapshotcontents.snapshot.storage.k8s.io")}, false, false},
 		{"another type", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete", "backups.velero.io")}, false, false},
 		{"full control of the namespace", []option{grantIn("shop", agent, everything)}, true, false},
 		{"full control of the cluster", []option{clusterGrant(agent, everything)}, true, true},
@@ -199,6 +199,32 @@ func TestPaths_ASnapshotSavesAVolume(t *testing.T) {
 			if want && !strings.Contains(note, "snapshot shop/nightly") {
 				t.Errorf("%s: the note does not name the snapshot: %q", tt.name, note)
 			}
+		}
+	}
+	loose, looseAndKept := backup, kept
+	loose.GoesWithContent, looseAndKept.GoesWithContent = true, true
+	for name, tt := range map[string]struct {
+		grant  option
+		isLost bool
+	}{
+		"its content":       {everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", "content-1"), true},
+		"another content":   {everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", "content-2"), false},
+		"the content type":  {everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete", "volumesnapshotcontents.snapshot.storage.k8s.io"), true},
+		"only the snapshot": {inShop("volumesnapshots", "get"), false},
+	} {
+		if way, _ := lossOf(t, claims, tt.grant, ordersDB(deleted, loose)); (way != "") != tt.isLost {
+			t.Errorf("%s, no VolumeSnapshot holds the content: way = %q, want one: %t", name, way, tt.isLost)
+		}
+		if way, _ := lossOf(t, claims, tt.grant, ordersDB(deleted, looseAndKept)); way != "" {
+			t.Errorf("%s, but it is kept: way = %q", name, way)
+		}
+	}
+	shared, second := backup, loose
+	second.Content = "content-2"
+	shared.Aliases = []kube.Backup{second}
+	for content, want := range map[string]bool{"content-1": false, "content-2": true} {
+		if way, _ := lossOf(t, claims, everywhere("snapshot.storage.k8s.io", "volumesnapshotcontents", "delete", content), ordersDB(deleted, shared)); (way != "") != want {
+			t.Errorf("two contents for one stored snapshot, %s can be deleted: way = %q, want one: %t", content, way, want)
 		}
 	}
 	other := backup
