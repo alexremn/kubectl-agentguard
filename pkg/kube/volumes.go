@@ -273,8 +273,19 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 			add(&out.Claims, c)
 		}
 	}
+	isBound := map[[2]string]bool{}
+	for i := range out.Claims {
+		if c := &out.Claims[i]; len(c.Volumes) > 0 {
+			isBound[[2]string{c.Namespace, c.Name}] = true
+		}
+	}
 	for i := range d.others {
-		if c := &d.others[i]; !isDefined[[2]string{c.Namespace, c.Name}] {
+		c := &d.others[i]
+		switch key := [2]string{c.Namespace, c.Name}; {
+		case isBound[key]: // for good
+		case isDefined[key]:
+			add(&out.Claims, c)
+		default:
 			add(&out.Others, c)
 		}
 	}
@@ -442,6 +453,11 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 	}
 	d := v.data
 	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), slices.Concat(change.claims, change.made)
+	for i := range change.volumes {
+		if ref := change.volumes[i].Spec.ClaimRef; ref != nil { // it can be a claim that nothing here has, such as one of many replicas
+			d.others = append(d.others, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: cmp.Or(ref.Namespace, corev1.NamespaceDefault), Name: ref.Name}})
+		}
+	}
 
 	old, isChanged := map[string]*corev1.PersistentVolume{}, map[string]bool{}
 	for i := range v.data.volumes {

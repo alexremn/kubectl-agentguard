@@ -556,14 +556,20 @@ const (
 )
 
 func TestWith_AClaimThatAStatefulSetOfTheChangeMakesOnTheSameDisk(t *testing.T) {
-	change := fmt.Sprintf(aliasFor, "data-db-0") + "{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: evil}, spec: {volumeClaimTemplates: [{metadata: {name: data}}]}}"
-	after, both, err := mustLoadStdin(t, csiClaim).With([]string{"-"}, strings.NewReader(change), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range []*Volumes{after.Volumes, both.Volumes} {
-		if !slices.Equal(v.Claims[0].SameDisk, [][2]string{{"evil", "data-db-0"}}) {
-			t.Errorf("claims = %+v, others = %+v", v.Claims, v.Others)
+	const set = "{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: db, namespace: evil}, spec: {replicas: %d, volumeClaimTemplates: [{metadata: {name: data}%s}]}}"
+	unnamed := strings.Replace(fmt.Sprintf(aliasFor, "any"), "claimRef: {namespace: evil, name: any}, ", "", 1)
+	for claim, change := range map[string]string{
+		"data-db-0":   unnamed + fmt.Sprintf(set, 2, ", spec: {volumeName: alias}"),
+		"data-db-500": fmt.Sprintf(aliasFor, "data-db-500") + fmt.Sprintf(set, 1000, ""), // more than are made up
+	} {
+		after, both, err := mustLoadStdin(t, csiClaim).With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range []*Volumes{after.Volumes, both.Volumes} {
+			if !slices.Contains(v.Claims[0].SameDisk, [2]string{"evil", claim}) {
+				t.Errorf("%s: claims = %+v", claim, v.Claims)
+			}
 		}
 	}
 }
@@ -589,6 +595,14 @@ func TestWith_AWaitingClaimThatGetsTheSameDisk(t *testing.T) {
 		}
 		if got := both.Volumes.Claims; len(got) != 1 || !slices.Equal(got[0].SameDisk, [][2]string{{"evil", "waits"}}) {
 			t.Errorf("%s: claims = %+v", name, got)
+		}
+		// In files, such a claim is a goal of its own.
+		offline := mustLoadStdin(t, csiClaim+"\n---\n{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: waits, namespace: evil}}")
+		if _, both, err = offline.With([]string{"-"}, strings.NewReader(change), ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := both.Volumes.Claims; len(got) != 2 || !slices.Equal(got[1].SameDisk, [][2]string{{"evil", "waits"}}) || !slices.Equal(got[0].SameDisk, [][2]string{{"shop", "x"}}) {
+			t.Errorf("%s, in files: claims = %+v", name, got)
 		}
 	}
 }
