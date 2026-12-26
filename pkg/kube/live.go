@@ -20,6 +20,8 @@ type LiveOptions struct {
 	PodSecurity   bool // also list the namespaces, for Snapshot.ForbidsHostAccess
 
 	Volumes dynamic.Interface // also list what Snapshot.Volumes needs, the snapshots with this client; nil for no
+	// VeleroNamespace is the only namespace whose Velero backups count; "" for DefaultVeleroNamespace.
+	VeleroNamespace string
 }
 
 const pageSize = 500
@@ -61,7 +63,7 @@ func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions
 		}
 	}
 	if opts.Volumes != nil {
-		c.readsVolumes = true
+		c.readsVolumes, c.data.veleroNamespace = true, opts.VeleroNamespace
 		if err := c.listVolumes(ctx, client, opts.Volumes); err != nil {
 			return nil, err
 		}

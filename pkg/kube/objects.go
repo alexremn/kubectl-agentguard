@@ -80,6 +80,9 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		l.snap.addNamespaceManifest(raw)
 		return nil
 	}
+	if gk == (schema.GroupKind{Kind: "ConfigMap"}) || gk == (schema.GroupKind{Kind: "Secret"}) {
+		l.addOtherOfVelero(gk.Kind, fields["metadata"])
+	}
 	if gk == (schema.GroupKind{Kind: "ConfigMap"}) {
 		l.addConfigMap(fields["metadata"], fields["data"], source)
 		return nil
@@ -202,7 +205,11 @@ func (c *collector) add(obj metav1.Object) {
 	case *corev1.PersistentVolume:
 		c.data.volumes = append(c.data.volumes, *o)
 	case *unstructured.Unstructured:
-		c.addSnapshotContent(o)
+		if o.GroupVersionKind().Group == veleroGroup {
+			c.addVelero(o)
+		} else {
+			c.addSnapshotContent(o)
+		}
 	default:
 		if set, ok := obj.(*appsv1.StatefulSet); ok && s.Offline {
 			c.addClaimsOf(set)

@@ -54,8 +54,8 @@ func TestExamples_ExpectedFilesAreWhatTheCommandsPrint(t *testing.T) {
 			r := run(t, "", tt.args...)
 			warnings := strings.TrimSuffix(r.stderr, nodeNote+"\n")
 			if tt.file == "paths-data-loss.txt" { // it always says which backups it does not know
-				warnings = strings.TrimSuffix(warnings, "are not known and do not count\n")
-				warnings = strings.TrimPrefix(warnings, "warning: data-loss looks at the snapshots of the cluster only: backups elsewhere, such as those of Velero, ")
+				warnings = strings.TrimSuffix(warnings, "other backups are not known and do not count\n")
+				warnings = strings.TrimPrefix(warnings, "warning: data-loss looks at the snapshots and the Velero backups of the cluster only: ")
 			}
 			if r.code() != tt.code || warnings != "" {
 				t.Errorf("exit code = %d (%v), want %d; stderr = %q, want no warning", r.code(), r.err, tt.code, r.stderr)

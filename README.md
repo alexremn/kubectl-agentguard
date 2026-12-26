@@ -293,10 +293,23 @@ If another claim or PersistentVolume is for the same disk, all of this through t
 
 A snapshot saves the data, but only from those who cannot destroy it too. So a subject is listed if it can also destroy every snapshot of the claim, over any number of steps, and the last step says how. A snapshot goes with its VolumeSnapshot, the namespace of that, or the type VolumeSnapshot in the cluster, unless its content has the deletion policy `Retain`. Deleting only the VolumeSnapshotContent, or that type, destroys nothing while a VolumeSnapshot holds it, so it counts only if none is bound to it or if that one is being deleted. Whoever may change or create VolumeSnapshotContents counts as able to destroy it in any case.
 
+A copy in a [Velero](https://velero.io) backup saves the data in the same way. It counts for a claim only if the cluster has a completed PodVolumeBackup or DataUpload of that very claim, by its UID, in a backup that is finished, has not expired, and whose location is available. So a volume that a backup left out is not taken for saved, and neither is a claim that was made again under the same name. The step names the backup and its day, because what was written since then is lost anyway, and at most three backups: the newest ones. Only the backups in the namespace of Velero count: `velero`, or the one that `--velero-namespace` names. Anybody with a namespace of their own can write such objects there, so backups elsewhere give a warning and do not count. Whoever can do one of these in the namespace of Velero counts as able to destroy the copy:
+
+- Make Velero delete it: `create`, `patch` or `update` on DeleteBackupRequests, or on ConfigMaps, from which the data mover of Velero takes the copies to delete. Velero refuses these while the location is `ReadOnly`. Then they count only together with the right to change that BackupStorageLocation or to create one.
+- Get at its storage: read the Secret that the location names, or one that a pod in that namespace uses, or any Secret there if no such pod is known, where `patch` counts as reading because the answer has the Secret; run a pod there, or a command in one, also with a grant for pods by their names.
+- Make Velero act for it: `create`, `patch` or `update` on Backups, Restores or Schedules. Their hooks name commands and pods that Velero runs, also in its own pod. A Schedule makes Backups, one that is changed to be new can run again, and a Backup says in its own status when Velero deletes it.
+- Take the password: `update` or `delete` on the Secret `velero-repo-credentials`, which the copies are encrypted with, or `delete` on the namespace, which takes the Secret with it. That loses them unless it is the password that Velero starts with or somebody has it.
+- Change what the cluster says about it: `create`, `patch` or `update` on PodVolumeBackups or DataUploads, or `delete` on PodVolumeBackups. With another label a copy belongs to another backup, and a restore leaves out a volume whose PodVolumeBackup is gone.
+- Control the namespace or the cluster.
+
+Deleting only the Backup destroys nothing, because Velero reads it from the storage again. Against Velero 1.19 these were tried: a new DeleteBackupRequest and a changed one, the expiry of a Backup, a new ConfigMap, a new Backup with hooks, and another label on a PodVolumeBackup. The others count by what the code and the documentation of Velero say.
+
 - Only snapshots that the cluster reports as ready count, and only if they are of the present volume. Those in the files of `-f` do not, because their status says nothing about a cluster. How old a snapshot is does not matter here.
-- **Backups outside the cluster's snapshots are not looked at**, such as those of Velero or of the database itself. A warning says so.
+- Of Velero, only copies that a backup has of the claim itself count. A backup that only has snapshots of volumes, of CSI or of a cloud without the data mover, does not: the cluster does not say which volumes they are of. A warning names such backups. Nor does a backup in the files of `-f`, or one whose location Velero does not get to.
+- The tool reads what Velero has recorded. Whether a copy is still in the storage, and whether a restore would work, is not known. Whoever can write the objects of Velero in its namespace, or give it another location to read backups from, can make it look as if a copy is there. A location with an `s3Url` can store in the cluster itself, where whoever can delete the claim of that storage has the backups too: this is not looked at, and a warning names the location. Access to a node counts through the ServiceAccount of the pods of Velero there, not through the credentials that these pods have mounted. Who can get at that storage from outside the cluster, such as with IAM, is not looked at, nor whether the storage locks its objects. A warning says so.
+- **Other backups are not looked at**, such as those of the database itself. A warning says so.
 - In files, the reclaim policy comes from the PersistentVolume or the StorageClass. If neither is there, the step says that it is not known. A StatefulSet has the claims of its replicas, up to 100 for each template and 10,000 in all; a warning says when there are more.
-- With `--with`, the claims are those from before the change, because a new one has no data yet. A change of the reclaim policy of a PersistentVolume counts, and so does one of the deletion policy of a VolumeSnapshotContent, or of its VolumeSnapshot. A snapshot that only the change has does not. A new PersistentVolume or VolumeSnapshotContent for a disk or a stored snapshot that is there already gives a warning, because to apply it can be enough to lose the data. If more than 100 volumes or claims are for the same disk, only that many are looked at, with a warning; a change that adds to them is an error.
+- With `--with`, the claims are those from before the change, because a new one has no data yet. A change of the reclaim policy of a PersistentVolume counts, and so does one of the deletion policy of a VolumeSnapshotContent, or of its VolumeSnapshot. A snapshot that only the change has does not. Of Velero, a BackupStorageLocation that the change no longer calls read-only counts as open, and a Secret that it names counts besides the old one. What else an object of Velero in a change does to the backups is not looked at, so each one gives a warning, also a ConfigMap for its data mover and the Secret `velero-repo-credentials`. A new PersistentVolume or VolumeSnapshotContent for a disk or a stored snapshot that is there already gives a warning, because to apply it can be enough to lose the data. If more than 100 volumes or claims are for the same disk, only that many are looked at, with a warning; a change that adds to them is an error.
 - With `--with`, a workload that can write to a claim only since the change is in `added for pods` as `mount-volume`, also without a token and also if it is meant to be there: whoever wrote its manifest decides what it does to the data. It is not there if its pods reached the goal before, or if there is a snapshot that they cannot destroy.
 - Against a cluster this needs `list` on three more resources, see [Live](#live). They are only read for these goals.
 
@@ -333,7 +346,7 @@ The exit code is 2 if the change adds a path, for a subject or for pods, also wh
 - A way over a change of `aws-auth` (`edit-aws-auth`) that was there does not hide a new one that needs no `aws-auth`: the cluster may no longer read it.
 - Manifests without a namespace get that of `-n`, and against a cluster else that of the kubeconfig, as with `kubectl apply`.
 
-Flags: `-f`, `--iam-dir`, `--eks-cluster`, `--to`, `--with`, `-o table|json|yaml`.
+Flags: `-f`, `--iam-dir`, `--eks-cluster`, `--to`, `--with`, `--velero-namespace`, `-o table|json|yaml`.
 
 ### who-can
 
@@ -445,7 +458,7 @@ rules:
   verbs: [list]
 ```
 
-For `paths --to data-loss` and `--to pvc:...` it also needs these. Without the last one there is a warning, and no snapshot counts:
+For `paths --to data-loss` and `--to pvc:...` it also needs these. Without the second rule there is a warning, and no snapshot counts. Without the third there is a warning, and no Velero backup counts. A cluster without Velero needs no such rule and gives no such warning: the tool first asks which API groups the cluster has, which everybody may.
 
 ```yaml
 - apiGroups: [""]
@@ -453,6 +466,9 @@ For `paths --to data-loss` and `--to pvc:...` it also needs these. Without the l
   verbs: [list]
 - apiGroups: [snapshot.storage.k8s.io]
   resources: [volumesnapshotcontents]
+  verbs: [list]
+- apiGroups: [velero.io]
+  resources: [backups, backupstoragelocations, podvolumebackups, datauploads]
   verbs: [list]
 ```
 

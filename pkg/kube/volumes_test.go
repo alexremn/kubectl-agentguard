@@ -12,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -134,8 +133,7 @@ func contentFor(name, handle string, edit func(spec, status, metadata map[string
 }
 
 func snapshotClient(contents ...runtime.Object) *dynamicfake.FakeDynamicClient {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{snapshotContents: "VolumeSnapshotContentList"}, contents...)
+	return veleroClient(contents...) // a cluster is asked about Velero as well
 }
 
 func volumeCluster() *fake.Clientset {
@@ -172,7 +170,8 @@ func TestLoadLive_CountsOnlyASnapshotThatBringsTheDataBack(t *testing.T) {
 		t.Errorf("claims = %q, want %q", got, want)
 	}
 	for _, action := range slices.Concat(client.Actions(), snapshots.Actions()) {
-		if action.GetVerb() != "list" {
+		isGroups := action.GetVerb() == "get" && action.GetResource().Resource == "group" // which API groups the cluster has
+		if action.GetVerb() != "list" && !isGroups {
 			t.Errorf("sent %s %s", action.GetVerb(), action.GetResource())
 		}
 	}

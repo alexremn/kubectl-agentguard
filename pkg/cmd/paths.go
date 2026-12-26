@@ -22,6 +22,7 @@ type pathFlags struct {
 	iamDir, output string
 	with           []string // manifests of a change; only paths has the flag
 	eksCluster     string   // only paths has the flag
+	veleroIn       string   // the namespace of Velero; only paths has the flag
 }
 
 func (p *pathFlags) add(cmd *cobra.Command) {
@@ -32,6 +33,7 @@ func (p *pathFlags) add(cmd *cobra.Command) {
 const (
 	withFlag       = "with"
 	eksClusterFlag = "eks-cluster"
+	veleroFlag     = "velero-namespace"
 )
 
 func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...string) error {
@@ -40,7 +42,7 @@ func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...
 	}
 	p.input.readsVolumes = audit.IsAboutData(opts.Goal)
 	// Every namespace: a way may lead through any of them.
-	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{PodSecurity: true})
+	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{PodSecurity: true, VeleroNamespace: p.veleroIn})
 	if err != nil {
 		return err
 	}
@@ -151,6 +153,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	addIAMDirFlag(cmd, &p.iamDir)
 	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, data-loss, pvc:NAMESPACE/NAME, or a subject (default: the first three)")
 	cmd.Flags().StringVar(&p.eksCluster, eksClusterFlag, "", "Name of the EKS cluster, if the access entries in --"+iamDirFlag+" are for several")
+	cmd.Flags().StringVar(&p.veleroIn, veleroFlag, kube.DefaultVeleroNamespace, "Namespace of Velero: only the backups there count for --to data-loss")
 	cmd.Flags().StringArrayVar(&p.with, withFlag, nil,
 		"Manifest file or directory of a change: show only the paths that it would add or remove (repeatable; - for stdin)")
 	return cmd

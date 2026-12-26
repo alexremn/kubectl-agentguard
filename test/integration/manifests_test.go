@@ -65,6 +65,24 @@ rules:
 - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [list]}
 - {apiGroups: [""], resources: [persistentvolumeclaims, persistentvolumes], verbs: [list]}
 - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [list]}
+- {apiGroups: [velero.io], resources: [backups, backupstoragelocations, podvolumebackups, datauploads], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: agentguard-without-velero}
+rules:
+- {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings, clusterroles, clusterrolebindings], verbs: [list]}
+- {apiGroups: [""], resources: [serviceaccounts, pods, namespaces], verbs: [list]}
+- {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets, replicasets], verbs: [list]}
+- {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [list]}
+- {apiGroups: [""], resources: [persistentvolumeclaims, persistentvolumes], verbs: [list]}
+- {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: agentguard-without-velero}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: agentguard-without-velero}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agentguard-without-velero}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

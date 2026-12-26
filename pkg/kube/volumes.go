@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -40,6 +41,7 @@ type Claim struct {
 	Volumes         []string                             // the names of its PersistentVolume, if it is known, and of the others for the same disk
 	Reclaim         corev1.PersistentVolumeReclaimPolicy // "" when not known
 	Backups         []Backup
+	Copies          []Copy      // the newest first
 	SameDisk        [][2]string // the namespaces and names of the other claims on the same disk
 
 	disks []stored // of its volumes, if they are CSI volumes
@@ -80,15 +82,20 @@ var snapshotContents = schema.GroupVersionResource{Group: "snapshot.storage.k8s.
 
 // volumeCollector has the objects that Volumes are made of.
 type volumeCollector struct {
-	claims   []corev1.PersistentVolumeClaim
-	made     []corev1.PersistentVolumeClaim // those that a StatefulSet in a file would have
-	others   []corev1.PersistentVolumeClaim // those of a change
-	isBound  map[[2]string]bool             // the claims that had a volume before the change: they keep it
-	volumes  []corev1.PersistentVolume
-	classes  []storagev1.StorageClass
-	contents []snapshotContent
-	warnings []string
-	isFull   bool // there are maxMadeClaims in made
+	claims      []corev1.PersistentVolumeClaim
+	made        []corev1.PersistentVolumeClaim // those that a StatefulSet in a file would have
+	others      []corev1.PersistentVolumeClaim // those of a change
+	isBound     map[[2]string]bool             // the claims that had a volume before the change: they keep it
+	volumes     []corev1.PersistentVolume
+	classes     []storagev1.StorageClass
+	contents    []snapshotContent
+	velero      []veleroObject
+	moreSecrets map[[2]string][]string // those that a change gives to a BackupStorageLocation, besides its own
+	// veleroNamespace is the namespace whose backups count, and now the time that says which of them have expired.
+	veleroNamespace string
+	now             time.Time
+	warnings        []string
+	isFull          bool // there are maxMadeClaims in made
 }
 
 // beingDeleted is the annotation of a content whose VolumeSnapshot is being deleted, or was.
@@ -149,7 +156,10 @@ func (l *loader) addVolumeManifest(gk schema.GroupKind, raw []byte, source Sourc
 			l.data.contents = append(l.data.contents, content)
 		}
 	default:
-		return false
+		if gk.Group != veleroGroup {
+			return false
+		}
+		err = l.addVeleroManifest(gk.Kind, raw)
 	}
 	if err != nil {
 		l.data.warnings = append(l.data.warnings, fmt.Sprintf("%s:%d: a %s that cannot be read is left out: %v", source.File, source.Line, gk.Kind, err))
@@ -199,14 +209,14 @@ func volumeListings(client kubernetes.Interface) []listing {
 	}
 }
 
-// listVolumes reads the claims, volumes and snapshots of a cluster. Without the snapshots, more counts as lost.
-func (c *collector) listVolumes(ctx context.Context, client kubernetes.Interface, snapshots dynamic.Interface) error {
-	for _, l := range volumeListings(client) {
+// listVolumes reads the claims, volumes, snapshots and Velero backups of a cluster. Without the last two, more counts as lost.
+func (c *collector) listVolumes(ctx context.Context, core kubernetes.Interface, client dynamic.Interface) error {
+	for _, l := range volumeListings(core) {
 		if err := c.list(ctx, l); err != nil {
 			return fmt.Errorf("cannot list %s (the question about data loss needs \"list\" on it): %w", l.resource, err)
 		}
 	}
-	err := c.list(ctx, listing{snapshotContents.Resource, page(snapshots.Resource(snapshotContents).List)})
+	err := c.list(ctx, listing{snapshotContents.Resource, page(client.Resource(snapshotContents).List)})
 	switch {
 	case apierrors.IsNotFound(err): // the cluster has no snapshots
 	case apierrors.IsForbidden(err):
@@ -214,7 +224,7 @@ func (c *collector) listVolumes(ctx context.Context, client kubernetes.Interface
 	case err != nil:
 		return fmt.Errorf("cannot list volumesnapshotcontents: %w", err)
 	}
-	return nil
+	return c.listVelero(ctx, core, client)
 }
 
 func (c *collector) addSnapshotContent(o *unstructured.Unstructured) {
@@ -228,6 +238,9 @@ func (c *collector) addSnapshotContent(o *unstructured.Unstructured) {
 
 // resolve makes the Volumes once everything is read.
 func (d *volumeCollector) resolve(isOffline bool) *Volumes {
+	if d.now.IsZero() { // once: a backup must not expire between the cluster and the same cluster with a change
+		d.now = time.Now()
+	}
 	out := &Volumes{Warnings: slices.Clone(d.warnings), data: *d, isOffline: isOffline}
 	byName, byClaim := map[string][]*corev1.PersistentVolume{}, map[[2]string][]*corev1.PersistentVolume{}
 	for i := range d.volumes {
@@ -239,8 +252,9 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 		}
 	}
 	backups := d.backups(isOffline)
+	copies, warnings := d.copies(isOffline, d.now)
 	add := func(to *[]Claim, c *corev1.PersistentVolumeClaim) {
-		claim, volumes := Claim{Namespace: c.Namespace, Name: c.Name}, byName[c.Spec.VolumeName]
+		claim, volumes := Claim{Namespace: c.Namespace, Name: c.Name, Copies: copies[string(c.UID)]}, byName[c.Spec.VolumeName]
 		if c.Spec.VolumeName != "" {
 			claim.Volumes = []string{c.Spec.VolumeName}
 		} else {
@@ -292,6 +306,7 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 	}
 	out.Claims, out.Others = mergeClaims(out.Claims), mergeClaims(out.Others)
 	out.findSharedDisks()
+	out.Warnings = append(out.Warnings, warnings...)
 	return out
 }
 
@@ -456,6 +471,9 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 	}
 	d := v.data
 	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), slices.Concat(change.claims, change.made)
+	var warnings []string
+	d.velero, d.moreSecrets, warnings = v.data.withVelero(change.velero)
+	d.warnings = append(d.warnings, warnings...)
 	for i := range change.volumes {
 		if ref := change.volumes[i].Spec.ClaimRef; ref != nil { // it can be a claim that nothing here has, such as one of many replicas
 			d.others = append(d.others, corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: cmp.Or(ref.Namespace, corev1.NamespaceDefault), Name: ref.Name}})

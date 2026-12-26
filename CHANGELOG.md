@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths --to data-loss` counts a copy in a Velero backup as a backup of a claim, if the cluster has a completed PodVolumeBackup or DataUpload of that very claim. As with a snapshot, it saves the data only from those who cannot destroy it too: by a DeleteBackupRequest, a ConfigMap for the data mover, a Backup, Restore or Schedule, whose hooks run commands and which say when a backup expires, the Secret for the storage or the one with the password, a pod or a command in the namespace of Velero, that namespace itself, or the records of the copies. A location that is `ReadOnly` is taken into account. The step names the backup and its day. Only the backups in the namespace `velero` count, or in the one that the new flag `--velero-namespace` names. Backups that only have snapshots of volumes do not count, and a warning names them.
+
+### Changed
+
+- Against a cluster, `paths --to data-loss` and `--to pvc:...` also need `list` on backups, backupstoragelocations, podvolumebackups and datauploads of `velero.io`. Without it there is a new warning in a cluster that has Velero, so `--strict` fails there until the ClusterRole has the rule from the README. A cluster without Velero needs no new rule and gives no new warning.
+- The warning about backups that are not looked at has another text, as it no longer names Velero.
+
 ## 0.13.1 - 2026-12-26
 
 ### Fixed

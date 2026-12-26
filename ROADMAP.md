@@ -34,7 +34,9 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] Which PersistentVolumeClaims an identity can make unrecoverable, from reclaim policies and VolumeSnapshots.
 - [x] The path that proves it, also when it goes through `exec` or through another ServiceAccount.
 - [x] The reverse: who can destroy the data of a claim.
-- [ ] Velero backups, forged owner references, and volumes whose claim is gone.
+- [x] Velero backups, for the volumes that a backup has a copy of.
+- [ ] Velero backups that only have snapshots of volumes, forged owner references, and volumes whose claim is gone.
+- [ ] What the hooks of a Velero Backup or Restore reach besides the backups: commands in the pods of other namespaces.
 - [ ] A summary of every ServiceAccount that can destroy data, worst first.
 
 ### v0.5: queries and unused permissions, as in [rbac-tool](https://github.com/alcideio/rbac-tool), [kubectl-rbac-map](https://github.com/hrishin/kubectl-rbacmap) and kubesplaining
