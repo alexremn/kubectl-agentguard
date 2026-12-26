@@ -85,11 +85,16 @@ func hostAccess(spec *corev1.PodSpec) string {
 func runningContainers(spec *corev1.PodSpec) []corev1.Container {
 	running := slices.Clone(spec.Containers)
 	for i := range spec.InitContainers {
-		if policy := spec.InitContainers[i].RestartPolicy; policy != nil && *policy == corev1.ContainerRestartPolicyAlways {
+		if isSidecar(&spec.InitContainers[i]) {
 			running = append(running, spec.InitContainers[i])
 		}
 	}
 	return running
+}
+
+// isSidecar reports whether an init container goes on while the others run.
+func isSidecar(c *corev1.Container) bool {
+	return c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways
 }
 
 func isWithin(file, dir string) bool {

@@ -35,6 +35,8 @@ type Claim struct {
 	Volumes         []string                             // the name of its PersistentVolume, if it is known; more than one if files define the claim more than once
 	Reclaim         corev1.PersistentVolumeReclaimPolicy // "" when not known
 	Backups         []Backup
+
+	disks []stored // of its volumes, if they are CSI volumes
 }
 
 // Backup is a snapshot that is ready to bring the data of a claim back. Only a cluster can tell.
@@ -42,12 +44,18 @@ type Backup struct {
 	Namespace, Name string // of the VolumeSnapshot
 	Content         string // the VolumeSnapshotContent
 	IsKept          bool   // the stored snapshot stays when these objects are deleted
+
+	stored stored
 }
+
+// stored is a disk or a snapshot as its CSI driver knows it. More than one object can name it.
+type stored struct{ driver, handle string }
 
 // Mount says how the pods of a workload use a claim.
 type Mount struct {
-	IsWritten  bool // a container can write to it
-	IsReadOnly bool // for the pod as a whole, so a container that is added cannot write to it either
+	IsWritten       bool // a running container can write to it
+	IsWrittenByInit bool // a container can that is over once the others run
+	IsReadOnly      bool // for the pod as a whole, so a container that is added cannot write to it either
 }
 
 // maxReplicaClaims bounds the claims that are made up for a StatefulSet in a manifest.
@@ -81,7 +89,8 @@ type snapshotContent struct {
 		DeletionPolicy string `json:"deletionPolicy"`
 		Driver         string `json:"driver"`
 		Source         struct {
-			VolumeHandle string `json:"volumeHandle"`
+			VolumeHandle   string `json:"volumeHandle"`
+			SnapshotHandle string `json:"snapshotHandle"` // of one that is there already
 		} `json:"source"`
 		VolumeSnapshotRef struct {
 			Namespace string `json:"namespace"`
@@ -89,7 +98,8 @@ type snapshotContent struct {
 		} `json:"volumeSnapshotRef"`
 	} `json:"spec"`
 	Status struct {
-		ReadyToUse bool `json:"readyToUse"`
+		ReadyToUse     bool   `json:"readyToUse"`
+		SnapshotHandle string `json:"snapshotHandle"`
 	} `json:"status"`
 }
 
@@ -217,7 +227,10 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 		content := &d.contents[i]
 		if s := &content.Spec; !isOffline && content.Status.ReadyToUse && content.Metadata.DeletionTimestamp == nil && s.Source.VolumeHandle != "" {
 			key := [2]string{s.Driver, s.Source.VolumeHandle}
-			backups[key] = append(backups[key], Backup{s.VolumeSnapshotRef.Namespace, s.VolumeSnapshotRef.Name, content.Metadata.Name, s.DeletionPolicy == "Retain"})
+			backups[key] = append(backups[key], Backup{
+				Namespace: s.VolumeSnapshotRef.Namespace, Name: s.VolumeSnapshotRef.Name, Content: content.Metadata.Name, IsKept: s.DeletionPolicy == "Retain",
+				stored: stored{s.Driver, content.Status.SnapshotHandle},
+			})
 		}
 	}
 	add := func(c *corev1.PersistentVolumeClaim) {
@@ -232,6 +245,9 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 				claim.Reclaim = policyOf(v)
 			}
 			claim.Reclaim = worseOf(claim.Reclaim, policyOf(v))
+			if csi := v.Spec.CSI; csi != nil {
+				claim.disks = append(claim.disks, stored{csi.Driver, csi.VolumeHandle})
+			}
 		}
 		if len(volumes) > 0 && volumes[0].Spec.CSI != nil {
 			claim.Backups = backups[[2]string{volumes[0].Spec.CSI.Driver, volumes[0].Spec.CSI.VolumeHandle}]
@@ -263,6 +279,7 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 			continue
 		}
 		merged[last].Reclaim = worseOf(merged[last].Reclaim, claim.Reclaim)
+		merged[last].disks = append(merged[last].disks, claim.disks...)
 		for _, volume := range claim.Volumes {
 			if !slices.Contains(merged[last].Volumes, volume) {
 				merged[last].Volumes = append(merged[last].Volumes, volume)
@@ -318,13 +335,15 @@ func worseOf(a, b corev1.PersistentVolumeReclaimPolicy) corev1.PersistentVolumeR
 }
 
 // with returns v with the policies of the volumes and snapshots in a change. A new claim has no data to lose, a snapshot is
-// none before the cluster says so, and what a claim is bound to does not change. isBoth keeps the worse one of the old and
+// none before the cluster says so, and what a claim is bound to does not change. But a new object that deletes the same disk
+// or stored snapshot as an old one puts that at risk. isBoth keeps the worse one of the old and
 // the new policy.
 func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 	if v == nil {
 		return nil
 	}
 	reclaim, isKept := map[string]corev1.PersistentVolumeReclaimPolicy{}, map[string]bool{}
+	deletes, drops := map[stored]string{}, map[stored]string{} // the objects of the change that take a disk or a snapshot along
 	for i := range change.volumes {
 		changed := &change.volumes[i]
 		policy := changed.Spec.PersistentVolumeReclaimPolicy
@@ -335,14 +354,27 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 			policy = worseOf(other, policy)
 		}
 		reclaim[changed.Name] = policy
+		if csi := changed.Spec.CSI; csi != nil && policy != corev1.PersistentVolumeReclaimRetain {
+			deletes[stored{csi.Driver, csi.VolumeHandle}] = changed.Name
+		}
 	}
 	for i := range change.contents {
 		if c := &change.contents[i]; c.Spec.DeletionPolicy != "" {
 			other, isTwice := isKept[c.Metadata.Name]
 			isKept[c.Metadata.Name] = c.Spec.DeletionPolicy == "Retain" && (other || !isTwice)
+			if handle := c.Spec.Source.SnapshotHandle; handle != "" && c.Spec.DeletionPolicy != "Retain" {
+				drops[stored{c.Spec.Driver, handle}] = c.Metadata.Name
+			}
 		}
 	}
 	out := &Volumes{Claims: slices.Clone(v.Claims), Warnings: slices.Concat(v.Warnings, change.warnings)}
+	isWarned := map[[2]string]bool{}
+	warn := func(kind, name, what string) {
+		if !isWarned[[2]string{kind, name}] {
+			isWarned[[2]string{kind, name}] = true
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s/%s of the change is for the %s as well and does not keep it: when it goes, the data goes too", kind, name, what))
+		}
+	}
 	for i := range out.Claims {
 		claim := &out.Claims[i]
 		for _, volume := range claim.Volumes {
@@ -353,11 +385,21 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 				claim.Reclaim = policy
 			}
 		}
+		for _, disk := range claim.disks {
+			if name, isDeleted := deletes[disk]; isDeleted && !slices.Contains(claim.Volumes, name) {
+				claim.Reclaim = worseOf(claim.Reclaim, corev1.PersistentVolumeReclaimDelete)
+				warn("PersistentVolume", name, "disk of the claim "+claim.Namespace+"/"+claim.Name)
+			}
+		}
 		claim.Backups = slices.Clone(claim.Backups)
 		for j := range claim.Backups {
 			b := &claim.Backups[j]
 			if kept, isChanged := isKept[b.Content]; isChanged {
 				b.IsKept = kept && (b.IsKept || !isBoth)
+			}
+			if name, isDropped := drops[b.stored]; isDropped && name != b.Content {
+				b.IsKept = false
+				warn("VolumeSnapshotContent", name, "stored snapshot "+b.Namespace+"/"+b.Name)
 			}
 		}
 	}
@@ -367,22 +409,24 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) *Volumes {
 // claimMounts returns how a pod uses its volumes that are claims, by the name of the volume, and the names of the claims.
 // templates are the volumes that a StatefulSet makes claims for.
 func claimMounts(spec *corev1.PodSpec, templates []corev1.PersistentVolumeClaim) (claims, ofTemplates map[string]Mount) {
-	isWritten := map[string]bool{} // by volume
-	running := runningContainers(spec)
-	for i := range running {
-		c := &running[i]
-		for _, mount := range c.VolumeMounts {
-			isWritten[mount.Name] = isWritten[mount.Name] || !mount.ReadOnly
+	writtenBy := func(containers []corev1.Container) map[string]bool { // by volume
+		isWritten := map[string]bool{}
+		for i := range containers {
+			for _, mount := range containers[i].VolumeMounts {
+				isWritten[mount.Name] = isWritten[mount.Name] || !mount.ReadOnly
+			}
+			for _, device := range containers[i].VolumeDevices {
+				isWritten[device.Name] = true
+			}
 		}
-		for _, device := range c.VolumeDevices {
-			isWritten[device.Name] = true
-		}
+		return isWritten
 	}
+	isWritten, byInit := writtenBy(runningContainers(spec)), writtenBy(slices.DeleteFunc(slices.Clone(spec.InitContainers), func(c corev1.Container) bool { return isSidecar(&c) }))
 	for i := range templates {
 		if ofTemplates == nil {
 			ofTemplates = map[string]Mount{}
 		}
-		ofTemplates[templates[i].Name] = Mount{IsWritten: isWritten[templates[i].Name]}
+		ofTemplates[templates[i].Name] = Mount{IsWritten: isWritten[templates[i].Name], IsWrittenByInit: byInit[templates[i].Name]}
 	}
 	for i := range spec.Volumes {
 		v := &spec.Volumes[i]
@@ -393,7 +437,7 @@ func claimMounts(spec *corev1.PodSpec, templates []corev1.PersistentVolumeClaim)
 			claims = map[string]Mount{}
 		}
 		isReadOnly := v.PersistentVolumeClaim.ReadOnly
-		mount := Mount{IsWritten: isWritten[v.Name] && !isReadOnly, IsReadOnly: isReadOnly}
+		mount := Mount{IsWritten: isWritten[v.Name] && !isReadOnly, IsWrittenByInit: byInit[v.Name] && !isReadOnly, IsReadOnly: isReadOnly}
 		if other, isTwice := claims[v.PersistentVolumeClaim.ClaimName]; isTwice {
 			mount = mount.or(other)
 		}
@@ -403,7 +447,7 @@ func claimMounts(spec *corev1.PodSpec, templates []corev1.PersistentVolumeClaim)
 }
 
 func (m Mount) or(other Mount) Mount {
-	return Mount{IsWritten: m.IsWritten || other.IsWritten, IsReadOnly: m.IsReadOnly && other.IsReadOnly}
+	return Mount{IsWritten: m.IsWritten || other.IsWritten, IsWrittenByInit: m.IsWrittenByInit || other.IsWrittenByInit, IsReadOnly: m.IsReadOnly && other.IsReadOnly}
 }
 
 // addClaims adds those that a pod of w has and its template has not, or no longer. The own claims of a StatefulSet are left

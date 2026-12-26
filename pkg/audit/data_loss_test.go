@@ -455,3 +455,43 @@ func TestComparePaths_ANewPodWithoutATokenDoesNotDestroyTheSnapshot(t *testing.T
 		}
 	}
 }
+
+// A new object can name the disk or the stored snapshot of another one, and take it along when it goes.
+func TestPaths_ANewObjectForTheSameDisk(t *testing.T) {
+	kept := kube.Backup{Namespace: "shop", Name: "nightly", Content: "content-1", IsKept: true}
+	makes := func(group, resource string, names ...string) option {
+		return clusterGrant(agent, rule(group, resource, "create", names...))
+	}
+	const snapshots = "snapshot.storage.k8s.io"
+	for _, tt := range []struct {
+		name string
+		opts []option
+		want string
+	}{
+		{"a volume", []option{ordersDB(retained), makes("", "persistentvolumes")}, "change-volume"},
+		{"a volume, but no create has a name", []option{ordersDB(retained), makes("", "persistentvolumes", "disk")}, ""},
+		{"a volume of that name with server-side apply", []option{ordersDB(retained), clusterGrant(agent, rule("", "persistentvolumes", "create,patch", "new"))}, "change-volume"},
+		{"a volume, but not its snapshot", []option{ordersDB(retained, kept), makes("", "persistentvolumes")}, ""},
+		{"a volume and a snapshot", []option{ordersDB(retained, kept), makes("", "persistentvolumes"), makes(snapshots, "volumesnapshotcontents")}, "change-volume"},
+	} {
+		if way, _ := lossOf(t, tt.opts...); way != tt.want {
+			t.Errorf("%s: way = %q, want %q", tt.name, way, tt.want)
+		}
+	}
+}
+
+func TestComparePaths_ANewPodThatWritesToAVolumeOnlyAsItStarts(t *testing.T) {
+	no := false
+	after := snapshot(ordersDB(retained), workload("Job", "wipe", shopDB, &no, nil), mountsClaim("orders-db", kube.Mount{IsWrittenByInit: true}))
+	c, err := ComparePaths(snapshot(ordersDB(retained)), after, after, nil, PathOptions{Goal: theClaim})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.AddedForPods) != 1 {
+		t.Errorf("for pods = %+v, want the Job", c.AddedForPods)
+	}
+	// Nobody gets into a container that is over.
+	if way, _ := lossOf(t, ordersDB(retained), workload("Pod", "db", shopDB, nil, nil), mountsClaim("orders-db", kube.Mount{IsWrittenByInit: true}), grantIn("shop", agent, rule("", "pods/exec", "create"))); way != "" {
+		t.Errorf("exec: way = %q", way)
+	}
+}

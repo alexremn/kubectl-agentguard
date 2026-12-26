@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- `paths --to data-loss` shows for each PersistentVolumeClaim who can destroy its data for good, over any number of steps: by deleting the claim, its namespace or its StatefulSet, by changing the volume, or by overwriting it from a pod. `--to pvc:<namespace>/<name>` asks about one claim. A volume that is kept (`Retain`) and a snapshot count as safe only from those who cannot change that. Works with files, a cluster and `--with`, which also shows the workloads that can write to a claim only since the change. Backups outside the cluster's snapshots, such as those of Velero, are not looked at.
+- `paths --to data-loss` shows for each PersistentVolumeClaim who can destroy its data for good, over any number of steps: by deleting the claim, its namespace or its StatefulSet, by changing the volume or making another one for the same disk, or by overwriting it from a pod. `--to pvc:<namespace>/<name>` asks about one claim. A volume that is kept (`Retain`) and a snapshot count as safe only from those who cannot change that. Works with files, a cluster and `--with`, which also shows the workloads that can write to a claim only since the change. Backups outside the cluster's snapshots, such as those of Velero, are not looked at.
 - Against a cluster, these goals need `list` on persistentvolumeclaims, persistentvolumes and volumesnapshotcontents. Nothing else asks for them.
 
 ## 0.12.1 - 2026-12-26

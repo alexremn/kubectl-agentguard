@@ -103,6 +103,10 @@ var (
 	// The controllers do the rest once the policy says Delete and the volume, or the snapshot, is no longer in use.
 	volumeProbes = []probe{{resource: "persistentvolumes", verbs: changeVerbs, clusterScoped: true}}
 
+	// A new object can name the disk, or the stored snapshot, of another one. Once it is released or deleted, that goes too.
+	volumeMaker  = probe{resource: "persistentvolumes", verbs: createVerb, clusterScoped: true}
+	contentMaker = probe{group: snapshotGroup, resource: "volumesnapshotcontents", verbs: createVerb, clusterScoped: true}
+
 	setNote      = "its StatefulSet deletes its claims"
 	setProbes    = []probe{{group: "apps", resource: "statefulsets", verbs: deleteVerbs}}
 	scaleProbes  = []probe{{group: "apps", resource: "statefulsets/scale", verbs: changeVerbs}}
@@ -145,6 +149,13 @@ func (r *resolver) addDataSteps(grants []grant, uses *claimUses, certain, others
 	add(deleteVolumeStep, theContents, "", contentDrops)
 	add(changeVolumeStep, theContentRules, "", contentEdits)
 	add(deleteVolumeStep, theTypes, "", typeProbes)
+
+	for what, maker := range map[string]probe{theVolumes: volumeMaker, theContentRules: contentMaker} {
+		hits := append(scan(grants, []probe{maker}), applyHits(grants, maker)...)
+		for i := range hits { // for every object, whatever the name of the new one
+			addStep(step{kind: changeVolumeStep, hit: hits[i]}, dataKey(what, clusterScope, ""))
+		}
+	}
 
 	runs := runPodHits(grants)
 	for i := range runs { // a pod can mount every claim of its namespace, whatever the name of the object that makes it
@@ -454,7 +465,7 @@ func (r *resolver) writer(l *loss, pod *kube.Workload) []PathStep {
 	if l == nil {
 		return nil
 	}
-	if mount, ok := pod.MountOf(l.claim.Name); !ok || !mount.IsWritten || pod.Ref.Namespace != l.claim.Namespace {
+	if mount, ok := pod.MountOf(l.claim.Name); !ok || !mount.IsWritten && !mount.IsWrittenByInit || pod.Ref.Namespace != l.claim.Namespace {
 		return nil
 	}
 	return []PathStep{{

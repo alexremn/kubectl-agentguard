@@ -92,7 +92,7 @@ func TestLoadFiles_KnowsWhichClaimsAPodWritesTo(t *testing.T) {
   initContainers: [{name: i, volumeMounts: [{name: idle, mountPath: /i}]}],
   containers: [{name: c, volumeMounts: [{name: rw, mountPath: /a}, {name: ro, mountPath: /b, readOnly: true}, {name: locked, mountPath: /c}], volumeDevices: [{name: raw, devicePath: /dev/x}]}]}}`
 	w := mustLoad(t, pod).Workloads[0]
-	want := map[string]Mount{"written": {IsWritten: true}, "read": {}, "locked": {IsReadOnly: true}, "block": {IsWritten: true}, "early": {}}
+	want := map[string]Mount{"written": {IsWritten: true}, "read": {}, "locked": {IsReadOnly: true}, "block": {IsWritten: true}, "early": {IsWrittenByInit: true}}
 	for name, mount := range want {
 		if got, ok := w.MountOf(name); !ok || got != mount {
 			t.Errorf("%s: mount = %+v, %t, want %+v", name, got, ok, mount)
@@ -403,6 +403,55 @@ func TestCollapse_KeepsWhatThePodOfAStatefulSetCanWrite(t *testing.T) {
 	for claim, want := range map[string]bool{"data-db-0": true, "data-db-1": false} {
 		if mount, ok := db[0].MountOf(claim); !ok || mount.IsWritten != want {
 			t.Errorf("%s: mount = %+v, %t, want written = %t", claim, mount, ok, want)
+		}
+	}
+}
+
+func TestLoadFiles_KnowsWhatOnlyAnInitContainerWrites(t *testing.T) {
+	const pod = `{apiVersion: v1, kind: Pod, metadata: {name: p}, spec: {volumes: [{name: a, persistentVolumeClaim: {claimName: a}}, {name: b, persistentVolumeClaim: {claimName: b, readOnly: true}}, {name: c, persistentVolumeClaim: {claimName: c}}],
+  initContainers: [{name: i, volumeMounts: [{name: a, mountPath: /a}, {name: b, mountPath: /b}, {name: c, mountPath: /c, readOnly: true}]}], containers: [{name: c}]}}`
+	got := mustLoad(t, pod).Workloads[0].Claims
+	if got["a"] != (Mount{IsWrittenByInit: true}) || got["b"] != (Mount{IsReadOnly: true}) || got["c"] != (Mount{}) {
+		t.Errorf("claims = %+v", got)
+	}
+}
+
+// Whoever applies a second object for the same disk can have it deleted, whatever the first one says.
+func TestWith_AnotherObjectForTheSameDisk(t *testing.T) {
+	const base = volumeManifests + `{apiVersion: v1, kind: PersistentVolume, metadata: {name: csi}, spec: {persistentVolumeReclaimPolicy: Retain, csi: {driver: csi, volumeHandle: h}}}
+---
+{apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: x, namespace: shop}, spec: {volumeName: csi}}`
+	volume := func(policy, handle string) string {
+		return "{apiVersion: v1, kind: PersistentVolume, metadata: {name: alias}, spec: {persistentVolumeReclaimPolicy: " + policy + ", csi: {driver: csi, volumeHandle: " + handle + "}}}"
+	}
+	for change, want := range map[string]string{volume("Delete", "h"): "shop/x Delete", volume("Retain", "h"): "shop/x Retain", volume("Delete", "other"): "shop/x Retain"} {
+		after, _, err := mustLoadStdin(t, base).With([]string{"-"}, strings.NewReader(change), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		isWarned := slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool {
+			return strings.Contains(w, "PersistentVolume/alias") && strings.Contains(w, "shop/x")
+		})
+		if got := claimTexts(after); !slices.Equal(got, []string{want}) || isWarned != (want == "shop/x Delete") {
+			t.Errorf("%s: claims = %q, warnings = %q, want %s", change, got, after.Volumes.Warnings, want)
+		}
+	}
+
+	kept := contentFor("good", "h-one", func(spec, status, _ map[string]any) {
+		spec["deletionPolicy"], status["snapshotHandle"] = "Retain", "s-one"
+	})
+	before, err := LoadLive(context.Background(), volumeCluster(), LiveOptions{Volumes: snapshotClient(kept)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for handle, want := range map[string]bool{"s-one": false, "s-two": true} {
+		after, _, err := before.With([]string{"-"}, strings.NewReader("{apiVersion: snapshot.storage.k8s.io/v1, kind: VolumeSnapshotContent, metadata: {name: alias}, spec: {driver: csi, deletionPolicy: Delete, source: {snapshotHandle: "+handle+"}}}"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		isWarned := slices.ContainsFunc(after.Volumes.Warnings, func(w string) bool { return strings.Contains(w, "VolumeSnapshotContent/alias") })
+		if got := after.Volumes.Claims[0].Backups[0].IsKept; got != want || isWarned == want {
+			t.Errorf("%s: kept = %t, warnings = %q, want %t", handle, got, after.Volumes.Warnings, want)
 		}
 	}
 }
