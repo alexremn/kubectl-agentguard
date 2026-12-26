@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow the hooks of Velero. Whoever may `create`, `patch` or `update` Backups, Restores or Schedules in the namespace of a running Velero server gets the step `velero-hook` to the ServiceAccount of that server, if that one may create `pods/exec`, or pods for a Restore. In a default installation it is `cluster-admin`. `paths --to data-loss` and `--with` follow it too, so they can list more than before.
+
+### Changed
+
+- There is a new warning if somebody may write these objects in a namespace where the input has no running Velero server, so `--strict` can fail where it did not before.
+
 ## 0.14.0 - 2026-12-26
 
 ### Added

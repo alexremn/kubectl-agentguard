@@ -291,6 +291,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 			g.onNodes[Subject{Kind: KindGroup, Name: groupServiceAccounts + ":" + s.Namespace}] = true
 		}
 	}
+	servers, hookWriters := r.veleroServers(), map[string][]Subject{}
 	for _, s := range r.subjects {
 		grants := r.grants(s)
 		addStep := func(proto step, keys ...string) {
@@ -370,6 +371,9 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		if uses != nil {
 			r.addDataSteps(grants, uses, certain, slices.Concat(others, r.clusterPodSteps(grants, uses)), addStep)
 		}
+		for _, scope := range addHookSteps(servers, grants, addStep) {
+			hookWriters[scope] = append(hookWriters[scope], s)
+		}
 		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
 		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
 			evidence := adminEvidence(&violations[0])
@@ -390,6 +394,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 				s, strings.Join(hits[0].verbs, ", ")))
 		}
 	}
+	g.warnings = append(g.warnings, unknownServerWarnings(hookWriters)...)
 	return g
 }
 

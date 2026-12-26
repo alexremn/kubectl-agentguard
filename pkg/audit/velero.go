@@ -20,7 +20,14 @@ var (
 	// change one can set the day that Velero deletes it, or make one that the storage does not have new, which runs it again.
 	backupProbes = []probe{{group: veleroGroup, resource: "backups", verbs: writeVerbs}}
 	// A Restore puts pods where it says, and runs again when it is changed to be new. A Schedule makes Backups.
-	orderProbes = []probe{{group: veleroGroup, resource: "restores", verbs: writeVerbs}, {group: veleroGroup, resource: "schedules", verbs: writeVerbs}}
+	restoreProbes  = []probe{{group: veleroGroup, resource: "restores", verbs: writeVerbs}}
+	backupMaker    = probe{group: veleroGroup, resource: "backups", verbs: createVerb}
+	backupEdits    = []probe{{group: veleroGroup, resource: "backups", verbs: changeVerbs}}
+	restoreMaker   = probe{group: veleroGroup, resource: "restores", verbs: createVerb}
+	restoreEdits   = []probe{{group: veleroGroup, resource: "restores", verbs: changeVerbs}}
+	scheduleMaker  = probe{group: veleroGroup, resource: "schedules", verbs: createVerb}
+	scheduleEdits  = []probe{{group: veleroGroup, resource: "schedules", verbs: changeVerbs}}
+	scheduleProbes = []probe{{group: veleroGroup, resource: "schedules", verbs: writeVerbs}}
 	// With another label, the copy belongs to another backup and goes with that one. A new one is no proof of a copy. A restore
 	// takes the PodVolumeBackups from the cluster, so it leaves out a volume whose one is deleted.
 	recordProbes = []probe{{group: veleroGroup, resource: "podvolumebackups", verbs: writeVerbs}, {group: veleroGroup, resource: "datauploads", verbs: writeVerbs}}
@@ -61,7 +68,7 @@ func addVeleroSteps(grants []grant, addStep func(proto step, keys ...string)) {
 	add(deleteVolumeStep, theRequests, requestNote, scan(grants, requestMakers))
 	add(deleteVolumeStep, theRequests, oldNote, scan(grants, requestEdits)) // also what server-side apply needs to make one
 	add(changeVolumeStep, theOrders, backupNote, scan(grants, backupProbes))
-	add(changeVolumeStep, theOrders, orderNote, scan(grants, orderProbes))
+	add(changeVolumeStep, theOrders, orderNote, scan(grants, slices.Concat(restoreProbes, scheduleProbes)))
 	add(changeVolumeStep, theRecords, recordNote, scan(grants, slices.Concat(recordProbes, recordDrops)))
 	add(deleteVolumeStep, theDeletions, deletionNote, scan(grants, deletionProbes))
 	// A pod of Velero mounts no claim, so a grant for pods by their names is not among the steps into the pods that have one.

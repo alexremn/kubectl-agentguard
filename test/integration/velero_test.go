@@ -140,3 +140,42 @@ func TestPaths_AVeleroBackupInARealCluster(t *testing.T) {
 		t.Errorf("with the right to ask Velero to delete the backup: %q, notes %q, want the cleaner", losers, notes)
 	}
 }
+
+const hookVelero = `
+{apiVersion: v1, kind: Namespace, metadata: {name: hooks-velero}}
+---
+{apiVersion: v1, kind: ServiceAccount, metadata: {name: server, namespace: hooks-velero}}
+---
+{apiVersion: v1, kind: ServiceAccount, metadata: {name: backup-agent, namespace: hooks-velero}}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: hooks-velero}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}, subjects: [{kind: ServiceAccount, name: server, namespace: hooks-velero}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: Role, metadata: {name: backups, namespace: hooks-velero}, rules: [{apiGroups: [velero.io], resources: [backups], verbs: [create]}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: {name: backups, namespace: hooks-velero}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: backups}, subjects: [{kind: ServiceAccount, name: backup-agent, namespace: hooks-velero}]}
+`
+
+const hookServer = `
+{apiVersion: apps/v1, kind: Deployment, metadata: {name: server, namespace: hooks-velero}, spec: {selector: {matchLabels: {a: b}}, template: {metadata: {labels: {a: b}}, spec: {serviceAccountName: server, containers: [{name: velero, image: velero/velero:v1.19.0, command: [/velero], args: [server]}]}}}}
+`
+
+func TestPaths_AVeleroHookInARealCluster(t *testing.T) {
+	createForThisTest(t, hookVelero)
+	const warning = "the input has no running Velero server there"
+	ask := func() *audit.PathReport {
+		t.Helper()
+		report := decode[audit.PathReport](t, runAs(t, volumeListers, "paths", "hooks-velero/backup-agent", "--to", "cluster-admin", "-o", "json"))
+		return &report
+	}
+	if report := ask(); len(report.Paths) != 0 || !strings.Contains(strings.Join(report.Warnings, "\n"), warning) {
+		t.Errorf("without a server: paths = %+v, warnings = %q", report.Paths, report.Warnings)
+	}
+	createForThisTest(t, hookServer)
+	report := ask()
+	if len(report.Paths) != 1 || len(report.Paths[0].Steps) != 2 || report.Paths[0].Steps[0].Kind != "velero-hook" || report.Paths[0].Steps[0].To != "ServiceAccount/hooks-velero/server" {
+		t.Errorf("with a server: paths = %+v", report.Paths)
+	}
+	if strings.Contains(strings.Join(report.Warnings, "\n"), warning) {
+		t.Errorf("with a server: warnings = %q", report.Warnings)
+	}
+}

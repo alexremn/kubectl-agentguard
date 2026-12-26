@@ -213,7 +213,7 @@ aws-admin: reached by 1 of 1 subject
 | `pvc:<namespace>/<name>` | The same for one claim. |
 | a subject | Acting as it, written as in [Subjects](#subjects). |
 
-The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Without `--to`, the goals are the first three. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, [the hooks of Velero](#through-velero), IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Without `--to`, the goals are the first three. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
 
 #### From AWS into the cluster
 
@@ -242,6 +242,22 @@ On EKS, an IAM role can have power in the cluster too. A pod with such a role ge
   - `edit-aws-auth`: with `update` or `patch` on ConfigMaps in `kube-system`, or `delete` and `create`, one can write oneself into `aws-auth`. So can whoever controls that namespace. `create` alone does not count, because a cluster that reads `aws-auth` has one. The tool does not know whether the cluster still reads it, and the step says so. It is only there if the input shows a cluster of EKS: by `aws-auth`, an access entry, a Pod Identity association, a ServiceAccount with an IAM role, or the ServiceAccount `kube-system/aws-node`.
   - `grant-access`: an IAM role with a policy that AG009 looks for can make an access entry for itself, or become an administrator who can. Such a role is listed only if a pod or one of the roles above gets it, and in the second case also when no pod could, so that `audit` does not report it. `iam-policy` is its step to `aws-admin`.
 - If a role has both an access entry and a line in `aws-auth`, both count.
+
+#### Through Velero
+
+A [Velero](https://velero.io) Backup can name commands that Velero runs in pods, its hooks. A Schedule makes Backups, and a Restore starts pods with the containers that it names. Velero does this with its own permissions, not with those of whoever wrote the object, and its installer makes it `cluster-admin`. So whoever may `create`, `patch` or `update` Backups, Schedules or Restores in the namespace of Velero gets the step `velero-hook`:
+
+```
+  ServiceAccount/agents/backup-agent, 2 steps
+    1. velero-hook -> ServiceAccount/velero/velero: create on backups (API group velero.io) in namespace velero, through [...]
+    2. full-control -> cluster-admin: * on * (API group *) cluster-wide, through [...]
+```
+
+- The step leads to the ServiceAccount of Velero if that one may create `pods/exec`, or pods for a Restore. If it may not do so in its own namespace, a hook gets only into the pods of others, not to all that Velero may do. The note of the step says so.
+- The server of Velero is known by its command, `velero server`, which the installer and the Helm chart give it. A container without a command counts if its image is named `velero` and its first argument is `server`. If somebody may write these objects in a namespace where the input has no such workload, there is a warning, because then it is not known what the hooks reach. For whoever may write them in every namespace, there is one only if no such workload is known at all, and a rule for all resources of all API groups gives none.
+- Commands in the annotations of a pod are not followed: whoever may change the pod gets into that one anyway. Nor is it looked at whether a namespace is left out of backups by its label.
+
+To let somebody make backups without this, let them ask for one in another way than by writing a Backup, or check the hooks with an admission policy.
 
 #### Over a node
 
@@ -728,7 +744,8 @@ General:
 - **Creating pods is a finding only when it gains more power** (AG010). Whoever can create pods or Jobs, or create or change Deployments and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. AG010 flags the first only for ServiceAccounts that have findings the subject lacks, and does not flag the Secrets at all, because nearly every subject that creates pods could mount them. `explain` shows every such grant as the escalation path `run-as`. AG010 reaches only the ServiceAccounts the audit knows of: those that the manifests define or that bindings, workloads or Pod Identity associations name, and in a live audit without `-A` only those of the namespace. A binding to a ServiceAccount that no longer exists still counts. It does not read admission policies that restrict `serviceAccountName`, so it can fire where admission would refuse the pod.
 - Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe. A [rule of your own](#your-own-rules) can report the ones that matter to you.
   - Ways to more permissions: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), `pods/proxy`, `sign` on signers (it takes the key of the CA too), writing ConfigMaps (in EKS clusters that use it, `aws-auth` maps IAM roles to groups such as `system:masters`; [`paths`](#from-aws-into-the-cluster) follows that, `audit` does not report it), creating PersistentVolumes (a `hostPath` volume reaches the files of a node), changing namespaces (their labels steer Pod Security admission), creating nodes and changing `nodes/status`, and APIServices.
-  - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
+  - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Velero Backups (`paths` and `who-can` [follow those](#through-velero)), Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
+  - DownloadRequests of Velero. Whoever may create and read one in the namespace of Velero can download a backup, with the Secrets in it.
   - Secrets: creating, changing or deleting them, and reading those named in `resourceNames` (unless it comes with AG002's pod access).
   - Deletion of Pods, Deployments, DaemonSets, Services, ConfigMaps and PersistentVolumes.
   - Workloads that AG008 does not know: ReplicationControllers and pod templates in custom resources.

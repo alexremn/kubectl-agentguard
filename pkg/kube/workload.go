@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ func newWorkload(obj metav1.Object) Workload {
 		Labels:         labels,
 		SecretNames:    secretNames(&template.Spec),
 		HostAccess:     hostAccess(&template.Spec),
+		IsVelero:       slices.ContainsFunc(template.Spec.Containers, isVeleroServer),
 	}
 	var claimTemplates []corev1.PersistentVolumeClaim
 	if set, ok := obj.(*appsv1.StatefulSet); ok {
@@ -39,6 +41,35 @@ func newWorkload(obj metav1.Object) Workload {
 	}
 	w.Claims, w.ClaimTemplates = claimMounts(&template.Spec, claimTemplates)
 	return w
+}
+
+// isVeleroServer goes by the command that the installer, the Helm chart and the operator of Velero start the server with, also
+// inside a command for a shell. Without a command, the image starts one of its own, and only its name is known.
+func isVeleroServer(c corev1.Container) bool {
+	command := slices.Concat(c.Command, c.Args)
+	if len(c.Command) == 0 {
+		image, _, _ := strings.Cut(c.Image, "@")
+		name, _, _ := strings.Cut(path.Base(image), ":")
+		command = slices.Concat([]string{name}, c.Args)
+	}
+	words := strings.Fields(strings.Join(command, " "))
+	for i, word := range words {
+		if (word == "velero" || path.IsAbs(word) && path.Base(word) == "velero") && firstArgument(words[i+1:]) == "server" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstArgument leaves out flags. A word after a flag without "=" can be its value, so it counts only if it is "server".
+func firstArgument(words []string) string {
+	for i, word := range words {
+		isValue := i > 0 && strings.HasPrefix(words[i-1], "-") && !strings.Contains(words[i-1], "=")
+		if word == "server" || !strings.HasPrefix(word, "-") && !isValue {
+			return word
+		}
+	}
+	return ""
 }
 
 // podTemplate returns the kind of a workload and the pods it runs. Live objects carry no kind of their own.
@@ -174,7 +205,7 @@ type identity struct {
 // of its template's (pod-template-hash), so comparing them would stop real children from collapsing, and both
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
 // server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
-// HostAccess and the claims of pods, which an admission webhook can add, or a rollout has not taken away yet. An old ReplicaSet may have no pods, so its own does not count.
+// HostAccess, the claims and the IsVelero of pods, which an admission webhook can add, or a rollout has not taken away yet. An old ReplicaSet may have no pods, so its own does not count.
 // A Job with a pod that still runs has not finished, whatever its status says.
 func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) {
 	loaded := make(map[identity]bool, len(workloads))
@@ -206,6 +237,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 		}
 	}
 	projectsToken, hostAccess, isRunning := map[identity]bool{}, map[identity]string{}, map[identity]bool{} // by root
+	isVelero := map[identity]bool{}
 	claims := map[identity]map[string]Mount{}
 	for i := range workloads {
 		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
@@ -213,6 +245,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			if workloads[i].Ref.Kind == "Pod" {
 				hostAccess[root] = cmp.Or(hostAccess[root], workloads[i].HostAccess)
 				isRunning[root] = isRunning[root] || !workloads[i].Finished
+				isVelero[root] = isVelero[root] || workloads[i].IsVelero && !workloads[i].Finished
 				if !workloads[i].Finished && len(workloads[i].Claims) > 0 {
 					if claims[root] == nil {
 						claims[root] = map[string]Mount{}
@@ -234,6 +267,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			w.ProjectsToken = w.ProjectsToken || projectsToken[w.identity()]
 			w.HostAccess = cmp.Or(w.HostAccess, hostAccess[w.identity()])
 			w.Finished = w.Finished && !isRunning[w.identity()]
+			w.IsVelero = w.IsVelero || isVelero[w.identity()]
 			if ofPods := claims[w.identity()]; ofPods != nil {
 				w.addClaims(ofPods)
 			}

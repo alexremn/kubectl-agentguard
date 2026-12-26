@@ -49,6 +49,8 @@ type Workload struct {
 	// The controller of a StatefulSet deletes its claims when somebody deletes it, or when it has fewer replicas.
 	DeletesClaims, DeletesClaimsWhenScaled bool
 
+	IsVelero bool // it is the server of Velero, which runs the hooks of its Backups and Restores
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 
