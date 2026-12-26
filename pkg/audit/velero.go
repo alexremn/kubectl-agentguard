@@ -31,7 +31,7 @@ var (
 	locationMaker  = probe{group: veleroGroup, resource: "backupstoragelocations", verbs: createVerb}
 	// The answer to a patch is the Secret, also if the patch changes nothing.
 	someSecretRead = []probe{{resource: "secrets", verbs: []string{"get", "list", "watch", "patch"}}}
-	passwordEdits  = []probe{{resource: "secrets", verbs: []string{"update", "delete", "deletecollection"}}}
+	passwordEdits  = []probe{{resource: "secrets", verbs: []string{"patch", "update", "delete", "deletecollection"}}}
 )
 
 // The Secret of this name has the password that Velero encrypts the copies with.
@@ -94,6 +94,8 @@ func copyNote(last *PathStep) string {
 	switch {
 	case last.Note != "":
 		return last.Note
+	case last.Kind == deleteVolumeStep && slices.Contains(last.Evidence.APIGroups, "apiextensions.k8s.io"):
+		return "the PodVolumeBackups go with their type, and a restore leaves out a volume without one"
 	case last.Kind == deleteVolumeStep: // of the namespace: the other steps of this kind have a note
 		return "the Secret " + veleroRepoKey + " goes with the namespace: " + passwordNote
 	case last.Kind == mountVolumeStep:
@@ -128,7 +130,8 @@ func (l *lossWays) toCopy(c *kube.Copy) backupWays {
 		direct = append(direct, in(theNamedStores, "")...)
 	}
 	direct = slices.Concat(direct, in(theOrders, ""), in(theRecords, ""), in(thePasswords, veleroRepoKey), in(thePods, ""), in(theCommands, ""), in(theContainers, ""),
-		in(theNamedPods, ""), dataKeys(theNamespaces, clusterScope, c.Namespace), []string{controlOf(c.Namespace), controlOf(clusterScope), GoalClusterAdmin})
+		in(theNamedPods, ""), dataKeys(theNamespaces, clusterScope, c.Namespace),
+		dataKeys(theTypes, clusterScope, "podvolumebackups."+veleroGroup), []string{controlOf(c.Namespace), controlOf(clusterScope), GoalClusterAdmin})
 	request := slices.Concat(in(theRequests, ""), in(theDeletions, ""))
 	if !c.IsReadOnly {
 		return backupWays{name: name, isCopy: true, ways: l.search(slices.Concat(request, direct))}

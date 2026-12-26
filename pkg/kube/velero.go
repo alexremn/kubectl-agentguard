@@ -117,17 +117,34 @@ func (c *collector) addVelero(o *unstructured.Unstructured) {
 
 // addVeleroManifest is for files, where only what a change does to the backups of a cluster matters.
 func (l *loader) addVeleroManifest(kind string, raw []byte) error {
-	var object veleroObject
 	// As the API server reads it: with the case of the names, so that "accessmode" is not what says that it is read-only.
-	err := kjson.UnmarshalCaseSensitivePreserveInts(raw, &object)
-	if err == nil && object.Metadata.Name == "" && kind == veleroLocationKind {
+	var fields struct {
+		Metadata struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+		Spec json.RawMessage `json:"spec"`
+	}
+	err := kjson.UnmarshalCaseSensitivePreserveInts(raw, &fields)
+	if err == nil && fields.Metadata.Name == "" && kind == veleroLocationKind {
 		err = errors.New("it is without a name")
 	}
 	if err != nil {
 		return err
 	}
-	object.Kind = kind
-	object.Metadata.Namespace = cmp.Or(object.Metadata.Namespace, l.defaultNamespace, corev1.NamespaceDefault)
+	object := veleroObject{Kind: kind}
+	object.Metadata.Name, object.Metadata.Namespace = fields.Metadata.Name, cmp.Or(fields.Metadata.Namespace, l.defaultNamespace, corev1.NamespaceDefault)
+	// Only this much of it matters in a change. If it cannot be read, the location does not count as read-only: the API server
+	// may still take it.
+	var spec struct {
+		AccessMode string `json:"accessMode"`
+		Credential struct {
+			Name string `json:"name"`
+		} `json:"credential"`
+	}
+	if kjson.UnmarshalCaseSensitivePreserveInts(fields.Spec, &spec) == nil {
+		object.Spec.AccessMode, object.Spec.Credential.Name = spec.AccessMode, spec.Credential.Name
+	}
 	l.data.velero = append(l.data.velero, object)
 	return nil
 }

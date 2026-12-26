@@ -62,7 +62,10 @@ func TestPaths_AVeleroBackupSavesAVolume(t *testing.T) {
 		// Its Secret with the password of the copies goes with it.
 		{"the namespace of Velero", []option{everywhere("", "namespaces", "delete", "velero")}, true, true},
 		{"only the namespace of the claim", []option{everywhere("", "namespaces", "delete", "shop")}, false, false},
-		{"the types of Velero", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete")}, false, false},
+		// The PodVolumeBackups go with their type, as if each one was deleted.
+		{"the types of Velero", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete")}, true, true},
+		{"the type of the copies", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete", "podvolumebackups.velero.io")}, true, true},
+		{"another type of Velero", []option{everywhere("apiextensions.k8s.io", "customresourcedefinitions", "delete", "backups.velero.io", "datauploads.velero.io")}, false, false},
 		{"a new Backup, with its hooks", []option{in("velero", "backups", "create")}, true, true},
 		{"a new Restore", []option{in("velero", "restores", "create")}, true, true},
 		{"a new Schedule, which makes such Backups", []option{in("velero", "schedules", "create")}, true, true},
@@ -81,6 +84,7 @@ func TestPaths_AVeleroBackupSavesAVolume(t *testing.T) {
 		{"the Secrets of every namespace", []option{everywhere("", "secrets", "list")}, true, true},
 		{"a patch of the Secrets, which answers with them", []option{core("secrets", "patch")}, true, true},
 		{"the password of the copies to delete", []option{veleroPod("cloud-credentials"), core("secrets", "delete", "velero-repo-credentials")}, true, true},
+		{"the password of the copies to patch", []option{veleroPod("cloud-credentials"), core("secrets", "patch", "velero-repo-credentials")}, true, true},
 		{"every Secret there to overwrite", []option{core("secrets", "update")}, true, true},
 		{"another Secret to delete", []option{core("secrets", "delete,update", "cloud-credentials")}, false, false},
 		{"the Secrets of another namespace", []option{grantIn("shop", agent, rule("", "secrets", "get"))}, false, false},
