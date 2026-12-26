@@ -71,6 +71,8 @@ check "paths from AWS exits 0" 0 paths-eks.txt paths --to cluster-admin -f examp
 same "paths from AWS prints the expected output" examples/expected/paths-eks.txt paths-eks.txt
 check "a change that adds a path exits 2" 2 paths-with.txt paths --to cluster-admin -f "$vulnerable" --with examples/change.yaml
 same "paths --with prints the expected output" examples/expected/paths-with.txt paths-with.txt
+check "paths to the loss of data exits 0" 0 paths-data-loss.txt paths --to data-loss -f examples/data-loss.yaml
+same "paths to the loss of data prints the expected output" examples/expected/paths-data-loss.txt paths-data-loss.txt
 check "a change that adds no path exits 0" 0 paths-same.txt paths -f "$vulnerable" --with "$vulnerable" --iam-dir examples/iam
 has "and removes none" paths-same.txt "removed: none"
 has "and adds none for pods" paths-same.txt "added for pods: none"

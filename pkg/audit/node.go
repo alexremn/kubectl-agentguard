@@ -164,6 +164,47 @@ func (r *resolver) nodeSteps(grants []grant, pods *podIndex) (certain, others []
 	return slices.Concat(open, relabelled), slices.Concat(unsure, intoPods)
 }
 
+// clusterPodSteps returns the steps over a node through a running pod for the permissions in every namespace, which
+// nodeSteps leaves out: they add nothing to the ServiceAccounts that one gets to, but they do to the volumes.
+func (r *resolver) clusterPodSteps(grants []grant, uses *claimUses) []step {
+	labels := labelRightsOf(grants)
+	var out []step
+	hits := scan(grants, intoPodProbes)
+	for i := range hits {
+		g := &grants[hits[i].grant]
+		if g.scope() != clusterScope {
+			continue
+		}
+		workloads := uses.running
+		if len(g.rule.ResourceNames) > 0 {
+			workloads = uses.withPods(g.rule.ResourceNames)
+		}
+		var over *kube.Workload
+		for _, w := range workloads {
+			namespace := w.Ref.Namespace
+			if isChecked(&hits[i]) && r.forbidsHostAccess[namespace] && !labels.all && !labels.names[namespace] {
+				continue
+			}
+			if w.HostAccess != "" {
+				over = w
+				break
+			}
+			if over == nil && hits[i].probe.resource == "pods/ephemeralcontainers" { // a privileged one gets there too
+				over = w
+			}
+		}
+		if over == nil {
+			continue
+		}
+		e := step{kind: runPrivilegedStep, hit: hits[i], over: over, changesLabel: labels.all || labels.names[over.Ref.Namespace]}
+		if over.HostAccess != "" {
+			e.kind = execStep
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // nodeNote says what a step over a node depends on.
 func (r *resolver) nodeNote(e *step) string {
 	var over string
@@ -178,7 +219,11 @@ func (r *resolver) nodeNote(e *step) string {
 	if !isChecked(&e.hit) {
 		return over
 	}
-	return joinNotes(over, r.labelNote(e.grant.scope(), e.changesLabel))
+	namespace := e.grant.scope()
+	if e.over != nil {
+		namespace = e.over.Ref.Namespace
+	}
+	return joinNotes(over, r.labelNote(namespace, e.changesLabel))
 }
 
 func (r *resolver) labelNote(namespace string, changesLabel bool) string {
@@ -202,8 +247,12 @@ func (r *resolver) throughOwnPod(w *kube.Workload, to Subject, then *step) PathS
 	if to.Kind == KindServiceAccount {
 		note = joinNotes(note, r.execNote(to, then))
 	}
+	return r.overOwnPod(w, to.String(), note)
+}
+
+func (r *resolver) overOwnPod(w *kube.Workload, to, note string) PathStep {
 	return PathStep{
-		Kind: privilegedPodStep, To: to.String(), Note: note,
+		Kind: privilegedPodStep, To: to, Note: note,
 		Evidence: Evidence{Summary: fmt.Sprintf("%s has access to its node: %s", w.Ref, w.HostAccess), Workload: &w.Ref, Source: r.source(w.Ref)},
 	}
 }

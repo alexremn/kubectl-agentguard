@@ -1,0 +1,10 @@
+pvc:shop/data-orders-db-0: reached by 1 of 3 subjects
+  ServiceAccount/shop/debug-agent, 1 step
+    1. exec-into -> pvc:shop/data-orders-db-0: create on pods/exec named orders-db-0 in namespace shop, through RoleBinding/shop/debug-orders-db to Role/shop/debug-orders-db (StatefulSet/shop/orders-db mounts it)
+
+pvc:shop/uploads: reached by 2 of 3 subjects
+  ServiceAccount/shop/coding-agent, 1 step
+    1. delete-volume -> pvc:shop/uploads: delete on persistentvolumeclaims in namespace shop, through RoleBinding/shop/clean-up-claims to Role/shop/clean-up-claims
+  ServiceAccount/shop/debug-agent, 2 steps
+    1. exec-into -> ServiceAccount/shop/coding-agent: create on pods/exec named orders-db-0 in namespace shop, through RoleBinding/shop/debug-orders-db to Role/shop/debug-orders-db (if a pod runs as it: the input has none)
+    2. delete-volume -> pvc:shop/uploads: delete on persistentvolumeclaims in namespace shop, through RoleBinding/shop/clean-up-claims to Role/shop/clean-up-claims

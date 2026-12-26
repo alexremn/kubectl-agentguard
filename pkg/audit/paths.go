@@ -82,8 +82,16 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 		report.Goals = append(report.Goals, GoalAWSAdmin)
 	}
 	var target *Subject
-	if opts.Goal != "" {
-		var err error
+	claims, isAboutData, err := r.claimsAsked(opts.Goal)
+	if err != nil {
+		return nil, err
+	}
+	if isAboutData {
+		report.Goals = []string{}
+		for _, c := range claims {
+			report.Goals = append(report.Goals, claimGoal(c))
+		}
+	} else if opts.Goal != "" {
 		if target, err = r.goalSubject(opts.Goal, iam != nil); err != nil {
 			return nil, err
 		}
@@ -105,14 +113,25 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 		sources, report.Skipped = []Subject{*opts.From}, 0
 	}
 	report.Subjects = len(sources)
-	g := r.newReach(opts.Access)
+	var uses *claimUses
+	if isAboutData {
+		uses = r.claimUses()
+	}
+	g := r.newReach(opts.Access, uses)
+	losses := &lossWays{g, uses, map[string]*ways{}}
 	size := 0
-	for _, goal := range report.Goals {
-		next := g.backwardsFrom(goalKeys(goal, opts.Access), target)
+	for i, goal := range report.Goals {
+		var next *ways
+		if isAboutData {
+			next = losses.to(claims[i])
+		} else {
+			next = g.backwardsFrom(goalKeys(goal, opts.Access), target)
+		}
 		report.waysTo[goal] = next
 		paths := make([]Path, 0, len(sources))
 		for _, s := range sources {
-			if steps := r.follow(next, s, goal); len(steps) > 0 {
+			if steps := r.follow(next, s, goal); len(steps) > 0 && r.destroysBackups(next.loss, s) {
+				steps = r.explainLoss(next.loss, s, steps)
 				paths = append(paths, Path{From: s, Goal: goal, Steps: steps})
 				size += sizeOf(steps)
 			}
@@ -127,11 +146,15 @@ func (r *resolver) paths(snap *kube.Snapshot, iam *eks.Inventory, opts PathOptio
 	if opts.Access == nil && (opts.Goal == "" || opts.Goal == GoalAWSAdmin) { // no other goal has to do with IAM
 		iamWarnings = r.iamWarnings(iam, r.byScope[clusterScope])
 	}
-	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings, r.access.warnings)
+	var volumeWarnings []string
+	if isAboutData {
+		volumeWarnings = r.volumeWarnings()
+	}
+	report.Warnings = r.collectWarnings(snap, iam, g.warnings, iamWarnings, r.access.warnings, volumeWarnings)
 	return report, nil
 }
 
-var errTooManySteps = fmt.Errorf("the paths have more than %d steps and resource names: name a subject", maxSize)
+var errTooManySteps = fmt.Errorf("the paths have more than %d steps and resource names: name a subject, a goal or both", maxSize)
 
 func sizeOf(steps []PathStep) int {
 	size := len(steps)
@@ -154,7 +177,7 @@ func (r *resolver) goalSubject(goal string, hasIAM bool) (*Subject, error) {
 	}
 	subject, err := ParseSubject(goal)
 	if err != nil {
-		return nil, fmt.Errorf("unknown goal %q: want %s, %s, %s or a subject: %w", goal, GoalClusterAdmin, GoalSecrets, GoalAWSAdmin, err)
+		return nil, fmt.Errorf("unknown goal %q: want %s, %s, %s, %s, %s<namespace>/<name> or a subject: %w", goal, GoalClusterAdmin, GoalSecrets, GoalAWSAdmin, GoalDataLoss, claimPrefix, err)
 	}
 	if !r.has(subject) {
 		return nil, fmt.Errorf("%w: %s", ErrSubjectNotFound, subject)
@@ -257,7 +280,8 @@ func goalKeys(goal string, access *Access) []string {
 	}
 }
 
-func (r *resolver) newReach(access *Access) *reach {
+// newReach makes the graph of all steps. Those that lead to the loss of data are in it only if uses is not nil.
+func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}, access: &r.access}
 	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef][]*kube.Workload{}}
 	for _, s := range r.byScope[clusterScope] {
@@ -342,6 +366,9 @@ func (r *resolver) newReach(access *Access) *reach {
 		addBypass(grants, add)
 		for i := range others {
 			addStep(others[i], maybeOnNodes)
+		}
+		if uses != nil {
+			r.addDataSteps(grants, uses, certain, slices.Concat(others, r.clusterPodSteps(grants, uses)), addStep)
 		}
 		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
 		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
@@ -529,6 +556,7 @@ type onward struct {
 type ways struct {
 	next     map[place]onward // by where they start
 	fromNode *place           // the first place on the one from a node, or nil
+	loss     *loss            // set if the goal is the loss of a claim
 }
 
 func (g *reach) needsCredentials(e *step) bool {
@@ -608,13 +636,17 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 			}
 		}
 	}
-	return &ways{next, fromNode}
+	return &ways{next: next, fromNode: fromNode}
 }
 
 // follow writes down the way from s to the goal, or nothing when there is none.
 func (r *resolver) follow(w *ways, s Subject, goal string) []PathStep {
 	at := r.access.start(s)
-	if own := r.hostPodOf(s); own != nil && w.fromNode != nil && w.fromNode.subject != s {
+	own := r.hostPodOf(s)
+	if own != nil && w.loss.isOnNode() && w.next[at].length != 1 {
+		return r.followOverNode(w, own, goal)
+	}
+	if own != nil && w.fromNode != nil && w.fromNode.subject != s {
 		if direct := w.next[at].length; direct == 0 || direct > 1+w.next[*w.fromNode].length {
 			return r.followOverNode(w, own, goal)
 		}
@@ -622,8 +654,12 @@ func (r *resolver) follow(w *ways, s Subject, goal string) []PathStep {
 	return r.followFrom(w, at, nil, goal)
 }
 
-// followOverNode writes down the way from the node of a privileged pod to the goal. w.fromNode must be there.
+// followOverNode writes down the way from the node of a privileged pod to the goal. The goal must be on nodes itself, or
+// w.fromNode must be there.
 func (r *resolver) followOverNode(w *ways, pod *kube.Workload, goal string) []PathStep {
+	if w.loss.isOnNode() {
+		return []PathStep{r.overOwnPod(pod, goal, sameNodeAsVolume)}
+	}
 	first := r.throughOwnPod(pod, w.fromNode.subject, w.next[*w.fromNode].step)
 	return r.followFrom(w, *w.fromNode, []PathStep{first}, goal)
 }

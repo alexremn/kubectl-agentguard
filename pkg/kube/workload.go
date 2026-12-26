@@ -20,7 +20,7 @@ func newWorkload(obj metav1.Object) Workload {
 	labels := map[string]string{}
 	maps.Copy(labels, obj.GetLabels())
 	maps.Copy(labels, template.Labels)
-	return Workload{
+	w := Workload{
 		Ref:            ObjectRef{Kind: kind, Namespace: obj.GetNamespace(), Name: obj.GetName()},
 		ServiceAccount: cmp.Or(template.Spec.ServiceAccountName, template.Spec.DeprecatedServiceAccount, "default"), //nolint:staticcheck // manifests may still use it
 		Automount:      mountsToken(&template.Spec),
@@ -29,6 +29,16 @@ func newWorkload(obj metav1.Object) Workload {
 		SecretNames:    secretNames(&template.Spec),
 		HostAccess:     hostAccess(&template.Spec),
 	}
+	var claimTemplates []corev1.PersistentVolumeClaim
+	if set, ok := obj.(*appsv1.StatefulSet); ok {
+		claimTemplates = set.Spec.VolumeClaimTemplates
+		if policy := set.Spec.PersistentVolumeClaimRetentionPolicy; policy != nil {
+			w.DeletesClaims = policy.WhenDeleted == appsv1.DeletePersistentVolumeClaimRetentionPolicyType
+			w.DeletesClaimsWhenScaled = policy.WhenScaled == appsv1.DeletePersistentVolumeClaimRetentionPolicyType
+		}
+	}
+	w.Claims, w.ClaimTemplates = claimMounts(&template.Spec, claimTemplates)
+	return w
 }
 
 // podTemplate returns the kind of a workload and the pods it runs. Live objects carry no kind of their own.
@@ -164,7 +174,7 @@ type identity struct {
 // of its template's (pod-template-hash), so comparing them would stop real children from collapsing, and both
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
 // server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
-// HostAccess of pods, which an admission webhook can add. An old ReplicaSet may have no pods, so its own does not count.
+// HostAccess and the claims of pods, which an admission webhook can add, or a rollout has not taken away yet. An old ReplicaSet may have no pods, so its own does not count.
 // A Job with a pod that still runs has not finished, whatever its status says.
 func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) {
 	loaded := make(map[identity]bool, len(workloads))
@@ -196,12 +206,24 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 		}
 	}
 	projectsToken, hostAccess, isRunning := map[identity]bool{}, map[identity]string{}, map[identity]bool{} // by root
+	claims := map[identity]map[string]Mount{}
 	for i := range workloads {
 		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
 			projectsToken[root] = projectsToken[root] || workloads[i].ProjectsToken
 			if workloads[i].Ref.Kind == "Pod" {
 				hostAccess[root] = cmp.Or(hostAccess[root], workloads[i].HostAccess)
 				isRunning[root] = isRunning[root] || !workloads[i].Finished
+				if !workloads[i].Finished && len(workloads[i].Claims) > 0 {
+					if claims[root] == nil {
+						claims[root] = map[string]Mount{}
+					}
+					for name, mount := range workloads[i].Claims {
+						if other, isKnown := claims[root][name]; isKnown {
+							mount = mount.or(other)
+						}
+						claims[root][name] = mount
+					}
+				}
 			}
 		}
 	}
@@ -212,6 +234,9 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			w.ProjectsToken = w.ProjectsToken || projectsToken[w.identity()]
 			w.HostAccess = cmp.Or(w.HostAccess, hostAccess[w.identity()])
 			w.Finished = w.Finished && !isRunning[w.identity()]
+			if ofPods := claims[w.identity()]; ofPods != nil {
+				w.addClaims(ofPods)
+			}
 			kept = append(kept, w.Workload)
 			isKept[w.Ref] = true
 		}

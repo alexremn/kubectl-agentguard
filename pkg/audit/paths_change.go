@@ -185,6 +185,7 @@ type podWay struct {
 	goal     string
 	isDirect bool // with their own token or IAM role, else over their node
 	isByRole bool // they have no token, only the IAM role
+	isWriter bool // they mount the claim that the goal is about
 }
 
 // podWays returns which workloads reach the goals of report. If from is not nil, only its own count.
@@ -196,7 +197,7 @@ func (r *resolver) podWays(report *PathReport, from *Subject) []podWay {
 			continue
 		}
 		for _, s := range r.subjects {
-			if from != nil && s != *from || goal == s.String() {
+			if from != nil && s != *from || goal == s.String() || len(r.running[s]) > 0 && !r.destroysBackups(w.loss, s) {
 				continue
 			}
 			byDefault, direct := r.automountsByDefault(s), w.next[place{subject: s}]
@@ -206,8 +207,9 @@ func (r *resolver) podWays(report *PathReport, from *Subject) []podWay {
 				isByRole := !hasToken && r.throughPodRole(w, s, goal) != nil
 				isDirect := direct.length > 0 && (hasToken || direct.step.kind == iamRoleStep) || isByRole
 				// A token that it does not mount, also of its own ServiceAccount, can be in another pod on the node.
-				if isDirect || pod.HostAccess != "" && w.fromNode != nil {
-					out = append(out, podWay{pod, s, goal, isDirect, isByRole})
+				isWriter := r.writer(w.loss, pod) != nil && (len(w.loss.backups) == 0 || hasToken || pod.HostAccess != "" || len(r.access.podRoles[s]) > 0)
+				if isWriter || isDirect || pod.HostAccess != "" && (w.fromNode != nil || w.loss.isOnNode()) {
+					out = append(out, podWay{pod, s, goal, isDirect, isByRole, isWriter})
 				}
 			}
 		}
@@ -245,6 +247,8 @@ func (r *resolver) newPodPaths(report *PathReport, before map[podGoal]bool, adde
 		before[key] = true // the old and the new definition of a workload are both there
 		w, p := report.waysTo[way.goal], PodPath{way.pod.Ref, Path{From: way.subject, Goal: way.goal}}
 		switch {
+		case way.isWriter:
+			p.Steps = r.writer(w.loss, way.pod)
 		case way.isByRole:
 			p.Steps = r.throughPodRole(w, way.subject, way.goal)
 		case way.isDirect:
@@ -252,6 +256,7 @@ func (r *resolver) newPodPaths(report *PathReport, before map[podGoal]bool, adde
 		default:
 			p.Steps = r.followOverNode(w, way.pod, way.goal)
 		}
+		p.Steps = r.explainLoss(w.loss, way.subject, p.Steps)
 		if size += sizeOf(p.Steps); size > maxSize {
 			return nil, errTooManySteps
 		}

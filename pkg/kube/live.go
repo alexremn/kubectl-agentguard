@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/pager"
 )
@@ -17,6 +18,8 @@ type LiveOptions struct {
 	Namespace     string // namespace for ServiceAccounts and workloads; "" = all namespaces. RBAC objects are always listed cluster-wide.
 	SkipWorkloads bool
 	PodSecurity   bool // also list the namespaces, for Snapshot.ForbidsHostAccess
+
+	Volumes dynamic.Interface // also list what Snapshot.Volumes needs, the snapshots with this client; nil for no
 }
 
 const pageSize = 500
@@ -55,6 +58,12 @@ func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions
 			c.snap.Warnings = append(c.snap.Warnings, "cannot list namespaces: it is not known where Pod Security forbids privileged pods")
 		case err != nil:
 			return nil, fmt.Errorf("cannot list namespaces: %w", err)
+		}
+	}
+	if opts.Volumes != nil {
+		c.readsVolumes = true
+		if err := c.listVolumes(ctx, client, opts.Volumes); err != nil {
+			return nil, err
 		}
 	}
 	c.finish()

@@ -41,6 +41,7 @@ type resolver struct {
 	sources   map[kube.ObjectRef]kube.Source
 
 	forbidsHostAccess map[string]bool // see kube.Snapshot
+	volumes           *kube.Volumes
 	custom            []CustomRule
 
 	iam        map[Subject][]eks.Violation   // what AG007 reports on whom
@@ -76,7 +77,7 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory, custom ...CustomRule) 
 		offline:  snap.Offline,
 		custom:   custom,
 		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{}, running: map[Subject][]*kube.Workload{},
-		sources: snap.Sources, forbidsHostAccess: snap.ForbidsHostAccess, powers: map[Subject]powers{}, targets: map[string][]target{}, placeIDs: map[string]int{}, gains: map[[2]string]gain{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
+		sources: snap.Sources, forbidsHostAccess: snap.ForbidsHostAccess, volumes: snap.Volumes, powers: map[Subject]powers{}, targets: map[string][]target{}, placeIDs: map[string]int{}, gains: map[[2]string]gain{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
 	}
 	universe := map[Subject]bool{}
 	for i := range snap.ServiceAccounts {

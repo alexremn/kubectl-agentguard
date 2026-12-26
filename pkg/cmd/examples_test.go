@@ -46,12 +46,18 @@ func TestExamples_ExpectedFilesAreWhatTheCommandsPrint(t *testing.T) {
 		{"paths.txt", []string{"paths", "agents/ai-agent", "-f", vulnerable, "--iam-dir", "examples/iam"}, 0},
 		{"paths-eks.txt", []string{"paths", "--to", "cluster-admin", "-f", "examples/eks/aws-auth.yaml", "-f", vulnerable, "--iam-dir", "examples/eks"}, 0},
 		{"paths-with.txt", []string{"paths", "--to", "cluster-admin", "-f", vulnerable, "--with", "examples/change.yaml"}, 2},
+		{"paths-data-loss.txt", []string{"paths", "--to", "data-loss", "-f", "examples/data-loss.yaml"}, 0},
 		{"who-can.txt", []string{"who-can", "delete", "pvc", "-n", "agents", "-f", vulnerable}, 0},
 		{"suggest.yaml", []string{"suggest", "agents/ai-agent", "-f", vulnerable}, 0},
 	} {
 		t.Run(tt.file, func(t *testing.T) {
 			r := run(t, "", tt.args...)
-			if r.code() != tt.code || strings.TrimSuffix(r.stderr, nodeNote+"\n") != "" {
+			warnings := strings.TrimSuffix(r.stderr, nodeNote+"\n")
+			if tt.file == "paths-data-loss.txt" { // it always says which backups it does not know
+				warnings = strings.TrimSuffix(warnings, "are not known and do not count\n")
+				warnings = strings.TrimPrefix(warnings, "warning: data-loss looks at the snapshots of the cluster only: backups elsewhere, such as those of Velero, ")
+			}
+			if r.code() != tt.code || warnings != "" {
 				t.Errorf("exit code = %d (%v), want %d; stderr = %q, want no warning", r.code(), r.err, tt.code, r.stderr)
 			}
 			path := filepath.Join("examples", "expected", tt.file)

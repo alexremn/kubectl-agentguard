@@ -31,9 +31,11 @@ The goal is that one tool answers these questions for an agent's identity. The l
 
 ### v0.4: data loss, as in [can-i-lose-data](https://github.com/mochiwright/can-i-lose-data)
 
-- [ ] Which PersistentVolumeClaims an identity can make unrecoverable, from reclaim policies, VolumeSnapshots and Velero backups.
-- [ ] The path that proves it, also when it goes through `exec` or through another ServiceAccount.
-- [ ] The reverse: every ServiceAccount that can destroy data, worst first.
+- [x] Which PersistentVolumeClaims an identity can make unrecoverable, from reclaim policies and VolumeSnapshots.
+- [x] The path that proves it, also when it goes through `exec` or through another ServiceAccount.
+- [x] The reverse: who can destroy the data of a claim.
+- [ ] Velero backups, forged owner references, and volumes whose claim is gone.
+- [ ] A summary of every ServiceAccount that can destroy data, worst first.
 
 ### v0.5: queries and unused permissions, as in [rbac-tool](https://github.com/alcideio/rbac-tool), [kubectl-rbac-map](https://github.com/hrishin/kubectl-rbacmap) and kubesplaining
 

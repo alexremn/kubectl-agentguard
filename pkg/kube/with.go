@@ -28,7 +28,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	}
 	l.finish()
 	change := l.snap
-	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil {
+	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents) == 0) {
 		return nil, nil, nothingFound(paths)
 	}
 	after = &Snapshot{
@@ -40,6 +40,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		Workloads:           replaceBy(func(w *Workload) ObjectRef { return w.Ref }, s.Workloads, change.Workloads),
 		AWSAuth:             replace(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   merge(s.ForbidsHostAccess, change.ForbidsHostAccess),
+		Volumes:             s.Volumes.with(&l.data, false),
 	}
 	if len(change.AWSAuth) > 0 && !s.Offline {
 		change.Warnings = append(change.Warnings, "the ConfigMap aws-auth of the cluster is not read, so all access in that of the change counts as new")
@@ -56,6 +57,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		Workloads:           slices.Concat(s.Workloads, change.Workloads),
 		AWSAuth:             slices.Concat(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   maps.Clone(after.ForbidsHostAccess),
+		Volumes:             s.Volumes.with(&l.data, true),
 	}
 	for namespace, forbids := range s.ForbidsHostAccess {
 		both.ForbidsHostAccess[namespace] = forbids && both.ForbidsHostAccess[namespace]

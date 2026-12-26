@@ -43,6 +43,12 @@ type Workload struct {
 	// cluster can tell. The status in a manifest is not believed, because nobody applies it.
 	Finished bool
 
+	Claims         map[string]Mount // the PersistentVolumeClaims that its pods name
+	ClaimTemplates map[string]Mount // of a StatefulSet, by the name of the template: see MountOf
+
+	// The controller of a StatefulSet deletes its claims when somebody deletes it, or when it has fewer replicas.
+	DeletesClaims, DeletesClaimsWhenScaled bool
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 
@@ -57,6 +63,7 @@ type Snapshot struct {
 	Workloads           []Workload
 	AWSAuth             []corev1.ConfigMap   // offline only: kube-system/aws-auth, which lets IAM principals into an EKS cluster
 	ForbidsHostAccess   map[string]bool      // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
+	Volumes             *Volumes             // nil when not read
 	Sources             map[ObjectRef]Source // offline only; the first definition of an object wins
 	Warnings            []string
 }

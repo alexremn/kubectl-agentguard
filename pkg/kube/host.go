@@ -53,12 +53,7 @@ func hostAccess(spec *corev1.PodSpec) string {
 			hostPaths[v.Name] = v.HostPath.Path
 		}
 	}
-	running := slices.Clone(spec.Containers)
-	for i := range spec.InitContainers { // the others are over when somebody gets into the pod
-		if policy := spec.InitContainers[i].RestartPolicy; policy != nil && *policy == corev1.ContainerRestartPolicyAlways {
-			running = append(running, spec.InitContainers[i])
-		}
-	}
+	running := runningContainers(spec)
 	for i := range running {
 		c := &running[i]
 		isRoot := mayBeRoot(spec, c)
@@ -84,6 +79,22 @@ func hostAccess(spec *corev1.PodSpec) string {
 		}
 	}
 	return ""
+}
+
+// runningContainers returns the containers of a pod that has started. The other init containers are over by then.
+func runningContainers(spec *corev1.PodSpec) []corev1.Container {
+	running := slices.Clone(spec.Containers)
+	for i := range spec.InitContainers {
+		if isSidecar(&spec.InitContainers[i]) {
+			running = append(running, spec.InitContainers[i])
+		}
+	}
+	return running
+}
+
+// isSidecar reports whether an init container goes on while the others run.
+func isSidecar(c *corev1.Container) bool {
+	return c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways
 }
 
 func isWithin(file, dir string) bool {

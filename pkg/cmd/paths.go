@@ -38,10 +38,14 @@ func (p *pathFlags) run(cmd *cobra.Command, opts audit.PathOptions, warnings ...
 	if slices.Contains(p.input.filenames, "-") && slices.Contains(p.with, "-") {
 		return errors.New(`stdin ("-") can be read only once: -f and --` + withFlag + " both name it")
 	}
+	p.input.readsVolumes = audit.IsAboutData(opts.Goal)
 	// Every namespace: a way may lead through any of them.
 	snap, err := p.input.load(cmd.Context(), p.streams.In, *p.input.configFlags.Namespace, kube.LiveOptions{PodSecurity: true})
 	if err != nil {
 		return err
+	}
+	if !p.input.readsVolumes {
+		snap.Volumes = nil // so that a change of volumes alone is an error, as it says nothing about the goal
 	}
 	iam, err := loadIAM(cmd, p.iamDir)
 	if err != nil {
@@ -115,6 +119,9 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 			"impersonation and RBAC, and with --iam-dir on through IAM roles to AWS. With a subject it shows what that one reaches, with --to\n" +
 			"who reaches a goal: cluster-admin, secrets, aws-admin (needs --iam-dir), or a subject. It informs: paths do not\n" +
 			"change the exit code.\n\n" +
+			"--to data-loss shows who can destroy the data of each PersistentVolumeClaim so that nothing in the cluster brings it\n" +
+			"back, and --to pvc:NAMESPACE/NAME asks about one. A snapshot counts as a backup only against those who cannot destroy\n" +
+			"it too.\n\n" +
 			"On EKS it also follows IAM roles and users into the cluster: by the access entries in --iam-dir, and by the ConfigMap\n" +
 			"aws-auth in -f or --iam-dir. iamrole:NAME and iamuser:NAME are one of them.\n\n" +
 			"With --with it shows which paths a change would add and remove, without applying it. Then the exit code is 2 if\n" +
@@ -122,6 +129,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 		Example: "  kubectl agentguard paths agents/ai-agent\n" +
 			"  kubectl agentguard paths --to cluster-admin\n" +
 			"  kubectl agentguard paths agents/ai-agent --to aws-admin -f manifests/ --iam-dir terraform/\n" +
+			"  kubectl agentguard paths agents/ai-agent --to data-loss\n" +
 			"  kubectl agentguard paths --with change.yaml",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -141,7 +149,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	}
 	p.add(cmd)
 	addIAMDirFlag(cmd, &p.iamDir)
-	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, or a subject (default: every goal)")
+	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, data-loss, pvc:NAMESPACE/NAME, or a subject (default: the first three)")
 	cmd.Flags().StringVar(&p.eksCluster, eksClusterFlag, "", "Name of the EKS cluster, if the access entries in --"+iamDirFlag+" are for several")
 	cmd.Flags().StringArrayVar(&p.with, withFlag, nil,
 		"Manifest file or directory of a change: show only the paths that it would add or remove (repeatable; - for stdin)")

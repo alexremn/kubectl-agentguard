@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
@@ -81,6 +82,9 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 	}
 	if gk == (schema.GroupKind{Kind: "ConfigMap"}) {
 		l.addConfigMap(fields["metadata"], fields["data"], source)
+		return nil
+	}
+	if l.addVolumeManifest(gk, raw, source) {
 		return nil
 	}
 	newObject, isWorkload := workloadKinds[gk]
@@ -172,8 +176,10 @@ func (l *loader) addObject(kind string, obj metav1.Object, source Source) error 
 
 // collector fills a snapshot. Both loaders use it.
 type collector struct {
-	snap      *Snapshot
-	workloads []ownedWorkload // not in the snapshot before finish: an owner may come after what it owns
+	snap         *Snapshot
+	data         volumeCollector
+	readsVolumes bool            // of a cluster; files are always read for them
+	workloads    []ownedWorkload // not in the snapshot before finish: an owner may come after what it owns
 }
 
 func (c *collector) add(obj metav1.Object) {
@@ -191,7 +197,16 @@ func (c *collector) add(obj metav1.Object) {
 		s.RoleBindings = append(s.RoleBindings, *o)
 	case *rbacv1.ClusterRoleBinding:
 		s.ClusterRoleBindings = append(s.ClusterRoleBindings, *o)
+	case *corev1.PersistentVolumeClaim:
+		c.data.claims = append(c.data.claims, *o)
+	case *corev1.PersistentVolume:
+		c.data.volumes = append(c.data.volumes, *o)
+	case *unstructured.Unstructured:
+		c.addSnapshotContent(o)
 	default:
+		if set, ok := obj.(*appsv1.StatefulSet); ok && s.Offline {
+			c.addClaimsOf(set)
+		}
 		w := newWorkload(obj)
 		w.Finished = !s.Offline && hasFinished(obj)
 		c.workloads = append(c.workloads, ownedWorkload{w, controllerOf(obj)})
@@ -205,6 +220,9 @@ func (c *collector) finish() {
 	s.Workloads = kept
 	for _, ref := range dropped {
 		delete(s.Sources, ref)
+	}
+	if s.Offline || c.readsVolumes {
+		s.Volumes = c.data.resolve(s.Offline)
 	}
 	s.sort()
 }
