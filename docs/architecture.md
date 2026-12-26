@@ -41,7 +41,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
 
 A `Snapshot` has the ServiceAccounts, Roles, ClusterRoles and bindings as Kubernetes types, and every workload reduced to its ServiceAccount, its automount setting, its labels and the names of the Secrets it references. Offline it also has the file and line of each object.
 
-Both loaders fold a workload into the controller that owns it: the Pods and ReplicaSets of a Deployment are the Deployment. This happens only if the controller was loaded too and has the same ServiceAccount and automount setting, because a manifest can claim any owner.
+Both loaders fold a workload into the controller that owns it: the Pods and ReplicaSets of a Deployment are the Deployment. This happens only if the controller was loaded too and has the same ServiceAccount and automount setting, because a manifest can claim any owner. Only the live loader marks pods and Jobs as finished, for the same reason.
 
 The live loader sends `list` requests in pages of 500. A failure on RBAC objects or ServiceAccounts is an error, because the audit would miss grants and still look clean. A forbidden workload resource is a warning.
 

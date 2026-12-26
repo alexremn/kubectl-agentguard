@@ -213,6 +213,48 @@ func TestLoadLive_DropsAPodOnlyWhenItRunsLikeItsOwner(t *testing.T) {
 	}
 }
 
+// The kubelet removes the volumes of a pod that has ended, also the one with the token.
+func TestLoadLive_KnowsWhichPodsHaveFinished(t *testing.T) {
+	controller := true
+	pod := func(name, job string, phase corev1.PodPhase) *corev1.Pod {
+		p := &corev1.Pod{ObjectMeta: objectMeta("ci", name), Status: corev1.PodStatus{Phase: phase}}
+		if job != "" {
+			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job, Controller: &controller}}
+		}
+		return p
+	}
+	job := func(name string, conditions ...batchv1.JobCondition) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: objectMeta("ci", name), Status: batchv1.JobStatus{Conditions: conditions}}
+	}
+	is := func(kind batchv1.JobConditionType, status corev1.ConditionStatus) batchv1.JobCondition {
+		return batchv1.JobCondition{Type: kind, Status: status}
+	}
+	nightly := job("nightly-1", is(batchv1.JobComplete, corev1.ConditionTrue))
+	nightly.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "nightly", Controller: &controller}}
+
+	snap, err := LoadLive(context.Background(), fake.NewClientset(
+		pod("succeeded", "", corev1.PodSucceeded), pod("failed", "", corev1.PodFailed), pod("running", "", corev1.PodRunning), pod("pending", "", corev1.PodPending),
+		job("complete", is(batchv1.JobComplete, corev1.ConditionTrue)), pod("complete-x", "complete", corev1.PodSucceeded),
+		job("gave-up", is(batchv1.JobFailed, corev1.ConditionTrue)),
+		job("active"), pod("active-x", "active", corev1.PodFailed),
+		job("not-yet", is(batchv1.JobComplete, corev1.ConditionFalse), is(batchv1.JobSuspended, corev1.ConditionTrue)),
+		job("ending", is(batchv1.JobFailed, corev1.ConditionTrue)), pod("ending-x", "ending", corev1.PodRunning),
+		&batchv1.CronJob{ObjectMeta: objectMeta("ci", "nightly")}, nightly,
+	), LiveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range snap.Workloads {
+		if w.Finished {
+			got = append(got, w.Ref.String())
+		}
+	}
+	if want := []string{"Job/ci/complete", "Pod/ci/failed", "Job/ci/gave-up", "Pod/ci/succeeded"}; !slices.Equal(got, want) {
+		t.Errorf("finished = %v, want %v", got, want)
+	}
+}
+
 func TestLoadLive_ReturnsOtherWorkloadErrors(t *testing.T) {
 	client := cluster()
 	fail(client, "deployments", status(metav1.StatusReasonInternalError))

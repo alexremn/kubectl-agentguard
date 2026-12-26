@@ -31,6 +31,9 @@ func hostPod(name string, runsAs Subject) option {
 	}
 }
 
+// finished says that the pods of the workload before it have ended.
+func finished(s *kube.Snapshot) { s.Workloads[len(s.Workloads)-1].Finished = true }
+
 func notesOf(r *PathReport, from Subject, goal string) string {
 	for i := range r.Paths {
 		if r.Paths[i].From == from && r.Paths[i].Goal == goal {
@@ -144,6 +147,56 @@ func TestPaths_OverNodesScaleWithNamespacesAndSubjects(t *testing.T) {
 				t.Errorf("4 times the input took %d bytes instead of %d", many, few)
 			}
 		})
+	}
+}
+
+// A pod that has ended has no token on its node any more, and no command runs in it.
+func TestPaths_LeadOverNoPodThatHasFinished(t *testing.T) {
+	installer, infra := account("ops", "installer"), account("infra", "net")
+	admin, job := clusterGrant(installer, everything), workload("Job", "install", installer, nil, nil)
+	running := workload("Deployment", "ops", installer, nil, nil)
+	open := podSecurity(false, "agents", "infra", "ops")
+	creates, execs := grantIn("agents", agent, createPods), grantIn("infra", agent, rule("", "pods/exec", "create"))
+	const viaInstaller = " ServiceAccount/ops/installer > full-control cluster-admin"
+	for _, tt := range []struct {
+		name        string
+		objects     []option
+		want, notes string
+	}{
+		{"it runs", []option{admin, job, open, creates}, "run-privileged" + viaInstaller, "|"},
+		{"it has finished", []option{admin, job, finished, open, creates}, "", ""},
+		{"another pod of the account runs", []option{admin, job, finished, running, open, creates}, "run-privileged" + viaInstaller, "|"},
+		{"over a privileged pod", []option{admin, running, open, hostPod("net", infra), execs}, "exec-into" + viaInstaller, "over DaemonSet/infra/net, whose container c is privileged, if a pod of the next one is on the same node|"},
+		{"over one that has finished", []option{admin, running, open, hostPod("net", infra), finished, execs}, "", ""},
+		{"over one by its name", []option{admin, running, open, hostPod("net", infra), finished, grantIn("infra", agent, rule("", "pods/exec", "create", "net-x7k2p"))}, "", ""},
+		{"with a new container in one", []option{admin, running, open, workload("Pod", "web", infra, nil, nil), finished, grantIn("infra", agent, rule("", "pods/ephemeralcontainers", "patch"))}, "", ""},
+		{"its own privileged pod", []option{admin, running, open, hostPod("agent", agent), finished}, "", ""},
+		{"a command in its pod", []option{admin, job, finished, open, grantIn("ops", agent, rule("", "pods/exec", "create"))}, "exec-into" + viaInstaller, "if a pod runs as it: those of the cluster have finished|"},
+		{"a new pod that runs as the account", []option{admin, job, finished, open, grantIn("ops", agent, createPods)}, "run-as" + viaInstaller, "|"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := mustPaths(t, snapshot(append(slices.Clone(tt.objects), serviceAccount(agent, nil))...), nil, PathOptions{From: &agent, Goal: GoalClusterAdmin})
+			if got := route(r, agent, GoalClusterAdmin); got != tt.want {
+				t.Errorf("path = %q, want %q", got, tt.want)
+			}
+			if got := notesOf(r, agent, GoalClusterAdmin); got != tt.notes {
+				t.Errorf("notes %q, want %q", got, tt.notes)
+			}
+		})
+	}
+}
+
+func TestPaths_AFinishedPodGivesNoAWSRole(t *testing.T) {
+	const roleARN = "arn:aws:iam::123456789012:role/admin"
+	iam := &eks.Inventory{Roles: []*eks.Role{{Name: "admin", Trust: onlyAgent(), Policies: []*eks.Document{adminPolicy("p")}}}}
+	aws := account("infra", "aws")
+	snap := snapshot(serviceAccount(agent, nil), serviceAccount(aws, irsa(roleARN)), grantIn("agents", agent, createPods), podSecurity(false, "agents"), workload("Job", "aws", aws, nil, nil))
+	if got := route(mustPaths(t, snap, iam, PathOptions{From: &agent}), agent, GoalAWSAdmin); got == "" {
+		t.Fatal("no path while it runs")
+	}
+	finished(snap)
+	if got := route(mustPaths(t, snap, iam, PathOptions{From: &agent}), agent, GoalAWSAdmin); got != "" {
+		t.Errorf("path = %q, want none", got)
 	}
 }
 

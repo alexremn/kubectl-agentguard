@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- Against a cluster, `paths` and `who-can` no longer lead over a pod or Job that has finished. Its token is no longer on the node, and no command runs in it. Such false ways were there since 0.4.0. With `paths --with`, a new Job for the same ServiceAccount can therefore add a path.
+
 ## 0.12.0 - 2026-12-25
 
 ### Changed

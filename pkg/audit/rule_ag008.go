@@ -49,10 +49,10 @@ func (r *resolver) mountingWorkloads(subject Subject) []kube.ObjectRef {
 	return sortedRefs(refs)
 }
 
-// isMounted reports whether a workload gets subject's token.
+// isMounted reports whether a workload that has not finished gets subject's token.
 func (r *resolver) isMounted(subject Subject) bool {
 	byDefault := r.automountsByDefault(subject)
-	return slices.ContainsFunc(r.workloads[subject], func(w *kube.Workload) bool { return isMounting(w, byDefault) })
+	return slices.ContainsFunc(r.running[subject], func(w *kube.Workload) bool { return isMounting(w, byDefault) })
 }
 
 // isMounting reports whether the pods of w get the token of their ServiceAccount, which mounts it byDefault or not.

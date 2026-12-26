@@ -52,6 +52,19 @@ func podTemplate(obj metav1.Object) (string, corev1.PodTemplateSpec) {
 	panic(fmt.Sprintf("kube: %T is not a workload", obj)) // unreachable: both loaders only build the kinds above
 }
 
+// hasFinished reports whether the cluster says that the pods of a workload have ended and stay so.
+func hasFinished(obj metav1.Object) bool {
+	switch o := obj.(type) {
+	case *corev1.Pod:
+		return o.Status.Phase == corev1.PodSucceeded || o.Status.Phase == corev1.PodFailed
+	case *batchv1.Job:
+		return slices.ContainsFunc(o.Status.Conditions, func(c batchv1.JobCondition) bool {
+			return (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed) && c.Status == corev1.ConditionTrue
+		})
+	}
+	return false
+}
+
 // defaultAudience is the usual audience of the API server. kubeadm and k3s add the domain of the cluster to it.
 const defaultAudience = "https://kubernetes.default.svc"
 
@@ -152,6 +165,7 @@ type identity struct {
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
 // server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
 // HostAccess of pods, which an admission webhook can add. An old ReplicaSet may have no pods, so its own does not count.
+// A Job with a pod that still runs has not finished, whatever its status says.
 func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) {
 	loaded := make(map[identity]bool, len(workloads))
 	for i := range workloads {
@@ -181,12 +195,13 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			}
 		}
 	}
-	projectsToken, hostAccess := map[identity]bool{}, map[identity]string{} // by root
+	projectsToken, hostAccess, isRunning := map[identity]bool{}, map[identity]string{}, map[identity]bool{} // by root
 	for i := range workloads {
 		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
 			projectsToken[root] = projectsToken[root] || workloads[i].ProjectsToken
 			if workloads[i].Ref.Kind == "Pod" {
 				hostAccess[root] = cmp.Or(hostAccess[root], workloads[i].HostAccess)
+				isRunning[root] = isRunning[root] || !workloads[i].Finished
 			}
 		}
 	}
@@ -196,6 +211,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 		if _, isDropped := rootOf[w.ownerIdentity()]; !isDropped {
 			w.ProjectsToken = w.ProjectsToken || projectsToken[w.identity()]
 			w.HostAccess = cmp.Or(w.HostAccess, hostAccess[w.identity()])
+			w.Finished = w.Finished && !isRunning[w.identity()]
 			kept = append(kept, w.Workload)
 			isKept[w.Ref] = true
 		}

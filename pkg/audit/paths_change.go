@@ -35,6 +35,7 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 			in.account[key] = account
 		}
 	}
+	before = asBeforeItRan(before, after)
 	resolved := func(snap *kube.Snapshot) (*resolver, error) {
 		r, err := newResolver(snap, iam)
 		if err != nil {
@@ -101,6 +102,28 @@ func ComparePaths(before, after, both *kube.Snapshot, iam *eks.Inventory, opts P
 	return c, nil
 }
 
+// asBeforeItRan returns before with the finished workloads that after has again, for the same ServiceAccount, as if they
+// had not finished: to apply the manifest of a Job that has run already is no news.
+func asBeforeItRan(before, after *kube.Snapshot) *kube.Snapshot {
+	type run struct {
+		ref            kube.ObjectRef
+		serviceAccount string
+	}
+	isAgain := map[run]bool{}
+	for i := range after.Workloads {
+		if w := &after.Workloads[i]; !w.Finished {
+			isAgain[run{w.Ref, w.ServiceAccount}] = true
+		}
+	}
+	out := *before
+	out.Workloads = slices.Clone(before.Workloads)
+	for i := range out.Workloads {
+		w := &out.Workloads[i]
+		w.Finished = w.Finished && !isAgain[run{w.Ref, w.ServiceAccount}]
+	}
+	return &out
+}
+
 // add adds to c what more leads to a goal in others.
 func (c *PathChanges) add(others *PathChanges) {
 	c.Added = append(c.Added, without(others.Added, c.Added)...)
@@ -145,7 +168,7 @@ func (r *resolver) podWays(report *PathReport, from *Subject) []podWay {
 				continue
 			}
 			byDefault, direct := r.automountsByDefault(s), w.next[place{subject: s}]
-			for _, pod := range r.workloads[s] {
+			for _, pod := range r.running[s] {
 				// EKS mounts the token for an IAM role whatever the pod says about that of the ServiceAccount.
 				hasToken := isMounting(pod, byDefault)
 				isByRole := !hasToken && r.throughPodRole(w, s, goal) != nil

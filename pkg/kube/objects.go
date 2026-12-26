@@ -192,7 +192,9 @@ func (c *collector) add(obj metav1.Object) {
 	case *rbacv1.ClusterRoleBinding:
 		s.ClusterRoleBindings = append(s.ClusterRoleBindings, *o)
 	default:
-		c.workloads = append(c.workloads, ownedWorkload{newWorkload(obj), controllerOf(obj)})
+		w := newWorkload(obj)
+		w.Finished = !s.Offline && hasFinished(obj)
+		c.workloads = append(c.workloads, ownedWorkload{w, controllerOf(obj)})
 	}
 }
 

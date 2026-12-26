@@ -26,15 +26,15 @@ const (
 
 var labelProbes = []probe{{resource: "namespaces", verbs: []string{"patch", "update"}}}
 
-// isOnNode reports whether a pod of s in the input has credentials for a node to give away: the token of the
+// isOnNode reports whether a pod of s in the input, other than one that has finished, has credentials for a node to give away: the token of the
 // ServiceAccount, or the one for an IAM role, which EKS mounts whatever the pod says about the other.
 func (r *resolver) isOnNode(s Subject) bool {
-	return r.isMounted(s) || len(r.admin[s])+len(r.access.podRoles[s]) > 0 && len(r.workloads[s]) > 0
+	return r.isMounted(s) || len(r.admin[s])+len(r.access.podRoles[s]) > 0 && len(r.running[s]) > 0
 }
 
-// hostPodOf returns the first workload of s whose pods have access to their node, or nil.
+// hostPodOf returns the first running workload of s whose pods have access to their node, or nil.
 func (r *resolver) hostPodOf(s Subject) *kube.Workload {
-	for _, w := range r.workloads[s] {
+	for _, w := range r.running[s] {
 		if w.HostAccess != "" {
 			return w
 		}

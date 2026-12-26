@@ -37,6 +37,7 @@ type resolver struct {
 	bindings  map[Subject][]*binding
 	accounts  map[Subject][]*corev1.ServiceAccount
 	workloads map[Subject][]*kube.Workload
+	running   map[Subject][]*kube.Workload // those of workloads that have not finished
 	sources   map[kube.ObjectRef]kube.Source
 
 	forbidsHostAccess map[string]bool // see kube.Snapshot
@@ -74,7 +75,7 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory, custom ...CustomRule) 
 	r := &resolver{
 		offline:  snap.Offline,
 		custom:   custom,
-		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{},
+		bindings: map[Subject][]*binding{}, accounts: map[Subject][]*corev1.ServiceAccount{}, workloads: map[Subject][]*kube.Workload{}, running: map[Subject][]*kube.Workload{},
 		sources: snap.Sources, forbidsHostAccess: snap.ForbidsHostAccess, powers: map[Subject]powers{}, targets: map[string][]target{}, placeIDs: map[string]int{}, gains: map[[2]string]gain{}, highest: map[string]Severity{}, byScope: map[string][]Subject{},
 	}
 	universe := map[Subject]bool{}
@@ -95,6 +96,9 @@ func newResolver(snap *kube.Snapshot, iam *eks.Inventory, custom ...CustomRule) 
 		w := &snap.Workloads[i]
 		subject := Subject{Kind: KindServiceAccount, Namespace: w.Ref.Namespace, Name: w.ServiceAccount}
 		r.workloads[subject] = append(r.workloads[subject], w)
+		if !w.Finished {
+			r.running[subject] = append(r.running[subject], w)
+		}
 		if _, isValid := newServiceAccount(subject.Namespace, subject.Name); isValid { // also without a manifest of its own
 			universe[subject] = true
 		}

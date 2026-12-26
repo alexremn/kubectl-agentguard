@@ -39,6 +39,10 @@ type Workload struct {
 	// (init)containers[].env[].valueFrom.secretKeyRef.name, (init)containers[].envFrom[].secretRef.name.
 	SecretNames []string
 
+	// Finished says that its pods have ended and stay so: they have no token on a node, and no command runs in them. Only a
+	// cluster can tell. The status in a manifest is not believed, because nobody applies it.
+	Finished bool
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 

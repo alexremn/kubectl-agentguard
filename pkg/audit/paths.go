@@ -261,7 +261,7 @@ func (r *resolver) newReach(access *Access) *reach {
 	g := &reach{into: map[string][]*step{}, onNodes: map[Subject]bool{}, access: &r.access}
 	pods := &podIndex{in: map[string][]*kube.Workload{}, named: map[kube.ObjectRef][]*kube.Workload{}}
 	for _, s := range r.byScope[clusterScope] {
-		pods.add(s.Namespace, r.workloads[s])
+		pods.add(s.Namespace, r.running[s])
 		if r.isOnNode(s) {
 			g.onNodes[s] = true
 			g.onNodes[Subject{Kind: KindGroup, Name: groupServiceAccounts + ":" + s.Namespace}] = true
@@ -674,6 +674,8 @@ func (r *resolver) execNote(s Subject, then *step) string {
 		return "if a pod runs as a member"
 	case len(r.workloads[s]) == 0:
 		return "if a pod runs as it: the input has none"
+	case len(r.running[s]) == 0:
+		return "if a pod runs as it: those of the cluster have finished"
 	case !r.isMounted(s) && (then == nil || then.kind != iamRoleStep):
 		return "if a pod has its token: none in the input mounts it"
 	default:

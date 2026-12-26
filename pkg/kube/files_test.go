@@ -770,3 +770,15 @@ func TestLoadFiles_CollectsSecretNamesFromVolumesAndEnvironment(t *testing.T) {
 		t.Errorf("SecretNames = %q, want %q", got, want)
 	}
 }
+
+// Nobody applies a status, so it could only hide the pod.
+func TestLoadFiles_DoesNotBelieveThatAPodHasFinished(t *testing.T) {
+	snap := mustLoadStdin(t, "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: ci}\nstatus: {phase: Succeeded}\n---\n"+
+		"apiVersion: batch/v1\nkind: Job\nmetadata: {name: b, namespace: ci}\nstatus: {conditions: [{type: Complete, status: 'True'}]}\n")
+	wantRefs(t, snap, "Pod/ci/a", "Job/ci/b")
+	for _, w := range snap.Workloads {
+		if w.Finished {
+			t.Errorf("%s has finished, says its manifest", w.Ref)
+		}
+	}
+}
