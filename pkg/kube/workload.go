@@ -76,10 +76,11 @@ func firstArgument(words []string) string {
 // isArgoCDController goes by the command that the installer, the Helm chart and the operator of Argo CD start the application
 // controller with, also behind another one that starts it. As any other argument it is mostly a name.
 func isArgoCDController(c corev1.Container) bool {
+	const name = "argocd-application-controller"
 	words := strings.Fields(strings.Join(slices.Concat(c.Command, c.Args), " "))
 	for i, word := range words {
-		isCommand := i == 0 || path.IsAbs(word) || words[i-1] == "--" || words[i-1] == "exec"
-		if isCommand && path.Base(word) == "argocd-application-controller" {
+		isCommand := i == 0 || words[i-1] == "--" || words[i-1] == "exec"
+		if isCommand && word == name || path.IsAbs(word) && path.Base(word) == name {
 			return true
 		}
 	}
