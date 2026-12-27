@@ -10,7 +10,10 @@ import (
 // Argo Workflows and Tekton start pods with the containers that an object names, as any ServiceAccount of its namespace that it
 // names. So whoever may write one gets what they would get by making the pod.
 
-const workflowStep = "run-workflow"
+const (
+	workflowStep  = "run-workflow"
+	argoWorkflows = "Argo Workflows" // the objects, not the system
+)
 
 // workflowTypes are the types whose objects describe such pods.
 var workflowTypes = []struct {
@@ -18,7 +21,7 @@ var workflowTypes = []struct {
 	plural                        string // as warnings call them
 	canChange                     bool   // the system takes a change of one that is there
 }{
-	{kube.ArgoWorkflows, "argoproj.io", "workflows", "Workflow", "Argo Workflows", true},
+	{kube.ArgoWorkflows, "argoproj.io", "workflows", "Workflow", argoWorkflows, true},
 	{kube.ArgoWorkflows, "argoproj.io", "cronworkflows", "CronWorkflow", "Argo CronWorkflows", true},
 	{kube.Tekton, "tekton.dev", "taskruns", "TaskRun", "Tekton TaskRuns", false},
 	{kube.Tekton, "tekton.dev", "pipelineruns", "PipelineRun", "Tekton PipelineRuns", false},
@@ -110,6 +113,15 @@ func workflowSteps(taken map[string][]string, grants []grant) (made, changed []w
 		}
 	}
 	return made, changed, unknown
+}
+
+// withoutArgoCDs leaves out the Workflows that the server of Argo CD can write. Its installer gives it that for a button in the UI,
+// also where there is no Argo Workflows, so it is no sign that a controller is missing in the input.
+func (r *resolver) withoutArgoCDs(s Subject, unknown []string) []string {
+	if !slices.ContainsFunc(r.running[s], func(w *kube.Workload) bool { return w.IsArgoCDServer }) {
+		return unknown
+	}
+	return slices.DeleteFunc(unknown, func(plural string) bool { return plural == argoWorkflows })
 }
 
 // newPodKeys are the keys of what a new pod in a scope leads to: its ServiceAccount, and what it can mount.

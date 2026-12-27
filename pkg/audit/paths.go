@@ -357,7 +357,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		})
 		// The search takes the first of several steps. A new workflow needs nothing else, but one to change has to be there.
 		madePods, changedPods, unknownWorkflows := workflowSteps(workflowScopes, grants)
-		ofWorkflows.add(s, unknownWorkflows)
+		ofWorkflows.add(s, r.withoutArgoCDs(s, unknownWorkflows))
 		for i := range madePods {
 			addStep(madePods[i].step, madePods[i].keys(access)...)
 		}

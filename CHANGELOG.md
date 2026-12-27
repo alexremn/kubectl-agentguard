@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- `paths` and `who-can` no longer warn that the server of Argo CD can write Argo Workflows without a running controller for them. The installer of Argo CD gives its server that permission, so every default installation had the warning where there is no Argo Workflows.
+
 ## 0.18.0 - 2026-12-27
 
 ### Added

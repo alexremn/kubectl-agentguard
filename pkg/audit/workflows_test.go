@@ -27,6 +27,12 @@ func runs(runners ...kube.WorkflowRunner) option {
 	}
 }
 
+// isArgoCDServer makes the agent the account of the server of Argo CD.
+func isArgoCDServer(snap *kube.Snapshot) {
+	workload("Deployment", "argocd-server", agent, nil, nil)(snap)
+	snap.Workloads[len(snap.Workloads)-1].IsArgoCDServer = true
+}
+
 // Whoever writes a Workflow or a TaskRun chooses its containers and the ServiceAccount of its pods, from the same namespace.
 func TestPaths_AWorkflowRunsAsTheAccountsOfItsNamespace(t *testing.T) {
 	const (
@@ -148,7 +154,8 @@ func TestPaths_SaysHowAWorkflowRuns(t *testing.T) {
 	}
 }
 
-// Argo CD and Argo Rollouts have the API group of Argo Workflows too, so only a rule that names its types is a sign of it.
+// Argo CD and Argo Rollouts have the API group of Argo Workflows too, so only a rule that names its types is a sign of it. The
+// installer of Argo CD lets its server create Workflows, for a button in its UI, also where there is no Argo Workflows.
 func TestPaths_WarnsWhenNothingRunsAWorkflow(t *testing.T) {
 	const (
 		end   = " where the input has no running controller for them: which pods they start is not known"
@@ -180,6 +187,11 @@ func TestPaths_WarnsWhenNothingRunsAWorkflow(t *testing.T) {
 		{"a controller for this namespace", []option{grantIn("shop", agent, workflows), runs(kube.WorkflowRunner{System: kube.ArgoWorkflows, Namespace: "shop"})}, ""},
 		{"every namespace, a controller for one", []option{clusterGrant(agent, workflows), runs(kube.WorkflowRunner{System: kube.ArgoWorkflows, Namespace: "web"})}, ""},
 		{"reading", []option{grantIn("shop", agent, rule("tekton.dev", "taskruns", "get"))}, ""},
+		{"the server of Argo CD", []option{clusterGrant(agent, workflows), isArgoCDServer}, ""},
+		{"an agent that runs", []option{grantIn("shop", agent, workflows), workload("Deployment", "ai-agent", agent, nil, nil)}, who + argo},
+		{"the server of Argo CD, stopped", []option{clusterGrant(agent, workflows), isArgoCDServer, stopped}, who + argo},
+		{"the server of Argo CD, with more than it needs", []option{clusterGrant(agent, workflows, rule("argoproj.io", "cronworkflows", "create"), taskRuns), isArgoCDServer}, who + " can write Argo CronWorkflows or Tekton TaskRuns" + end},
+		{"somebody else next to the server of Argo CD", []option{clusterGrant(agent, workflows), isArgoCDServer, clusterGrant(other, workflows), serviceAccount(other, nil)}, "ServiceAccount/ci/deploy" + argo},
 	} {
 		report := mustPaths(t, snapshot(append(tt.opts, serviceAccount(agent, nil))...), nil, PathOptions{Goal: GoalClusterAdmin})
 		var got []string
@@ -191,6 +203,15 @@ func TestPaths_WarnsWhenNothingRunsAWorkflow(t *testing.T) {
 		if tt.want == "" && len(got) != 0 || tt.want != "" && !slices.Equal(got, []string{tt.want}) {
 			t.Errorf("%s: warnings = %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+// Only the warning is left out for the server of Argo CD.
+func TestPaths_TheServerOfArgoCDStillRunsAWorkflow(t *testing.T) {
+	deployer := account("shop", "deployer")
+	report := mustPaths(t, snapshot(clusterGrant(agent, workflows), isArgoCDServer, runs(argoRuns), serviceAccount(agent, nil), serviceAccount(deployer, nil), clusterGrant(deployer, rule("*", "*", "*"))), nil, PathOptions{Goal: GoalClusterAdmin})
+	if got, want := route(report, agent, GoalClusterAdmin), "run-workflow ServiceAccount/shop/deployer > full-control cluster-admin"; got != want {
+		t.Errorf("route = %q, want %q", got, want)
 	}
 }
 

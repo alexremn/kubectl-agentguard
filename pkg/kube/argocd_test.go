@@ -33,6 +33,31 @@ func TestLoadFiles_KnowsTheControllerOfArgoCDByItsCommand(t *testing.T) {
 	}
 }
 
+// The installer and the Helm chart start the server with the same command.
+func TestLoadFiles_KnowsTheServerOfArgoCDByItsCommand(t *testing.T) {
+	for container, want := range map[string]bool{
+		"args: [/usr/local/bin/argocd-server]":                                         true, // the installer
+		"args: [/usr/local/bin/argocd-server, --port=8080, --metrics-port=8083]":       true, // the Helm chart
+		"command: [argocd-server, --insecure]":                                         true, // the operator
+		"args: [/usr/local/bin/argocd-application-controller]":                         false,
+		"command: [kubectl, rollout, restart, deployment, argocd-server]":              false,
+		"command: [argocd, login, argocd-server]":                                      false,
+		"{name: x}], initContainers: [{name: c, args: [/usr/local/bin/argocd-server]}": false,
+	} {
+		if !strings.HasPrefix(container, "{") {
+			container = "{name: c, " + container + "}"
+		}
+		manifest := fmt.Sprintf("{apiVersion: apps/v1, kind: Deployment, metadata: {name: a, namespace: argocd}, spec: {template: {spec: {containers: [%s]}}}}", container)
+		snap, err := LoadFiles([]string{"-"}, strings.NewReader(manifest), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Workloads) != 1 || snap.Workloads[0].IsArgoCDServer != want {
+			t.Errorf("%s: workloads = %+v, want IsArgoCDServer %t", container, snap.Workloads, want)
+		}
+	}
+}
+
 // A pod can still run as the controller when its StatefulSet no longer says so.
 func TestLoadFiles_KnowsTheControllerOfArgoCDByItsPod(t *testing.T) {
 	const manifests = `{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: argocd, namespace: argocd}, spec: {template: {spec: {containers: [{name: c, command: [sleep]}]}}}}
