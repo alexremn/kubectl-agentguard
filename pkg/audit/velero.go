@@ -102,6 +102,8 @@ func copyNote(last *PathStep) string {
 	switch {
 	case last.Kind == workflowStep:
 		return joinNotes(canMount, last.Note)
+	case last.Kind == issuerStep:
+		return joinNotes(storageNote, last.Note)
 	case last.Note != "":
 		return last.Note
 	case last.Kind == deleteVolumeStep && slices.Contains(last.Evidence.APIGroups, "apiextensions.k8s.io"):

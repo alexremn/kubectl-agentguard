@@ -25,7 +25,8 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] The step through Argo CD, from who can write its Applications.
 - [x] The step through Flux, from who can write its HelmReleases and Kustomizations.
 - [x] The step through Argo Workflows and Tekton, from who can write the objects that they start pods from.
-- [ ] Steps through other operators, such as cert-manager.
+- [x] The step through cert-manager, from who can write its Issuers.
+- [ ] Steps through other operators, such as External Secrets.
 - [ ] What the projects (AppProjects) of Argo CD allow, so that the step is not shown where all of them are locked down.
 - [x] What-if: which paths a manifest would add or remove.
 - [x] RBAC rules that were missing here: `nodes/proxy`, approving certificates, mutating admission policies, node changes.

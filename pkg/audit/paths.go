@@ -295,6 +295,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	argoCDs, appWriters := r.argoCDs(), applicationWriters{}
 	flux, ofFlux := r.fluxControllers(), unknownWriters{}
 	workflowScopes, ofWorkflows := r.workflowScopes(), unknownWriters{}
+	issuing, ofIssuers := r.certManagers(access), unknownWriters{}
 	for _, s := range r.subjects {
 		grants := r.grants(s)
 		addStep := func(proto step, keys ...string) {
@@ -365,6 +366,10 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		each(scan(grants, tokenProbes), func(h *hit, scope string) {
 			add("mint-token", h, accountKeys(scope, grants[h.grant].rule.ResourceNames)...)
 		})
+		newIssuers, changedIssuers, unknownIssuers := issuerSteps(issuing, grants, access)
+		if !slices.ContainsFunc(issuing, func(c certManager) bool { return c.account == s }) { // the installer lets it change all of them, for their status
+			ofIssuers.add(s, unknownIssuers)
+		}
 		certain, others := r.nodeSteps(grants, pods)
 		for i := range certain {
 			addStep(certain[i], onNodes)
@@ -385,6 +390,9 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		if control != nil {
 			addFluxControlSteps(flux, *control, addStep)
 		}
+		for i := range newIssuers { // they need cert-manager and a server, so they come after the ways that need neither
+			addStep(newIssuers[i].step, newIssuers[i].keys...)
+		}
 		for i := range changedPods {
 			addStep(changedPods[i].step, changedPods[i].keys(access)...)
 		}
@@ -396,6 +404,9 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 			}
 		}
 		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
+		for i := range changedIssuers {
+			addStep(changedIssuers[i].step, changedIssuers[i].keys...)
+		}
 		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
 			evidence := adminEvidence(&violations[0])
 			g.into[GoalAWSAdmin] = append(g.into[GoalAWSAdmin], &step{kind: iamRoleStep, from: s, shown: &evidence})
@@ -419,6 +430,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	g.warnings = append(g.warnings, appWriters.warnings(len(argoCDs) > 0)...)
 	g.warnings = append(g.warnings, ofFlux.warnings(" of Flux, but the input has no running controller of Flux for them: what they deploy is not known")...)
 	g.warnings = append(g.warnings, ofWorkflows.warnings(" where the input has no running controller for them: which pods they start is not known")...)
+	g.warnings = append(g.warnings, ofIssuers.warnings(" of cert-manager where the input has no running controller for them that may read Secrets: which ones these get is not known")...)
 	return g
 }
 
@@ -710,7 +722,7 @@ func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) 
 			case isOverNode: // the group of a ServiceAccount that is there
 				out.Note = r.nodeNote(n.step)
 			case n.step.kind == iamRoleStep:
-				out.Note = roleNote(&IAMEvidence{Trust: n.step.trust}, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")
+				out.Note = roleNote(&IAMEvidence{Trust: n.step.trust}, isMinted(steps))
 			case n.step.kind == assumeRoleStep:
 				out.Evidence.Summary = "sts:AssumeRole on IAM role " + n.to.subject.Name
 			case n.step.kind == "exec-into":
@@ -721,7 +733,7 @@ func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) 
 			out.Note = n.step.note
 		}
 		if n.step.kind == iamRoleStep && out.Evidence.IAM != nil {
-			out.Note = roleNote(out.Evidence.IAM, len(steps) > 0 && steps[len(steps)-1].Kind == "mint-token")
+			out.Note = roleNote(out.Evidence.IAM, isMinted(steps))
 		}
 		steps = append(steps, out)
 		if n.to == nil {
@@ -746,6 +758,11 @@ func (r *resolver) execNote(s Subject, then *step) string {
 	default:
 		return ""
 	}
+}
+
+// isMinted reports whether the last step gives a token that is not bound to a pod.
+func isMinted(steps []PathStep) bool {
+	return len(steps) > 0 && slices.Contains([]string{"mint-token", issuerStep}, steps[len(steps)-1].Kind)
 }
 
 // roleNote says what getting an IAM role depends on. AG009 reports a role whatever its trust policy says.

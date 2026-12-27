@@ -56,6 +56,8 @@ type Workload struct {
 	Flux      []FluxController // the controllers of Flux in it
 	Workflows []WorkflowRunner // the controllers of Argo Workflows and Tekton in it
 
+	CertManagers []CertManager // the controllers of cert-manager in it
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 

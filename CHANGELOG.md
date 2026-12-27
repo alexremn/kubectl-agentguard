@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow the Issuers and ClusterIssuers of cert-manager, which sends a Secret that they name to a server that they name. Whoever may `create`, `patch` or `update` them gets the step `cert-issuer` to the Secrets that cert-manager may read there: with Issuers those of their namespace, with ClusterIssuers those of the namespace that cert-manager is set to. If RBAC lets cert-manager make a token of a ServiceAccount there, the step leads to that one too. `paths --to data-loss` and `--with` follow the step as well.
+
+### Changed
+
+- `paths` and `who-can` have a new warning if somebody may write these objects, by a rule that names them or their API group, and no running controller in the input that may read Secrets takes them.
+
 ## 0.18.1 - 2026-12-27
 
 ### Fixed
