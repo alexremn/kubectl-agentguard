@@ -52,6 +52,8 @@ type Workload struct {
 	IsVelero bool // it is the server of Velero, which runs the hooks of its Backups and Restores
 	IsArgoCD bool // it is the application controller of Argo CD, which deploys its Applications
 
+	Flux []FluxController // the controllers of Flux in it
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 

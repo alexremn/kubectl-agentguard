@@ -79,7 +79,6 @@ func reachOf(grants []grant, hits []hit, namespace string) hookReach {
 // if a hook gets only a part of its permissions: the note says so. It returns the scopes in which grants can write such an
 // object and no server is known: Velero looks only at those in its own namespace.
 func addHookSteps(servers []veleroServer, grants []grant, addStep func(proto step, keys ...string)) (unknown []string) {
-	made := func(p probe) []hit { return append(scan(grants, []probe{p}), applyHits(grants, p)...) }
 	// The search takes the first of several steps. So those that get all that Velero may do come first, and of these the ones
 	// that need no object to change.
 	ways := []struct {
@@ -87,9 +86,9 @@ func addHookSteps(servers []veleroServer, grants []grant, addStep func(proto ste
 		note      string
 		isRestore bool
 	}{
-		{made(backupMaker), backupHookNote, false},
-		{made(scheduleMaker), scheduleHookNote, false},
-		{made(restoreMaker), restoreHookNote, true},
+		{makeHits(grants, backupMaker), backupHookNote, false},
+		{makeHits(grants, scheduleMaker), scheduleHookNote, false},
+		{makeHits(grants, restoreMaker), restoreHookNote, true},
 		{scan(grants, scheduleEdits), joinNotes(scheduleHookNote, changeNote), false},
 		{scan(grants, backupEdits), joinNotes(backupHookNote, againNote), false},
 		{scan(grants, restoreEdits), joinNotes(restoreHookNote, againNote), true},
@@ -124,6 +123,11 @@ func addHookSteps(servers []veleroServer, grants []grant, addStep func(proto ste
 		}
 	}
 	return unknown
+}
+
+// makeHits are for making an object, also with server-side apply.
+func makeHits(grants []grant, p probe) []hit {
+	return append(scan(grants, []probe{p}), applyHits(grants, p)...)
 }
 
 // namesGroup reports whether the rule is about the API group or a type in it. Whoever may write everything is no sign that

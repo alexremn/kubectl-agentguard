@@ -50,14 +50,13 @@ func (r *resolver) argoCDs() []argoCD {
 // addApplicationSteps adds where grants lead through an Application or an ApplicationSet: to the ServiceAccount of Argo CD.
 // It returns the scopes in which grants can write one and no controller runs.
 func addApplicationSteps(argoCDs []argoCD, grants []grant, addStep func(proto step, keys ...string)) (unknown []string) {
-	made := func(p probe) []hit { return append(scan(grants, []probe{p}), applyHits(grants, p)...) }
 	// The search takes the first of several steps, so those that need no object to change come first.
 	for _, way := range []struct {
 		hits []hit
 		note string
 	}{
-		{made(applicationMaker), applicationNote},
-		{made(applicationSetMaker), applicationSetNote},
+		{makeHits(grants, applicationMaker), applicationNote},
+		{makeHits(grants, applicationSetMaker), applicationSetNote},
 		{scan(grants, applicationEdits), joinNotes(applicationNote, changeNote)},
 		{scan(grants, applicationSetEdits), joinNotes(applicationSetNote, changeNote)},
 	} {
