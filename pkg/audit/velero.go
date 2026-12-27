@@ -98,7 +98,10 @@ func addVeleroSteps(grants []grant, addStep func(proto step, keys ...string)) {
 
 // copyNote says what the last step against a Velero backup has to do with it, if the step does not say so itself.
 func copyNote(last *PathStep) string {
+	const canMount = "a pod in the namespace of Velero can mount the Secret for its storage"
 	switch {
+	case last.Kind == workflowStep:
+		return joinNotes(canMount, last.Note)
 	case last.Note != "":
 		return last.Note
 	case last.Kind == deleteVolumeStep && slices.Contains(last.Evidence.APIGroups, "apiextensions.k8s.io"):
@@ -106,7 +109,7 @@ func copyNote(last *PathStep) string {
 	case last.Kind == deleteVolumeStep: // of the namespace: the other steps of this kind have a note
 		return "the Secret " + veleroRepoKey + " goes with the namespace: " + passwordNote
 	case last.Kind == mountVolumeStep:
-		return "a pod in the namespace of Velero can mount the Secret for its storage"
+		return canMount
 	case last.Kind == execStep:
 		return "a pod of Velero has the credentials for its storage"
 	default:

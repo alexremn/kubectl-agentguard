@@ -130,23 +130,23 @@ func controlsNamespace(keys []string) bool {
 	return slices.Contains(keys, controlOf(someNamespace)) && !slices.Contains(keys, controlOf(clusterScope))
 }
 
-// fluxWriters are those who can write objects that no known controller takes, and the types of these.
-type fluxWriters struct {
+// unknownWriters are those who can write objects that no known controller takes, and the types of these.
+type unknownWriters struct {
 	subjects []Subject
 	types    []string
 }
 
-func (w *fluxWriters) add(s Subject, types []string) {
+func (w *unknownWriters) add(s Subject, types []string) {
 	if len(types) > 0 {
 		w.subjects, w.types = append(w.subjects, s), append(w.types, types...)
 	}
 }
 
-func (w *fluxWriters) warnings() []string {
+// warnings has one for all of them, which ends in what is not known.
+func (w *unknownWriters) warnings(end string) []string {
 	if len(w.subjects) == 0 {
 		return nil
 	}
 	slices.Sort(w.types)
-	return []string{w.subjects[0].String() + moreThanOne(len(w.subjects)-1) + " can write " + strings.Join(slices.Compact(w.types), " or ") +
-		" of Flux, but the input has no running controller of Flux for them: what they deploy is not known"}
+	return []string{w.subjects[0].String() + moreThanOne(len(w.subjects)-1) + " can write " + strings.Join(slices.Compact(w.types), " or ") + end}
 }

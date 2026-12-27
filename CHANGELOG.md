@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow the objects from which Argo Workflows and Tekton start pods. Whoever may `create` Workflows, CronWorkflows, TaskRuns or PipelineRuns, or `patch` or `update` the first two, gets the step `run-workflow` to the ServiceAccounts of the namespace if a running controller takes the objects from there, as whoever may create pods there already did with `run-as`. A controller that is limited to one namespace counts only there. `paths --to data-loss` and `--with` follow the step too.
+
+### Changed
+
+- `paths` and `who-can` have a new warning if somebody may write these objects where the input has no running controller for them. A rule for everything in `tekton.dev` counts for it, one for everything in `argoproj.io` does not, because Argo CD has that API group too.
+
 ## 0.17.0 - 2026-12-27
 
 ### Added
