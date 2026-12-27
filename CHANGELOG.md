@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow the Applications of Argo CD. Whoever may `create`, `patch` or `update` Applications or ApplicationSets in the namespace of a running application controller gets the step `argocd-app` to the ServiceAccount of that controller, which may do everything in a default installation. A project (AppProject) can forbid it. The tool does not read projects, so the note of the step says so. `paths --to data-loss` and `--with` follow it too, so they can list more than before.
+
+### Changed
+
+- There is a new warning if somebody may write these objects, by a rule that names them or their API group, and the input has no running controller of Argo CD, or only one in another namespace. So `--strict` can fail where it did not before.
+
 ## 0.15.0 - 2026-12-26
 
 ### Added

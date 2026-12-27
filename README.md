@@ -213,7 +213,7 @@ aws-admin: reached by 1 of 1 subject
 | `pvc:<namespace>/<name>` | The same for one claim. |
 | a subject | Acting as it, written as in [Subjects](#subjects). |
 
-The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, [the hooks of Velero](#through-velero), IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Without `--to`, the goals are the first three. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
+The steps are running a pod as a ServiceAccount, getting into its pods, minting its token, a privileged pod, impersonation, `bind` and `escalate`, mutating admission webhooks, full control of a namespace, [the hooks of Velero](#through-velero), [the Applications of Argo CD](#through-argo-cd), IAM roles, and on EKS [the way from an IAM role into the cluster](#from-aws-into-the-cluster). Impersonation gives no credentials, so it does not lead on to the IAM role of a ServiceAccount or to a second impersonation. Without `--to`, the goals are the first three. Only a shortest path for each subject and goal is shown. In a cluster the whole cluster is read, also with `-n`, because a path can lead through any namespace. No path is not proof of safety: see [Limits](#limits).
 
 #### From AWS into the cluster
 
@@ -258,6 +258,23 @@ A [Velero](https://velero.io) Backup can name commands that Velero runs in pods,
 - Commands in the annotations of a pod are not followed: whoever may change the pod gets into that one anyway. Nor is it looked at whether a namespace is left out of backups by its label.
 
 To let somebody make backups without this, let them ask for one in another way than by writing a Backup, or check the hooks with an admission policy.
+
+#### Through Argo CD
+
+[Argo CD](https://argo-cd.readthedocs.io) deploys what an Application names, and an ApplicationSet makes Applications. Its application controller does this with its own permissions, not with those of whoever wrote the object, and the default installation gives it everything. So whoever may `create`, `patch` or `update` Applications or ApplicationSets in the namespace of Argo CD gets the step `argocd-app` to the ServiceAccount of that controller:
+
+```
+  ServiceAccount/agents/deploy-agent, 2 steps
+    1. argocd-app -> ServiceAccount/argocd/argocd-application-controller: create on applications (API group argoproj.io) in namespace argocd, through [...]
+    2. full-control -> cluster-admin: * on * (API group *) cluster-wide, through [...]
+```
+
+- The project (AppProject) of an Application can limit what it deploys, from where and to where. The tool does not read projects, so it shows the step also where all of them are locked down, and the note of the step says so. In the namespace of Argo CD an Application can choose any project, and the one named `default` allows everything until somebody changes it.
+- If the controller may not start pods in its own namespace, an Application does not get all of its permissions. The step leads to its ServiceAccount also then, and the note of the step says so.
+- The controller is known by its command, `argocd-application-controller`, which the installer, the Helm chart and the operator give it. If somebody may write these objects and no such workload is in the input, there is a warning. That is so too where Argo CD runs outside the cluster. An ApplicationSet needs a controller of its own, and whether that one runs is not looked at.
+- Argo CD can take Applications from other namespaces. Its settings and its projects say from which, and the tool does not read them. For those who may write Applications in a namespace without the controller there is one warning, which names all of these namespaces.
+- Neither warning is given for a rule that allows all resources without naming the API group `argoproj.io`. So the administrator of a single namespace, with `*` on everything there, is not in it, although Argo CD may take Applications from that namespace. And whoever may write Applications in every namespace gets the step to each controller that is known, without a warning about others.
+- Not followed: writing the projects, ConfigMaps and Secrets of Argo CD, deleting an Application, which can delete what it deployed, the accounts of Argo CD itself for its UI and API, and other clusters that it manages. If Argo CD is set to deploy as another ServiceAccount (`application.sync.impersonation.enabled`), the step shows more than an Application gets.
 
 #### Over a node
 
@@ -744,7 +761,7 @@ General:
 - **Creating pods is a finding only when it gains more power** (AG010). Whoever can create pods or Jobs, or create or change Deployments and other workloads, can run as any ServiceAccount of the namespace and mount any Secret there. AG010 flags the first only for ServiceAccounts that have findings the subject lacks, and does not flag the Secrets at all, because nearly every subject that creates pods could mount them. `explain` shows every such grant as the escalation path `run-as`. AG010 reaches only the ServiceAccounts the audit knows of: those that the manifests define or that bindings, workloads or Pod Identity associations name, and in a live audit without `-A` only those of the namespace. A binding to a ServiceAccount that no longer exists still counts. It does not read admission policies that restrict `serviceAccountName`, so it can fire where admission would refuse the pod.
 - Nor does any rule cover the following. The list is not exhaustive: a permission that is missing here is not thereby safe. A [rule of your own](#your-own-rules) can report the ones that matter to you.
   - Ways to more permissions: writing Roles and bindings without `bind` or `escalate` (Kubernetes limits it to what the subject already holds), `pods/proxy`, `sign` on signers (it takes the key of the CA too), writing ConfigMaps (in EKS clusters that use it, `aws-auth` maps IAM roles to groups such as `system:masters`; [`paths`](#from-aws-into-the-cluster) follows that, `audit` does not report it), creating PersistentVolumes (a `hostPath` volume reaches the files of a node), changing namespaces (their labels steer Pod Security admission), creating nodes and changing `nodes/status`, and APIServices.
-  - Custom resources whose controller acts with more permissions than the subject, such as Argo CD Applications, Velero Backups (`paths` and `who-can` [follow those](#through-velero)), Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
+  - Custom resources whose controller acts with more permissions than the subject, such as [Argo CD Applications](#through-argo-cd) and [Velero Backups](#through-velero), which `paths` and `who-can` follow, and Argo Workflows, Flux Kustomizations, Tekton PipelineRuns, Crossplane resources and ExternalSecrets.
   - DownloadRequests of Velero. Whoever may create and read one in the namespace of Velero can download a backup, with the Secrets in it.
   - Secrets: creating, changing or deleting them, and reading those named in `resourceNames` (unless it comes with AG002's pod access).
   - Deletion of Pods, Deployments, DaemonSets, Services, ConfigMaps and PersistentVolumes.

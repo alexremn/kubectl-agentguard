@@ -292,6 +292,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		}
 	}
 	servers, hookWriters := r.veleroServers(), map[string][]Subject{}
+	argoCDs, appWriters := r.argoCDs(), applicationWriters{}
 	for _, s := range r.subjects {
 		grants := r.grants(s)
 		addStep := func(proto step, keys ...string) {
@@ -374,6 +375,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		for _, scope := range addHookSteps(servers, grants, addStep) {
 			hookWriters[scope] = append(hookWriters[scope], s)
 		}
+		appWriters.add(s, addApplicationSteps(argoCDs, grants, addStep))
 		each(scan(grants, mutatingWebhookProbes), func(h *hit, _ string) { add("admission-control", h, fullControl(clusterScope)...) })
 		if violations := sortViolations(r.admin[s]); s.Kind == KindServiceAccount && len(violations) > 0 {
 			evidence := adminEvidence(&violations[0])
@@ -395,6 +397,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		}
 	}
 	g.warnings = append(g.warnings, unknownServerWarnings(hookWriters)...)
+	g.warnings = append(g.warnings, appWriters.warnings(len(argoCDs) > 0)...)
 	return g
 }
 

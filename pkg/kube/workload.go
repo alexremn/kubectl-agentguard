@@ -30,6 +30,7 @@ func newWorkload(obj metav1.Object) Workload {
 		SecretNames:    secretNames(&template.Spec),
 		HostAccess:     hostAccess(&template.Spec),
 		IsVelero:       slices.ContainsFunc(template.Spec.Containers, isVeleroServer),
+		IsArgoCD:       slices.ContainsFunc(template.Spec.Containers, isArgoCDController),
 	}
 	var claimTemplates []corev1.PersistentVolumeClaim
 	if set, ok := obj.(*appsv1.StatefulSet); ok {
@@ -70,6 +71,19 @@ func firstArgument(words []string) string {
 		}
 	}
 	return ""
+}
+
+// isArgoCDController goes by the command that the installer, the Helm chart and the operator of Argo CD start the application
+// controller with, also behind another one that starts it. As any other argument it is mostly a name.
+func isArgoCDController(c corev1.Container) bool {
+	words := strings.Fields(strings.Join(slices.Concat(c.Command, c.Args), " "))
+	for i, word := range words {
+		isCommand := i == 0 || path.IsAbs(word) || words[i-1] == "--" || words[i-1] == "exec"
+		if isCommand && path.Base(word) == "argocd-application-controller" {
+			return true
+		}
+	}
+	return false
 }
 
 // podTemplate returns the kind of a workload and the pods it runs. Live objects carry no kind of their own.
@@ -205,7 +219,7 @@ type identity struct {
 // of its template's (pod-template-hash), so comparing them would stop real children from collapsing, and both
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
 // server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
-// HostAccess, the claims and the IsVelero of pods, which an admission webhook can add, or a rollout has not taken away yet. An old ReplicaSet may have no pods, so its own does not count.
+// HostAccess, the claims, the IsVelero and the IsArgoCD of pods, which an admission webhook can add, or a rollout has not taken away yet. An old ReplicaSet may have no pods, so its own does not count.
 // A Job with a pod that still runs has not finished, whatever its status says.
 func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) {
 	loaded := make(map[identity]bool, len(workloads))
@@ -237,7 +251,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 		}
 	}
 	projectsToken, hostAccess, isRunning := map[identity]bool{}, map[identity]string{}, map[identity]bool{} // by root
-	isVelero := map[identity]bool{}
+	isVelero, isArgoCD := map[identity]bool{}, map[identity]bool{}
 	claims := map[identity]map[string]Mount{}
 	for i := range workloads {
 		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
@@ -246,6 +260,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 				hostAccess[root] = cmp.Or(hostAccess[root], workloads[i].HostAccess)
 				isRunning[root] = isRunning[root] || !workloads[i].Finished
 				isVelero[root] = isVelero[root] || workloads[i].IsVelero && !workloads[i].Finished
+				isArgoCD[root] = isArgoCD[root] || workloads[i].IsArgoCD && !workloads[i].Finished
 				if !workloads[i].Finished && len(workloads[i].Claims) > 0 {
 					if claims[root] == nil {
 						claims[root] = map[string]Mount{}
@@ -268,6 +283,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			w.HostAccess = cmp.Or(w.HostAccess, hostAccess[w.identity()])
 			w.Finished = w.Finished && !isRunning[w.identity()]
 			w.IsVelero = w.IsVelero || isVelero[w.identity()]
+			w.IsArgoCD = w.IsArgoCD || isArgoCD[w.identity()]
 			if ofPods := claims[w.identity()]; ofPods != nil {
 				w.addClaims(ofPods)
 			}

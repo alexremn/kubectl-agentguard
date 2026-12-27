@@ -53,20 +53,26 @@ func (r *resolver) veleroServers() []veleroServer {
 			continue
 		}
 		grants := r.grants(s)
-		reachOf := func(hits []hit) hookReach {
-			reach := nowhere
-			hits = append(hits, fullWildcards(grants)...) // scan leaves them out
-			for i := range hits {
-				reach = onlyInOthers
-				if scope := grants[hits[i].grant].scope(); scope == clusterScope || scope == s.Namespace {
-					return inItsOwn
-				}
-			}
-			return reach
-		}
-		servers = append(servers, veleroServer{account: s, commands: reachOf(scan(grants, hookExecProbes)), newPods: reachOf(runPodHits(grants))})
+		servers = append(servers, veleroServer{
+			account:  s,
+			commands: reachOf(grants, scan(grants, hookExecProbes), s.Namespace),
+			newPods:  reachOf(grants, runPodHits(grants), s.Namespace),
+		})
 	}
 	return servers
+}
+
+// reachOf says where hits allow something, seen from the namespace of the account that has the grants.
+func reachOf(grants []grant, hits []hit, namespace string) hookReach {
+	reach := nowhere
+	hits = append(hits, fullWildcards(grants)...) // scan leaves them out
+	for i := range hits {
+		reach = onlyInOthers
+		if scope := grants[hits[i].grant].scope(); scope == clusterScope || scope == namespace {
+			return inItsOwn
+		}
+	}
+	return reach
 }
 
 // addHookSteps adds where grants lead through a Backup, a Schedule or a Restore. That is to the ServiceAccount of Velero, also
@@ -111,9 +117,8 @@ func addHookSteps(servers []veleroServer, grants []grant, addStep func(proto ste
 			h := &way.hits[i]
 			scope := grants[h.grant].scope()
 			isKnown := slices.ContainsFunc(servers, func(v veleroServer) bool { return scope == clusterScope || scope == v.account.Namespace })
-			// Somebody who may write everything is no sign of Velero. A group has its own warning.
-			isMeant := slices.Contains(h.apiGroups, veleroGroup) || slices.ContainsFunc(h.resources, func(name string) bool { return name != "*" })
-			if !isKnown && isMeant && grants[h.grant].via == "" && !slices.Contains(unknown, scope) {
+			// A group has its own warning.
+			if !isKnown && namesGroup(h, veleroGroup) && grants[h.grant].via == "" && !slices.Contains(unknown, scope) {
 				unknown = append(unknown, scope)
 			}
 		}
@@ -121,14 +126,24 @@ func addHookSteps(servers []veleroServer, grants []grant, addStep func(proto ste
 	return unknown
 }
 
+// namesGroup reports whether the rule is about the API group or a type in it. Whoever may write everything is no sign that
+// the cluster has it.
+func namesGroup(h *hit, apiGroup string) bool {
+	return slices.Contains(h.apiGroups, apiGroup) || slices.ContainsFunc(h.resources, func(name string) bool { return name != "*" })
+}
+
+func moreThanOne(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" and %d more", n)
+}
+
 // unknownServerWarnings are for those who can write a Backup, a Schedule or a Restore where no server is known, by scope.
 func unknownServerWarnings(writers map[string][]Subject) []string {
 	warnings := make([]string, 0, len(writers))
 	for _, scope := range slices.Sorted(maps.Keys(writers)) {
-		who, where, there := writers[scope][0].String(), "namespace "+scope, " there"
-		if more := len(writers[scope]) - 1; more > 0 {
-			who += fmt.Sprintf(" and %d more", more)
-		}
+		who, where, there := writers[scope][0].String()+moreThanOne(len(writers[scope])-1), "namespace "+scope, " there"
 		if scope == clusterScope {
 			where, there = "every namespace", ""
 		}
