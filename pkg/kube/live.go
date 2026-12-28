@@ -19,6 +19,8 @@ type LiveOptions struct {
 	SkipWorkloads bool
 	PodSecurity   bool // also list the namespaces, for Snapshot.ForbidsHostAccess
 
+	AppProjects dynamic.Interface // also list the projects of Argo CD if it runs, with this client; nil for no
+
 	Volumes dynamic.Interface // also list what Snapshot.Volumes needs, the snapshots with this client; nil for no
 	// VeleroNamespace is the only namespace whose Velero backups count; "" for DefaultVeleroNamespace.
 	VeleroNamespace string
@@ -69,6 +71,11 @@ func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions
 		}
 	}
 	c.finish()
+	if opts.AppProjects != nil {
+		if err := c.snap.listAppProjects(ctx, opts.AppProjects); err != nil {
+			return nil, err
+		}
+	}
 	return c.snap, nil
 }
 

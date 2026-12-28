@@ -56,9 +56,12 @@ func (o *inputOptions) load(ctx context.Context, stdin io.Reader, defaultNamespa
 	if err != nil {
 		return nil, err
 	}
-	if o.readsVolumes {
-		if live.Volumes, err = dynamic.NewForConfig(config); err != nil {
+	if live.PodSecurity { // for paths and who-can
+		if live.AppProjects, err = dynamic.NewForConfig(config); err != nil {
 			return nil, err
+		}
+		if o.readsVolumes {
+			live.Volumes = live.AppProjects
 		}
 	}
 	return kube.LoadLive(ctx, client, live)

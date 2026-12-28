@@ -28,7 +28,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	}
 	l.finish()
 	change := l.snap
-	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero) == 0) {
+	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && change.AppProjects == nil && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero) == 0) {
 		return nil, nil, nothingFound(paths)
 	}
 	volumesAfter, err := s.Volumes.with(&l.data, false)
@@ -39,6 +39,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	if err != nil {
 		return nil, nil, err
 	}
+	projectsAfter, projectsOfBoth := s.appProjectsWith(change.AppProjects)
 	after = &Snapshot{
 		ServiceAccounts:     replace(s.ServiceAccounts, change.ServiceAccounts),
 		Roles:               replace(s.Roles, change.Roles),
@@ -49,6 +50,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		AWSAuth:             replace(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   merge(s.ForbidsHostAccess, change.ForbidsHostAccess),
 		Volumes:             volumesAfter,
+		AppProjects:         projectsAfter,
 	}
 	if len(change.AWSAuth) > 0 && !s.Offline {
 		change.Warnings = append(change.Warnings, "the ConfigMap aws-auth of the cluster is not read, so all access in that of the change counts as new")
@@ -66,6 +68,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		AWSAuth:             slices.Concat(s.AWSAuth, change.AWSAuth),
 		ForbidsHostAccess:   maps.Clone(after.ForbidsHostAccess),
 		Volumes:             volumesOfBoth,
+		AppProjects:         projectsOfBoth,
 	}
 	for namespace, forbids := range s.ForbidsHostAccess {
 		both.ForbidsHostAccess[namespace] = forbids && both.ForbidsHostAccess[namespace]

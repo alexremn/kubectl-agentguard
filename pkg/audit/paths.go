@@ -298,7 +298,9 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		}
 	}
 	servers, hookWriters := r.veleroServers(), map[string][]Subject{}
-	argoCDs, appWriters := r.argoCDs(), applicationWriters{}
+	argoCDs, projectWarnings := r.argoCDs(access, uses)
+	g.warnings = append(g.warnings, projectWarnings...)
+	appWriters := applicationWriters{}
 	flux, ofFlux := r.fluxControllers(), unknownWriters{}
 	workflowScopes, ofWorkflows := r.workflowScopes(), unknownWriters{}
 	issuing, ofIssuers := r.certManagers(access), unknownWriters{}
@@ -331,16 +333,17 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		}
 		var overAWSAuth []step
 		var control *step // the first one is enough: they all lead to the same controllers
-		add := func(kind string, h *hit, keys ...string) {
-			addStep(step{kind: kind, hit: *h}, keys...)
+		addControl := func(proto step, keys ...string) {
+			addStep(proto, keys...)
 			// Whoever controls the namespace of aws-auth, or all of them one at a time, can change it.
 			if slices.Contains(keys, controlOf(systemNamespace)) || slices.Contains(keys, controlOf(clusterScope)) {
-				overAWSAuth = append(overAWSAuth, step{kind: kind, hit: *h, note: awsAuthNote})
+				overAWSAuth = append(overAWSAuth, step{kind: proto.kind, hit: proto.hit, note: joinNotes(proto.note, awsAuthNote)})
 			}
 			if control == nil && controlsNamespace(keys) {
-				control = &step{kind: kind, hit: *h}
+				control = &proto
 			}
 		}
+		add := func(kind string, h *hit, keys ...string) { addControl(step{kind: kind, hit: *h}, keys...) }
 		each := func(hits []hit, visit func(h *hit, scope string)) {
 			for i := range hits {
 				visit(&hits[i], grants[hits[i].grant].scope())
@@ -392,7 +395,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		for _, scope := range addHookSteps(servers, grants, addStep) {
 			hookWriters[scope] = append(hookWriters[scope], s)
 		}
-		appWriters.add(s, addApplicationSteps(argoCDs, grants, addStep))
+		appWriters.add(s, addApplicationSteps(argoCDs, grants, addControl))
 		ofFlux.add(s, addFluxSteps(flux, grants, addStep))
 		if control != nil {
 			addFluxControlSteps(flux, *control, addStep)
@@ -741,7 +744,11 @@ func (r *resolver) followFrom(w *ways, at place, steps []PathStep, goal string) 
 				out.Note = r.execNote(n.to.subject, then)
 			}
 		}
-		if n.step.note != "" {
+		switch {
+		case n.step.note == "":
+		case n.key == onNodes || n.key == maybeOnNodes: // that of an Application
+			out.Note = joinNotes(n.step.note, out.Note)
+		default:
 			out.Note = n.step.note
 		}
 		if n.step.kind == iamRoleStep && out.Evidence.IAM != nil {

@@ -209,6 +209,8 @@ func (r *resolver) clusterPodSteps(grants []grant, uses *claimUses) []step {
 func (r *resolver) nodeNote(e *step) string {
 	var over string
 	switch {
+	case e.kind == argoCDStep:
+		return "with a privileged pod on its node, unless Pod Security forbids it there"
 	case e.over == nil && e.kind != runPrivilegedStep:
 		return "with a privileged pod on its node"
 	case e.over != nil && e.over.HostAccess != "":

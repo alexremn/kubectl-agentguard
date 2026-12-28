@@ -75,6 +75,7 @@ type Snapshot struct {
 	AWSAuth             []corev1.ConfigMap   // offline only: kube-system/aws-auth, which lets IAM principals into an EKS cluster
 	ForbidsHostAccess   map[string]bool      // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
 	Volumes             *Volumes             // nil when not read
+	AppProjects         []AppProject         // of Argo CD; live, nil when not read
 	Sources             map[ObjectRef]Source // offline only; the first definition of an object wins
 	Warnings            []string
 }

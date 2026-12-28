@@ -87,6 +87,10 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		l.addConfigMap(fields["metadata"], fields["data"], source)
 		return nil
 	}
+	if gk == (schema.GroupKind{Group: appProjects.Group, Kind: "AppProject"}) {
+		l.addAppProject(raw)
+		return nil
+	}
 	if l.addVolumeManifest(gk, raw, source) {
 		return nil
 	}
@@ -240,6 +244,9 @@ func (s *Snapshot) sort() {
 	sortObjects(s.ClusterRoles)
 	sortObjects(s.RoleBindings)
 	sortObjects(s.ClusterRoleBindings)
+	slices.SortStableFunc(s.AppProjects, func(a, b AppProject) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
 	slices.SortStableFunc(s.Workloads, func(a, b Workload) int {
 		return cmp.Or(
 			cmp.Compare(a.Ref.Namespace, b.Ref.Namespace),

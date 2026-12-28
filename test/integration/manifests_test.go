@@ -66,6 +66,7 @@ rules:
 - {apiGroups: [""], resources: [persistentvolumeclaims, persistentvolumes], verbs: [list]}
 - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshotcontents], verbs: [list]}
 - {apiGroups: [velero.io], resources: [backups, backupstoragelocations, podvolumebackups, datauploads], verbs: [list]}
+- {apiGroups: [argoproj.io], resources: [appprojects], verbs: [list]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

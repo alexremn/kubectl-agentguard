@@ -28,7 +28,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] The step through cert-manager, from who can write its Issuers.
 - [x] The step through External Secrets, from who can write its stores.
 - [ ] Steps through other operators, such as Crossplane.
-- [ ] What the projects (AppProjects) of Argo CD allow, so that the step is not shown where all of them are locked down.
+- [x] What the projects (AppProjects) of Argo CD allow, so that the step does not show more than that.
 - [x] What-if: which paths a manifest would add or remove.
 - [x] RBAC rules that were missing here: `nodes/proxy`, approving certificates, mutating admission policies, node changes.
 - [x] EKS: the way from an IAM role into the cluster, through `aws-auth` and access entries.

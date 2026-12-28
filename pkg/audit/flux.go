@@ -118,8 +118,9 @@ func addFluxControlSteps(controllers []fluxController, control step, addStep fun
 		}
 		for _, t := range fluxTypes {
 			if t.resource == c.Resource {
-				control.note = "whoever controls a namespace can write a " + t.kind + " there, and " + c.note(t.kind)
-				addStep(control, c.account.String())
+				through := control
+				through.note = joinNotes(control.note, "whoever controls a namespace can write a "+t.kind+" there, and "+c.note(t.kind))
+				addStep(through, c.account.String())
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,44 @@ resource "aws_eks_access_entry" "x" {
 				}
 			}
 		})
+	}
+}
+
+// So does whoever may write an Application, if a project allows the ConfigMaps of kube-system.
+func TestPaths_AnApplicationChangesAWSAuth(t *testing.T) {
+	const argoCD = `
+---
+{apiVersion: v1, kind: ServiceAccount, metadata: {name: argocd, namespace: argocd}}
+---
+{apiVersion: apps/v1, kind: StatefulSet, metadata: {name: c, namespace: argocd}, spec: {template: {spec: {serviceAccountName: argocd, containers: [{name: c, args: [argocd-application-controller]}]}}}}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: argocd}, rules: [{apiGroups: ['*'], resources: ['*'], verbs: ['*']}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: argocd}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: argocd}, subjects: [{kind: ServiceAccount, name: argocd, namespace: argocd}]}
+---
+{apiVersion: argoproj.io/v1alpha1, kind: AppProject, metadata: {name: default, namespace: argocd}, spec: {destinations: [{server: '*', namespace: kube-system}], namespaceResourceWhitelist: [{%s}]}}
+`
+	from := Subject{Kind: KindServiceAccount, Namespace: "ops", Name: "sync"}
+	for _, tt := range []struct{ name, kind, more, want string }{
+		{"ConfigMaps", "group: '', kind: ConfigMap", awsNode, "argocd-app cluster-admin"},
+		{"RoleBindings, with which it can give itself the right", "group: rbac.authorization.k8s.io, kind: RoleBinding", awsNode, "argocd-app cluster-admin"},
+		{"not with a pod there, which leads elsewhere", "group: apps, kind: Deployment", awsNode, "argocd-app ServiceAccount/argocd/argocd > full-control cluster-admin"},
+		{"not with other kinds", "group: '', kind: Service", awsNode, ""},
+		{"not on another cluster", "group: '', kind: ConfigMap", "", ""},
+	} {
+		manifest := strings.ReplaceAll(writer("kube-system", "[{apiGroups: [argoproj.io], resources: [applications], verbs: [create]}]"), "namespace: kube-system", "namespace: argocd")
+		snap, iam := loadAccess(t, manifest+fmt.Sprintf(argoCD, tt.kind)+tt.more, "")
+		report := mustPaths(t, snap, iam, PathOptions{From: &from, Goal: GoalClusterAdmin})
+		if got := route(report, from, GoalClusterAdmin); got != tt.want {
+			t.Errorf("%s: route = %q, want %q", tt.name, got, tt.want)
+			continue
+		}
+		if tt.want != "argocd-app cluster-admin" {
+			continue
+		}
+		if note := report.Paths[0].Steps[0].Note; !strings.Contains(note, "what a project (AppProject) allows") || !strings.Contains(note, awsAuthNote) {
+			t.Errorf("%s: note = %q", tt.name, note)
+		}
 	}
 }
 

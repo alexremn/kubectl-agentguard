@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` read the projects (AppProjects) of Argo CD. The step `argocd-app` leads to the ServiceAccount of the application controller only if a project allows that much. If the projects allow only some namespaces, it leads to what can be reached there, and if they allow nothing in this cluster that gives more permissions, there is no step. All projects count together, because a global project can add to the others. Where a project allows everything, as the one named `default` does until somebody changes it, the paths stay as they were.
+- Whoever may write Applications in another namespace than that of Argo CD gets the step too if a project takes them from there. Before, there was only a warning. Whether Argo CD itself is set to do so is not known, and the note of the step says that.
+
+### Changed
+
+- Against a cluster in which Argo CD runs, `paths` and `who-can` now also list `appprojects.argoproj.io`. Without that permission there is a warning, and the projects count as open, as before.
+- The note of the step `argocd-app` says which project allows it.
+
 ## 0.20.0 - 2026-12-28
 
 ### Added
