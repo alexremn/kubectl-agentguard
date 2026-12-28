@@ -51,6 +51,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		ForbidsHostAccess:   merge(s.ForbidsHostAccess, change.ForbidsHostAccess),
 		Volumes:             volumesAfter,
 		AppProjects:         projectsAfter,
+		NamespacesListed:    s.NamespacesListed,
 	}
 	if len(change.AWSAuth) > 0 && !s.Offline {
 		change.Warnings = append(change.Warnings, "the ConfigMap aws-auth of the cluster is not read, so all access in that of the change counts as new")
@@ -69,6 +70,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		ForbidsHostAccess:   maps.Clone(after.ForbidsHostAccess),
 		Volumes:             volumesOfBoth,
 		AppProjects:         projectsOfBoth,
+		NamespacesListed:    s.NamespacesListed,
 	}
 	for namespace, forbids := range s.ForbidsHostAccess {
 		both.ForbidsHostAccess[namespace] = forbids && both.ForbidsHostAccess[namespace]

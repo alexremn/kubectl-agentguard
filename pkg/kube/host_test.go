@@ -126,8 +126,13 @@ func TestLoadLive_ReadsPodSecurityOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]bool{"open": false, "base": true}; !maps.Equal(snap.ForbidsHostAccess, want) {
-		t.Errorf("ForbidsHostAccess = %v, want %v", snap.ForbidsHostAccess, want)
+	if want := map[string]bool{"open": false, "base": true}; !maps.Equal(snap.ForbidsHostAccess, want) || !snap.NamespacesListed {
+		t.Errorf("ForbidsHostAccess = %v, listed %t, want %v, listed", snap.ForbidsHostAccess, snap.NamespacesListed, want)
+	}
+
+	after, both, err := snap.With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: Namespace, metadata: {name: new}}"), "")
+	if err != nil || !after.NamespacesListed || !both.NamespacesListed {
+		t.Errorf("with a change: listed %t and %t, error = %v", after.NamespacesListed, both.NamespacesListed, err)
 	}
 
 	c := client()
@@ -148,5 +153,10 @@ func TestLoadLive_WarnsWhenNamespacesAreForbidden(t *testing.T) {
 	want := []string{"cannot list namespaces: it is not known where Pod Security forbids privileged pods"}
 	if !slices.Equal(snap.Warnings, want) || snap.ForbidsHostAccess != nil {
 		t.Errorf("Warnings = %q, ForbidsHostAccess = %v; want %q and nil", snap.Warnings, snap.ForbidsHostAccess, want)
+	}
+	// A change says nothing about the other namespaces.
+	after, both, err := snap.With([]string{"-"}, strings.NewReader("{apiVersion: v1, kind: Namespace, metadata: {name: new}}"), "")
+	if err != nil || after.NamespacesListed || both.NamespacesListed {
+		t.Errorf("with a namespace of a change: listed %t and %t, error = %v", after.NamespacesListed, both.NamespacesListed, err)
 	}
 }

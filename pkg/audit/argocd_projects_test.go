@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,9 +45,14 @@ func projectIn(namespace, name string, spec ...string) option {
 	}
 }
 
+// listed is for a cluster that has no other namespaces than those of which the labels are known.
+func listed(snap *kube.Snapshot)    { snap.NamespacesListed = true }
+func notListed(snap *kube.Snapshot) { snap.NamespacesListed = false }
+func inFiles(snap *kube.Snapshot)   { snap.Offline, snap.NamespacesListed = true, false }
+
 // everybodyWaits is a cluster with a powerful account in each of three namespaces.
 func everybodyWaits(more ...option) *kube.Snapshot {
-	opts := []option{serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything)}
+	opts := []option{listed, serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything)}
 	for _, namespace := range []string{"shop", "web"} {
 		opts = append(opts, serviceAccount(account(namespace, "admin"), nil), clusterGrant(account(namespace, "admin"), everything))
 	}
@@ -77,15 +83,16 @@ func TestPaths_AnApplicationGetsWhatAProjectAllows(t *testing.T) {
 		{"nothing allowed", []option{closed}, "", false},
 		{"a wide project in another namespace than Argo CD", []option{closed, elsewhereProject("infra", to("*"), allClusters)}, "", false},
 		{"a pattern, and Namespaces, for a new one without labels", []option{locked, closed, appProject("shop", to("other-*"), noBindings, namespaces)}, all, true},
-		{"a pattern in files, which may not have all namespaces", []option{offline, locked, closed, appProject("shop", to("other-*"), noBindings)}, all, true},
-		{"a pattern that starts no pod", []option{offline, closed, appProject("shop", to("other-*"), namespaces, "namespaceResourceWhitelist: [{group: '', kind: ConfigMap}]")}, "", false},
+		{"a pattern in files, which may not have all namespaces", []option{inFiles, locked, closed, appProject("shop", to("other-*"), noBindings)}, all, true},
+		{"a pattern in a cluster that did not say its namespaces", []option{notListed, closed, appProject("shop", to("other-*"), noBindings)}, all, true},
+		{"a pattern that starts no pod", []option{inFiles, closed, appProject("shop", to("other-*"), namespaces, "namespaceResourceWhitelist: [{group: '', kind: ConfigMap}]")}, "", false},
 		{"a wide project whose namespace is not known", []option{closed, unplaced("infra", to("*"), allClusters)}, all, false},
 		{"a closed default whose namespace is not known", []option{unplaced("default", noKinds)}, all, false},
 		{"one that denies only what does not exist", []option{appProject("default", to("*"), allClusters, "clusterResourceBlacklist: [{group: '?', kind: '*'}], namespaceResourceBlacklist: [{group: '?', kind: '*'}]")}, all, false},
 		{"a namespace of which only the labels are known", []option{podSecurity(false, "bare"), closed, appProject("p", to("ba*"), noBindings)}, all, true},
 		{"only another cluster", []option{closed, appProject("prod", "destinations: [{server: 'https://prod.example.com', namespace: '*'}]", allClusters)}, "", false},
 		{"one namespace, no privileged pods", []option{locked, closed, appProject("shop", to("shop"), noBindings)}, shop, false},
-		{"one namespace, in files that may not have all of them", []option{offline, locked, closed, appProject("shop", to("shop"), noBindings)}, shop, false},
+		{"one namespace, in files that may not have all of them", []option{inFiles, locked, closed, appProject("shop", to("shop"), noBindings)}, shop, false},
 		{"only RoleBindings, which give the rest", []option{locked, closed, appProject("shop", to("shop"), "namespaceResourceWhitelist: [{group: rbac.authorization.k8s.io, kind: RoleBinding}]")}, all, true},
 		{"the namespace of Argo CD, but no kind", []option{closed, appProject("shop", to("argocd"), noKinds, namespaces)}, "", false},
 		{"one namespace, labels not known", []option{closed, appProject("ops", to("ops"), noBindings)}, all, true},
@@ -238,11 +245,11 @@ func TestPaths_AProjectForAControllerWithFewPermissions(t *testing.T) {
 		{"it does not control the namespace", grantIn("shop", theArgoCD, createPods), []string{to("shop")}, true},
 		{"nor is it to deploy pods there", grantIn("shop", theArgoCD, createPods), []string{to("shop"), "namespaceResourceWhitelist: [{group: '', kind: ConfigMap}]"}, false},
 		{"it controls the namespace", grantIn("shop", theArgoCD, everything), []string{to("shop"), noBindings}, false},
-		{"it controls the only namespace that the project names, in files", func(snap *kube.Snapshot) { offline(snap); clusterGrant(theArgoCD, everything)(snap) }, []string{to("shop"), noBindings}, false},
+		{"it controls the only namespace that the project names, in files", func(snap *kube.Snapshot) { inFiles(snap); clusterGrant(theArgoCD, everything)(snap) }, []string{to("shop"), noBindings}, false},
 		{"it does not control a new one", grantIn("shop", theArgoCD, everything), []string{to("other-*"), noBindings, namespaces}, true},
 		{"it controls another namespace", grantIn("web", theArgoCD, everything), []string{to("shop"), noBindings}, true},
 	} {
-		snap := snapshot(serviceAccount(agent, nil), argoCDAs(theArgoCD), tt.grant, serviceAccount(account("shop", "admin"), nil), podSecurity(true, "shop"),
+		snap := snapshot(listed, serviceAccount(agent, nil), argoCDAs(theArgoCD), tt.grant, serviceAccount(account("shop", "admin"), nil), podSecurity(true, "shop"),
 			grantIn("argocd", agent, newApplications), appProject("default", noKinds), appProject("shop", tt.spec...))
 		report := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: "argocd/argocd-application-controller"})
 		if got := len(report.Paths) == 1; got != tt.want {
@@ -285,7 +292,7 @@ func TestWhoCan_ThroughAProject(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snap := snapshot(serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything), grantIn("argocd", agent, newApplications), podSecurity(true, "shop", "empty"), closed, tt.project)
+		snap := snapshot(listed, serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything), grantIn("argocd", agent, newApplications), podSecurity(true, "shop", "empty"), closed, tt.project)
 		report := mustPaths(t, snap, nil, PathOptions{From: &agent, Access: access})
 		if got := len(report.Paths) == 1; got != tt.want {
 			t.Errorf("%s: %t, want %t", tt.name, got, tt.want)
@@ -308,15 +315,42 @@ func TestPaths_ProjectsOfTwoArgoCDs(t *testing.T) {
 	}
 }
 
-// Somebody can make the comparison long to hide a path. Then the projects count as open.
+// Somebody can make the comparison long to hide a path. Then the projects count as open, for Applications in every namespace.
 func TestPaths_TooManyProjectsCountAsOpen(t *testing.T) {
-	names := make([]string, 0, 12_000)
-	for i := range cap(names) {
-		names = append(names, fmt.Sprintf("n%d", i))
+	expressions := make([]string, 0, 70_000)
+	for i := range cap(expressions) {
+		expressions = append(expressions, fmt.Sprintf("/a%d/", i))
 	}
-	report := mustPaths(t, everybodyWaits(appProject("default", to(names...), noKinds), grantIn("argocd", agent, newApplications)), nil, PathOptions{From: &agent, Goal: GoalClusterAdmin})
-	if len(report.Paths) != 1 || !strings.Contains(strings.Join(report.Warnings, "\n"), "too many to compare") {
-		t.Errorf("%d paths, warnings %q, want a path and a warning", len(report.Paths), report.Warnings)
+	junk := appProject("junk", "sourceNamespaces: ['"+strings.Join(expressions, "', '")+"']")
+	for _, namespace := range []string{"argocd", "team"} {
+		snap := everybodyWaits(appProject("default", noKinds), junk, grantIn(namespace, agent, newApplications))
+		report := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalClusterAdmin})
+		if len(report.Paths) != 1 || !strings.Contains(strings.Join(report.Warnings, "\n"), "too many to compare") {
+			t.Errorf("Applications in %s: %d paths, warnings %q, want a path and a warning", namespace, len(report.Paths), report.Warnings)
+		}
+	}
+}
+
+func TestPaths_OneWarningForAllThatHaveTooManyProjects(t *testing.T) {
+	expressions := make([]string, 0, 70_000)
+	for i := range cap(expressions) {
+		expressions = append(expressions, fmt.Sprintf("/a%d/", i))
+	}
+	junk := appProject("junk", "sourceNamespaces: ['"+strings.Join(expressions, "', '")+"']")
+	elsewhere := func(snap *kube.Snapshot) {
+		junk(snap)
+		snap.AppProjects[len(snap.AppProjects)-1].Namespace = "other"
+	}
+	snap := everybodyWaits(junk, elsewhere, argoCDAs(Subject{Kind: "ServiceAccount", Namespace: "other", Name: "argocd"}), grantIn("argocd", agent, newApplications))
+	report := mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalClusterAdmin})
+	var found []string
+	for _, w := range report.Warnings {
+		if strings.Contains(w, "too many to compare") {
+			found = append(found, w)
+		}
+	}
+	if want := "the projects of Argo CD in namespace argocd and 1 more are too many to compare: they count as open"; !slices.Equal(found, []string{want}) {
+		t.Errorf("warnings = %q, want %q", found, want)
 	}
 }
 
@@ -335,7 +369,7 @@ func TestPaths_AProjectAndTheLossOfAClaim(t *testing.T) {
 		{"pods", only("group: apps, kind: Deployment"), true},
 		{"Namespaces", []string{to("other"), noKinds, namespaces}, true},
 	} {
-		snap := snapshot(serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything), ordersDB(corev1.PersistentVolumeReclaimDelete), podSecurity(true, "shop"),
+		snap := snapshot(listed, serviceAccount(agent, nil), argoCDAs(theArgoCD), clusterGrant(theArgoCD, everything), ordersDB(corev1.PersistentVolumeReclaimDelete), podSecurity(true, "shop"),
 			grantIn("argocd", agent, newApplications), appProject("default", tt.spec...))
 		if got := len(mustPaths(t, snap, nil, PathOptions{From: &agent, Goal: GoalDataLoss}).Paths) == 1; got != tt.want {
 			t.Errorf("%s: a path = %t, want %t", tt.name, got, tt.want)
@@ -353,7 +387,7 @@ func TestWhoCan_AProjectAllowsMoreThanTheController(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snap := snapshot(serviceAccount(agent, nil), argoCDAs(theArgoCD), grantIn("shop", theArgoCD, createPods), podSecurity(true, "shop"), grantIn("argocd", agent, newApplications),
+		snap := snapshot(listed, serviceAccount(agent, nil), argoCDAs(theArgoCD), grantIn("shop", theArgoCD, createPods), podSecurity(true, "shop"), grantIn("argocd", agent, newApplications),
 			appProject("default", spec...))
 		if report := mustPaths(t, snap, nil, PathOptions{From: &agent, Access: access}); len(report.Paths) != 0 {
 			t.Errorf("%s: paths = %+v, want none", resource, report.Paths)

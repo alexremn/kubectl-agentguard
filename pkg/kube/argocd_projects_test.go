@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -37,29 +38,30 @@ func TestAppProject_DeploysTo(t *testing.T) {
 		shop   bool
 		system bool
 	}{
-		"{" + here + ", namespace: shop}":                                                            {true, true, false},
-		"{" + here + ", namespace: '*'}":                                                             {true, true, true},
-		"{" + here + ", namespace: 'sh*'}":                                                           {true, true, false},
-		"{" + here + ", namespace: 'sho?'}":                                                          {true, true, false},
-		"{server: '*', namespace: '*'}":                                                              {true, true, true},
-		"{server: 'https://*', namespace: shop}":                                                     {true, true, false},
-		"{server: 'https://prod.example.com', namespace: '*'}":                                       {false, false, false},
-		"{name: in-cluster, namespace: shop}":                                                        {true, true, false},
-		"{name: prod, namespace: shop}":                                                              {true, true, false}, // the name of this cluster can be changed
-		"{server: 'https://prod.example.com', name: prod, namespace: shop}":                          {false, false, false},
-		"{server: 'https://prod.example.com', name: in-cluster, namespace: shop}":                    {true, true, false},
-		"{" + here + ", namespace: '!kube-system'}":                                                  {true, true, false},
-		"{" + here + ", namespace: '*'}, {" + here + ", namespace: '!kube-system'}":                  {true, true, false},
-		"{" + here + ", namespace: '!kube-*'}, {" + here + ", namespace: '*'}":                       {true, true, false},
-		"{server: '*', namespace: '*'}, {server: '!https://kubernetes.default.svc', namespace: '*'}": {false, false, false},
-		"{server: '!https://kubernetes.default.svc', namespace: '*'}":                                {false, false, false},
-		"{server: '!https://prod.example.com', namespace: '*'}":                                      {true, true, true},
-		"{server: '*', namespace: '*'}, {name: prod, namespace: '!shop'}":                            {true, true, true},   // whether that is this cluster is not known
-		"{" + here + ", namespace: '{shop,web}'}":                                                    {true, true, true},   // not read, so it may match
-		"{" + here + ", namespace: '*'}, {" + here + ", namespace: '!{shop,web}'}":                   {true, true, true},   // not read, so it may forbid nothing
-		"{" + here + ", namespace: '!!shop'}":                                                        {true, true, true},   // for Argo CD the second one is a part of the name
-		"{" + here + "}":                                                                             {true, false, false}, // for kinds without a namespace
-		"":                                                                                           {false, false, false},
+		"{" + here + ", namespace: shop}":                                                                      {true, true, false},
+		"{" + here + ", namespace: '*'}":                                                                       {true, true, true},
+		"{" + here + ", namespace: 'sh*'}":                                                                     {true, true, false},
+		"{" + here + ", namespace: 'sho?'}":                                                                    {true, true, false},
+		"{server: '*', namespace: '*'}":                                                                        {true, true, true},
+		"{server: 'https://*', namespace: shop}":                                                               {true, true, false},
+		"{server: 'https://prod.example.com', namespace: '*'}":                                                 {false, false, false},
+		"{name: in-cluster, namespace: shop}":                                                                  {true, true, false},
+		"{name: prod, namespace: shop}":                                                                        {true, true, false}, // the name of this cluster can be changed
+		"{server: 'https://prod.example.com', name: prod, namespace: shop}":                                    {false, false, false},
+		"{server: 'https://prod.example.com', name: in-cluster, namespace: shop}":                              {true, true, false},
+		"{" + here + ", namespace: '!kube-system'}":                                                            {true, true, false},
+		"{" + here + ", namespace: '*'}, {" + here + ", namespace: '!kube-system'}":                            {true, true, false},
+		"{" + here + ", namespace: '!kube-*'}, {" + here + ", namespace: '*'}":                                 {true, true, false},
+		"{server: '*', namespace: '*'}, {server: '!https://kubernetes.default.svc', namespace: '*'}":           {false, false, false},
+		"{server: '!https://kubernetes.default.svc', namespace: '*'}":                                          {false, false, false},
+		"{server: '!https://prod.example.com', namespace: '*'}":                                                {true, true, true},
+		"{server: '*', namespace: '*'}, {name: prod, namespace: '!shop'}":                                      {true, true, true},   // whether that is this cluster is not known
+		"{" + here + ", namespace: '{shop,web}'}":                                                              {true, true, true},   // not read, so it may match
+		"{" + here + ", namespace: '*'}, {" + here + ", namespace: '!{shop,web}'}":                             {true, true, true},   // not read, so it may forbid nothing
+		"{" + here + ", namespace: '*'}, {server: '!https://kubernetes.default.svc', namespace: '{shop,web}'}": {true, true, true},   // not read, so it may exclude nothing
+		"{" + here + ", namespace: '!!shop'}":                                                                  {true, true, true},   // for Argo CD the second one is a part of the name
+		"{" + here + "}":                                                                                       {true, false, false}, // for kinds without a namespace
+		"":                                                                                                     {false, false, false},
 	} {
 		p := project(t, "destinations: ["+destinations+"]")
 		if p.DeploysHere() != want.here || p.DeploysTo("shop") != want.shop || p.DeploysTo("kube-system") != want.system {
@@ -122,6 +124,28 @@ func TestAppProject_APatternDeniesOnlyTheKindsItMatches(t *testing.T) {
 	}
 }
 
+// Lists that take too long to compare forbid nothing.
+func TestAppProject_TooManyKindsForbidNothing(t *testing.T) {
+	kinds := make([]string, 0, 2000)
+	for i := range cap(kinds) {
+		kinds = append(kinds, fmt.Sprintf("{group: example.com, kind: K%d}", i))
+	}
+	list := strings.Join(kinds, ", ")
+	many := project(t, "namespaceResourceWhitelist: ["+list+"], namespaceResourceBlacklist: ["+list+"]")
+	if got := many.Allows(); !got.Pods {
+		t.Errorf("%+v, want pods", got)
+	}
+	long := project(t, "namespaceResourceWhitelist: [{group: "+strings.Repeat("a", 4000)+", kind: K}], namespaceResourceBlacklist: [{group: '*"+strings.Repeat("a", 2000)+"', kind: K}]")
+	if got := long.Allows(); !got.Pods {
+		t.Errorf("a long pattern: %+v, want pods", got)
+	}
+	list = strings.Join(kinds[:20], ", ")
+	few := project(t, "namespaceResourceWhitelist: ["+list+"], namespaceResourceBlacklist: ["+list+"]")
+	if got := few.Allows(); got != (Kinds{}) {
+		t.Errorf("%+v, want nothing", got)
+	}
+}
+
 func TestAppProject_AllowsResource(t *testing.T) {
 	for _, tt := range []struct {
 		spec, group, resource string
@@ -137,6 +161,16 @@ func TestAppProject_AllowsResource(t *testing.T) {
 		{"namespaceResourceBlacklist: [{group: '', kind: Secret}]", "", "secrets", false, false},
 		{"namespaceResourceBlacklist: [{group: '', kind: 'S*'}]", "", "secrets", false, true},
 		{"namespaceResourceBlacklist: [{group: '*', kind: '*'}]", "", "secrets", false, false},
+		{"namespaceResourceWhitelist: [{group: gateway.networking.k8s.io, kind: Gateway}]", "gateway.networking.k8s.io", "gateways", false, true},
+		{"namespaceResourceWhitelist: [{group: gateway.networking.k8s.io, kind: Gateway}]", "gateway.networking.k8s.io", "httproutes", false, false},
+		{"namespaceResourceWhitelist: [{group: '', kind: Endpoints}]", "", "endpoints", false, true},
+		{"namespaceResourceWhitelist: [{group: '', kind: Service}]", "", "serviceaccounts", false, false},
+		{"namespaceResourceWhitelist: [{group: example.com, kind: Index}]", "example.com", "indices", false, true}, // a plural that its author chose
+		{"namespaceResourceBlacklist: [{group: example.com, kind: Index}]", "example.com", "indices", false, true},
+		{"namespaceResourceBlacklist: [{group: example.com, kind: Index}]", "example.com", "indexes", false, false},
+		{"namespaceResourceWhitelist: [{group: example.com, kind: Person}]", "example.com", "people", false, true},
+		{"namespaceResourceWhitelist: [{group: example.com}]", "example.com", "people", false, false}, // no object has an empty kind
+		{"namespaceResourceWhitelist: [{group: example.com}]", "example.com", "s", false, false},
 		{"clusterResourceWhitelist: [{group: storage.k8s.io, kind: StorageClass}]", "storage.k8s.io", "storageclasses", true, true},
 		{"clusterResourceWhitelist: [{group: '*', kind: '*'}], clusterResourceBlacklist: [{group: '', kind: Node, name: a}]", "", "nodes", true, true},
 	} {
@@ -217,12 +251,6 @@ func TestLoadFiles_ReadsProjects(t *testing.T) {
 `
 	snap, err := LoadFiles([]string{"-"}, strings.NewReader(manifest), "tools")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := names(snap.AppProjects), []string{"argocd/a", "tools/b"}; !slices.Equal(got, want) {
-		t.Errorf("projects = %q, want %q", got, want)
-	}
-	if snap, err = LoadFiles([]string{"-"}, strings.NewReader(manifest), ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := names(snap.AppProjects), []string{"/b", "argocd/a"}; !slices.Equal(got, want) {
@@ -321,9 +349,13 @@ func TestSnapshotWith_Projects(t *testing.T) {
 		{"a project takes the place of the old one", load(of("default", "shop")), of("default", "web"), []string{"web"}, []string{"shop", "web"}},
 		{"a new one", load(of("default", "shop")), of("p", "web"), []string{"shop", "web"}, []string{"shop", "web"}},
 		{"the first default, which was there with everything", load(of("p", "shop")), of("default", "web"), []string{"shop", "web"}, []string{"shop", "web", "kube-system"}},
+		{"one without a namespace, next to that of the cluster", load(of("p", "shop")), strings.Replace(of("p", "web"), ", namespace: argocd", "", 1), []string{"shop", "web"}, []string{"shop", "web"}},
+		{"a default without a namespace, for that of the cluster", load(of("default", "shop")), strings.Replace(of("default", "web"), ", namespace: argocd", "", 1), []string{"shop", "web"}, []string{"shop", "web"}},
+		{"the default of the cluster, for one without a namespace", load(strings.Replace(of("default", "shop"), ", namespace: argocd", "", 1)), of("default", "web"), []string{"shop", "web"}, []string{"shop", "web"}},
+		{"a default elsewhere", load(of("default", "shop")), strings.Replace(of("default", "web"), "namespace: argocd", "namespace: other", 1), []string{"shop", "web"}, []string{"shop", "web", "kube-system"}},
 		{"a cluster that did not say its projects", notRead, of("default", "web"), nil, nil},
 	} {
-		after, both, err := tt.before.With([]string{"-"}, strings.NewReader(tt.change), "")
+		after, both, err := tt.before.With([]string{"-"}, strings.NewReader(tt.change), "default")
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}

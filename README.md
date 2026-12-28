@@ -451,7 +451,7 @@ The exit code is 2 if the change adds a path, for a subject or for pods, also wh
 - A Job that the cluster has run already is not news by itself if `--with` has it again for the same ServiceAccount. If the change also lets somebody run privileged pods, the way to that ServiceAccount is shown as added, as if the Job ran again.
 - `--iam-dir` counts for both sides, so a change of IAM policies or access entries does not show. A change of `aws-auth` does, if its manifest is in `--with`. Against a cluster, everybody in it counts as new, because the one of the cluster is not read.
 - A way over a change of `aws-auth` (`edit-aws-auth`) that was there does not hide a new one that needs no `aws-auth`: the cluster may no longer read it.
-- Manifests without a namespace get that of `-n`, and against a cluster else that of the kubeconfig, as with `kubectl apply`.
+- Manifests without a namespace get that of `-n`, and against a cluster else that of the kubeconfig, as with `kubectl apply`. A project (AppProject) of Argo CD without one counts for every Argo CD instead.
 
 Flags: `-f`, `--iam-dir`, `--eks-cluster`, `--to`, `--with`, `--velero-namespace`, `-o table|json|yaml`.
 

@@ -45,7 +45,7 @@ const (
 
 func (r *resolver) placesOf(own string, names []string, controller []grant, access *Access, uses *claimUses) *places {
 	l := &places{
-		own: own, deploysTo: map[*kube.AppProject]*big.Int{}, isComplete: !r.offline && r.forbidsHostAccess != nil, controlsAll: controls(controller, clusterScope), hasAWSAuth: r.access.setting.hasAWSAuth,
+		own: own, deploysTo: map[*kube.AppProject]*big.Int{}, isComplete: r.namespacesListed, controlsAll: controls(controller, clusterScope), hasAWSAuth: r.access.setting.hasAWSAuth,
 		access: access, losesData: uses != nil,
 		isWriteAsked: access != nil && access.Subresource == "" && slices.Contains([]string{"create", "update", "patch", "delete", "deletecollection"}, access.Verb),
 	}

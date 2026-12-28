@@ -73,10 +73,13 @@ type reached struct {
 const (
 	mostProjectWork = 2_000_000_000 // see kube.AppProject.Work
 	mostKeys        = 5_000_000     // of all steps through one Argo CD
+	workOfNamespace = 5000          // for each Argo CD, in memory rather than time
+
+	longestNamespace = 63 // that Kubernetes allows
 )
 
 func (r *resolver) argoCDs(access *Access, uses *claimUses) (found []*argoCD, warnings []string) {
-	var names []string // of the namespaces, once a project needs them
+	var names, tooMany []string // the namespaces, once a project needs them, and those of too many projects
 	work := 0
 	for _, s := range r.byScope[clusterScope] {
 		if !slices.ContainsFunc(r.running[s], func(w *kube.Workload) bool { return w.IsArgoCD }) {
@@ -86,7 +89,7 @@ func (r *resolver) argoCDs(access *Access, uses *claimUses) (found []*argoCD, wa
 		a := &argoCD{account: s, isLimited: reachOf(grants, runPodHits(grants), s.Namespace) != inItsOwn, inScope: map[string]appReach{}, keysLeft: mostKeys}
 		a.own = appReach{isAll: true, note: unknownProjectNote}
 		found = append(found, a)
-		each := 1 // for the namespace itself
+		each := workOfNamespace
 		for i := range r.projects {
 			if p := &r.projects[i]; p.Namespace == s.Namespace || p.Namespace == "" {
 				a.projects = append(a.projects, p)
@@ -101,8 +104,8 @@ func (r *resolver) argoCDs(access *Access, uses *claimUses) (found []*argoCD, wa
 			names = r.namespacesWith(access)
 		}
 		if work += each * len(names); work > mostProjectWork {
-			a.projects, a.isDefaultKnown = nil, false
-			warnings = append(warnings, "the projects of Argo CD in namespace "+s.Namespace+" are too many to compare: they count as open")
+			a.projects, a.isDefaultKnown, a.keysLeft = nil, false, -1
+			tooMany = append(tooMany, s.Namespace)
 			continue
 		}
 		a.places = r.placesOf(s.Namespace, names, grants, access, uses)
@@ -114,6 +117,9 @@ func (r *resolver) argoCDs(access *Access, uses *claimUses) (found []*argoCD, wa
 			together := a.places.reachedBy(a.projects...)
 			a.own = a.reachOf(&together, func(*kube.AppProject) bool { return true })
 		}
+	}
+	if len(tooMany) > 0 {
+		warnings = []string{"the projects of Argo CD in namespace " + tooMany[0] + moreThanOne(len(tooMany)-1) + " are too many to compare: they count as open"}
 	}
 	return found, warnings
 }
@@ -128,6 +134,11 @@ func (r *resolver) namespacesWith(access *Access) []string {
 	for namespace := range r.byScope {
 		found = append(found, namespace)
 	}
+	for _, bindings := range r.bindings { // whoever writes Applications there counts for the work
+		for _, b := range bindings {
+			found = append(found, b.namespace)
+		}
+	}
 	if r.volumes != nil {
 		for i := range r.volumes.Claims {
 			found = append(found, r.volumes.Claims[i].Namespace)
@@ -136,8 +147,7 @@ func (r *resolver) namespacesWith(access *Access) []string {
 	if access != nil {
 		found = append(found, access.Namespace)
 	}
-	const longest = 63 // that Kubernetes allows
-	found = slices.DeleteFunc(found, func(namespace string) bool { return namespace == clusterScope || len(namespace) > longest })
+	found = slices.DeleteFunc(found, func(namespace string) bool { return namespace == clusterScope || len(namespace) > longestNamespace })
 	slices.Sort(found)
 	return slices.Compact(found)
 }
@@ -195,16 +205,17 @@ func (a *argoCD) from(scope string, isThere, writesProjects bool) (reach appReac
 		return a.own, true
 	case writesProjects:
 		return appReach{isAll: true, note: joinNotes(projectWriterNote, elsewhereNote)}, true
-	case len(a.projects) == 0:
-		return appReach{}, false
 	case a.keysLeft < 0:
 		return appReach{isAll: true, note: joinNotes(unknownProjectNote, elsewhereNote)}, true
+	case len(a.projects) == 0 || len(scope) > longestNamespace:
+		return appReach{}, false
 	}
 	reach, isCached := a.inScope[scope]
 	if !isCached {
 		reach = a.reachOf(nil, func(p *kube.AppProject) bool { return p.TakesFrom(scope) })
 		reach.note = joinNotes(reach.note, elsewhereNote)
 		a.inScope[scope] = reach
+		a.keysLeft -= len(reach.keys)
 	}
 	return reach, a.isDefaultKnown || !reach.isNothing()
 }
@@ -234,14 +245,18 @@ func addApplicationSteps(argoCDs []*argoCD, grants []grant, addStep func(proto s
 				scope, isKnown := grants[h.grant].scope(), false
 				for _, a := range argoCDs {
 					isThere := scope == clusterScope || scope == a.account.Namespace
+					if isThere == isElsewhere {
+						isKnown = isKnown || isThere
+						continue
+					}
 					reach, known := a.from(scope, isThere, projectWrites[clusterScope] || projectWrites[a.account.Namespace])
 					isKnown = isKnown || known
-					if isThere != isElsewhere && !reach.isNothing() {
+					if !reach.isNothing() {
 						proto, keys := a.step(h, way.note, &reach)
 						addStep(proto, keys...)
 					}
 				}
-				if !isKnown && namesGroup(h, argoCDGroup) && grants[h.grant].via == "" && !slices.Contains(unknown, scope) {
+				if isElsewhere && !isKnown && namesGroup(h, argoCDGroup) && grants[h.grant].via == "" && !slices.Contains(unknown, scope) {
 					unknown = append(unknown, scope)
 				}
 			}

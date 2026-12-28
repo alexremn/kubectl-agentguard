@@ -1,7 +1,6 @@
 package kube
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -174,7 +173,7 @@ func (p *AppProject) DeploysTo(namespace string) bool {
 		if !d.isLocal && !d.isExcluded {
 			continue
 		}
-		switch isNamespace := matches(d.namespace, namespace, true); {
+		switch isNamespace := matches(d.namespace, namespace, d.isLocal); { // unclear: what is not local only forbids
 		case isNamespace && d.isLocal:
 			isAllowed = true
 		case isNamespace:
@@ -204,10 +203,7 @@ func (p *AppProject) Namespaces() (names []string, hasPatterns bool) {
 func (p *AppProject) Work() int {
 	work := 0
 	add := func(pattern string) {
-		work += costOfText
-		if strings.ContainsAny(pattern, "*?") {
-			work += costOfCharacter * len(pattern)
-		}
+		work += costOfText + costOfCharacter*len(pattern)
 	}
 	for i := range p.destinations {
 		add(p.destinations[i].namespace)
@@ -314,11 +310,24 @@ func (p *AppProject) namespacedAllowed() []allowedKind {
 	return p.spec.Allowed
 }
 
-// mostComparisons is for one project. Lists of kinds that need more are not from somebody who wants to be understood.
-const mostComparisons = 20_000
+// mostComparisons is for one project, in characters of the allowed kinds and of the denied patterns, multiplied.
+const mostComparisons = 3_000_000
 
+// deniedOf returns the denied kinds, or none if there is more to compare than anybody would write who wants to be understood.
 func deniedOf(allowed, denied []allowedKind) []allowedKind {
-	if len(allowed)*len(denied) > mostComparisons {
+	size := func(kinds []allowedKind, isCounted func(text string) bool) int {
+		total := 0
+		for i := range kinds {
+			total += costOfCharacter
+			for _, text := range []string{kinds[i].Group, kinds[i].Kind} {
+				if isCounted(text) {
+					total += len(text)
+				}
+			}
+		}
+		return total
+	}
+	if size(allowed, func(string) bool { return true })*size(denied, isPattern) > mostComparisons {
 		return nil
 	}
 	return denied
@@ -336,14 +345,24 @@ func (p *AppProject) AllowsResource(group, resource string, isCluster bool) bool
 			return false
 		case e.Kind == "*":
 			return true
-		case isPattern(e.Kind):
+		case e.Kind == "":
+			return false
+		case isPattern(e.Kind), ifUnclear && !isBuiltIn(group): // the author of a kind chooses its plural, such as people
 			return ifUnclear
 		}
-		plural, _ := meta.UnsafeGuessKindToResource(schema.GroupVersionKind{Group: group, Kind: e.Kind})
-		return plural.Resource == resource
+		return isPluralOf(resource, e.Kind)
 	}
 	return slices.ContainsFunc(allowed, func(e allowedKind) bool { return covers(&e, true) }) &&
 		!slices.ContainsFunc(denied, func(d allowedKind) bool { return d.hasAnyName() && covers(&d, false) })
+}
+
+func isPluralOf(resource, kind string) bool {
+	kind = strings.ToLower(kind)
+	return resource == kind || resource == kind+"s" || resource == kind+"es" || strings.HasSuffix(kind, "y") && resource == kind[:len(kind)-1]+"ies"
+}
+
+func isBuiltIn(group string) bool {
+	return !strings.Contains(group, ".") || strings.HasSuffix(group, ".k8s.io")
 }
 
 func (e *allowedKind) isOneOf(kinds []schema.GroupKind) bool {
@@ -364,8 +383,13 @@ func (e *allowedKind) hasAnyName() bool { return e.Name == "" || e.Name == "*" }
 // isDenied reports whether one of these takes away all that e allows. If e is a pattern itself, only a star surely does.
 func (e *allowedKind) isDenied(denied []allowedKind) bool {
 	takes := func(pattern, allowed string) bool {
-		if pattern == "*" || isPattern(allowed) {
-			return pattern == "*"
+		switch {
+		case pattern == "*":
+			return true
+		case isPattern(allowed):
+			return false
+		case !isPattern(pattern):
+			return pattern == allowed
 		}
 		isMatch, err := path.Match(pattern, allowed)
 		return isMatch && err == nil
@@ -374,11 +398,9 @@ func (e *allowedKind) isDenied(denied []allowedKind) bool {
 }
 
 // addAppProject is for files. Whoever applies a project often says only then that it belongs in the namespace of Argo CD, so one without
-// a namespace keeps that open.
+// a namespace keeps that open, whatever the default is.
 func (l *loader) addAppProject(raw []byte) {
-	p := NewAppProject(raw)
-	p.Namespace = cmp.Or(p.Namespace, l.defaultNamespace)
-	l.snap.AppProjects = append(l.snap.AppProjects, p)
+	l.snap.AppProjects = append(l.snap.AppProjects, NewAppProject(raw))
 }
 
 // listAppProjects reads the projects of a cluster in which Argo CD runs, so nobody else needs the permission. AppProjects stays
@@ -422,7 +444,10 @@ func (s *Snapshot) appProjectsWith(change []AppProject) (after, both []AppProjec
 	after, both = replaceBy(key, s.AppProjects, change), slices.Concat(s.AppProjects, change)
 	for i := range change {
 		p := &change[i]
-		if p.Name == DefaultAppProject && !slices.ContainsFunc(s.AppProjects, func(old AppProject) bool { return key(&old) == key(p) }) {
+		isSame := func(old AppProject) bool {
+			return old.Name == p.Name && (old.Namespace == p.Namespace || old.Namespace == "" || p.Namespace == "")
+		}
+		if p.Name == DefaultAppProject && !slices.ContainsFunc(s.AppProjects, isSame) {
 			old := NewAppProject([]byte(`{"spec": ` + everythingAllowed + `}`)) // that of Argo CD
 			old.Namespace, old.Name, old.spec.SourceNamespaces = p.Namespace, p.Name, nil
 			both = append(both, old)

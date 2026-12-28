@@ -62,6 +62,8 @@ func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions
 			c.snap.Warnings = append(c.snap.Warnings, "cannot list namespaces: it is not known where Pod Security forbids privileged pods")
 		case err != nil:
 			return nil, fmt.Errorf("cannot list namespaces: %w", err)
+		default:
+			c.snap.NamespacesListed = true
 		}
 	}
 	if opts.Volumes != nil {
