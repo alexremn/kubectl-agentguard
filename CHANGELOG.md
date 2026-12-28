@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow the stores of External Secrets, which can log in to a server that a store names with the token of its own ServiceAccount. Whoever may `create`, `patch` or `update` SecretStores, ClusterSecretStores, VaultDynamicSecrets or ClusterGenerators gets the step `secret-store` to that ServiceAccount. Up to version 2.15, the Helm chart of External Secrets gives this to everybody with the role `edit` or `admin` in a namespace, so there the lists of `paths` and `who-can` get longer.
+
+### Changed
+
+- `paths` and `who-can` have a new warning if somebody may write these objects, by a rule that names them or their API group, and no running controller in the input takes them.
+
 ## 0.19.0 - 2026-12-27
 
 ### Added

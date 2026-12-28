@@ -229,13 +229,18 @@ func accountsOf(scope string) string { return "accounts of " + scope }
 func accountsNamed(n string) string  { return "accounts named " + n }
 func controlOf(scope string) string  { return "control of " + scope }
 
+// throughStore is a key of its own, so that the search takes the other ways to the same account first: they need no server.
+func throughStore(s Subject) string { return "through a store to " + s.String() }
+
+const anyDefaultThroughStore = "through a store to some default" // as anyDefault
+
 // setsOf returns the keys under which the steps to s are.
 func setsOf(s Subject) []string {
 	switch s.Kind {
 	case KindIAMRole, KindIAMUser:
 		return []string{s.String()}
 	case KindServiceAccount:
-		return []string{s.String(), accountsOf(s.Namespace), accountsOf(clusterScope), accountsNamed(s.Name)}
+		return []string{s.String(), accountsOf(s.Namespace), accountsOf(clusterScope), accountsNamed(s.Name), throughStore(s)}
 	case KindUser:
 		return []string{s.String(), anyUser}
 	}
@@ -244,9 +249,10 @@ func setsOf(s Subject) []string {
 	switch namespace, isOfNamespace := strings.CutPrefix(s.Name, groupServiceAccounts+":"); {
 	case isOfNamespace:
 		keys = append(keys, accountsOf(namespace), accountsOf(clusterScope), accountsNamed(defaultAccount),
-			Subject{Kind: KindServiceAccount, Namespace: namespace, Name: defaultAccount}.String())
+			Subject{Kind: KindServiceAccount, Namespace: namespace, Name: defaultAccount}.String(),
+			throughStore(Subject{Kind: KindServiceAccount, Namespace: namespace, Name: defaultAccount}))
 	case s.Name == groupServiceAccounts || s.Name == groupAuthenticated:
-		keys = append(keys, anyAccount, anyDefault)
+		keys = append(keys, anyAccount, anyDefault, anyDefaultThroughStore)
 	}
 	return keys
 }
@@ -296,6 +302,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	flux, ofFlux := r.fluxControllers(), unknownWriters{}
 	workflowScopes, ofWorkflows := r.workflowScopes(), unknownWriters{}
 	issuing, ofIssuers := r.certManagers(access), unknownWriters{}
+	syncing, ofStores := r.externalSecrets(), unknownWriters{}
 	for _, s := range r.subjects {
 		grants := r.grants(s)
 		addStep := func(proto step, keys ...string) {
@@ -393,6 +400,10 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		for i := range newIssuers { // they need cert-manager and a server, so they come after the ways that need neither
 			addStep(newIssuers[i].step, newIssuers[i].keys...)
 		}
+		unknownStores := addStoreSteps(syncing, grants, addStep)
+		if !slices.ContainsFunc(syncing, func(c externalSecrets) bool { return c.account == s }) { // it may change all of them, for their status
+			ofStores.add(s, unknownStores)
+		}
 		for i := range changedPods {
 			addStep(changedPods[i].step, changedPods[i].keys(access)...)
 		}
@@ -431,6 +442,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	g.warnings = append(g.warnings, ofFlux.warnings(" of Flux, but the input has no running controller of Flux for them: what they deploy is not known")...)
 	g.warnings = append(g.warnings, ofWorkflows.warnings(" where the input has no running controller for them: which pods they start is not known")...)
 	g.warnings = append(g.warnings, ofIssuers.warnings(" of cert-manager where the input has no running controller for them that may read Secrets: which ones these get is not known")...)
+	g.warnings = append(g.warnings, ofStores.warnings(" of External Secrets where the input has no running controller that takes them: what they reach is not known")...)
 	return g
 }
 

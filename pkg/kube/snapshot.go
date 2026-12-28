@@ -58,6 +58,8 @@ type Workload struct {
 
 	CertManagers []CertManager // the controllers of cert-manager in it
 
+	ExternalSecrets []ExternalSecrets // the controllers of External Secrets in it
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 
