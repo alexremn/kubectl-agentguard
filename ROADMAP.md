@@ -27,7 +27,8 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] The step through Argo Workflows and Tekton, from who can write the objects that they start pods from.
 - [x] The step through cert-manager, from who can write its Issuers.
 - [x] The step through External Secrets, from who can write its stores.
-- [ ] Steps through other operators, such as Crossplane.
+- [x] The steps through Crossplane, from who can write its Compositions and packages, and the objects of its providers for Kubernetes and Helm.
+- [ ] What the ProviderConfigs of Crossplane say, so that the steps do not show more than that.
 - [x] What the projects (AppProjects) of Argo CD allow, so that the step does not show more than that.
 - [x] What-if: which paths a manifest would add or remove.
 - [x] RBAC rules that were missing here: `nodes/proxy`, approving certificates, mutating admission policies, node changes.

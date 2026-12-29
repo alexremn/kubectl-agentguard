@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow Crossplane, which makes what others describe with its own permissions. Whoever may `create`, `patch` or `update` its objects gets the step `crossplane-object` (Objects and Releases of its providers for Kubernetes and Helm), `crossplane-compose` (Compositions, and Operations if they are switched on) or `crossplane-package` (Configurations, Providers, Functions, and what decides which of them run and how).
+
+### Changed
+
+- `paths` and `who-can` have a new warning if somebody may write these objects, by a rule that names them or their API group, and nothing in the input takes them.
+
 ## 0.21.0 - 2026-12-28
 
 ### Added

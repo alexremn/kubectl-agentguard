@@ -37,6 +37,7 @@ func newWorkload(obj metav1.Object) Workload {
 		CertManagers:   certManagers(template.Spec.Containers, obj.GetNamespace()),
 
 		ExternalSecrets: externalSecrets(template.Spec.Containers, obj.GetNamespace()),
+		Crossplane:      crossplaneParts(template.Spec.Containers, labels, obj.GetNamespace()),
 	}
 	var claimTemplates []corev1.PersistentVolumeClaim
 	if set, ok := obj.(*appsv1.StatefulSet); ok {
@@ -214,7 +215,7 @@ type identity struct {
 // of its template's (pod-template-hash), so comparing them would stop real children from collapsing, and both
 // fields only feed subject selection and the scoping of secrets. ProjectsToken cannot be compared either, as the API
 // server adds a token volume to live pods: the kept workload takes it over from what it stands for. So it does with the
-// HostAccess, the claims, the IsVelero, the IsArgoCD, the Flux, the Workflows, the CertManagers and the ExternalSecrets of pods, which an admission webhook can add, or a rollout has not
+// HostAccess, the claims, the IsVelero, the IsArgoCD, the Flux, the Workflows, the CertManagers, the ExternalSecrets and the Crossplane of pods, which an admission webhook can add, or a rollout has not
 // taken away yet. An old ReplicaSet may have no pods, so its own does not count.
 // IsArgoCDServer is not taken over: without it there is only one more warning.
 // A Job with a pod that still runs has not finished, whatever its status says.
@@ -250,7 +251,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 	projectsToken, hostAccess, isRunning := map[identity]bool{}, map[identity]string{}, map[identity]bool{} // by root
 	isVelero, isArgoCD := map[identity]bool{}, map[identity]bool{}
 	flux, workflows, issuing := map[identity][]FluxController{}, map[identity][]WorkflowRunner{}, map[identity][]CertManager{}
-	syncing := map[identity][]ExternalSecrets{}
+	syncing, crossplane := map[identity][]ExternalSecrets{}, map[identity][]CrossplanePart{}
 	claims := map[identity]map[string]Mount{}
 	for i := range workloads {
 		if root, isDropped := rootOf[workloads[i].ownerIdentity()]; isDropped {
@@ -265,6 +266,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 					workflows[root] = append(workflows[root], workloads[i].Workflows...)
 					issuing[root] = append(issuing[root], workloads[i].CertManagers...)
 					syncing[root] = append(syncing[root], workloads[i].ExternalSecrets...)
+					crossplane[root] = append(crossplane[root], workloads[i].Crossplane...)
 				}
 				if !workloads[i].Finished && len(workloads[i].Claims) > 0 {
 					if claims[root] == nil {
@@ -293,6 +295,7 @@ func collapse(workloads []ownedWorkload) (kept []Workload, dropped []ObjectRef) 
 			w.addWorkflows(workflows[w.identity()])
 			w.addCertManagers(issuing[w.identity()])
 			w.addExternalSecrets(syncing[w.identity()])
+			w.addCrossplane(crossplane[w.identity()])
 			if ofPods := claims[w.identity()]; ofPods != nil {
 				w.addClaims(ofPods)
 			}

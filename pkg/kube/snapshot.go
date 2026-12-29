@@ -60,6 +60,8 @@ type Workload struct {
 
 	ExternalSecrets []ExternalSecrets // the controllers of External Secrets in it
 
+	Crossplane []CrossplanePart // the parts of Crossplane in it, with its providers for Kubernetes and Helm
+
 	HostAccess string // why its pods can read the files of their node, and so the tokens of the pods there; "" when nothing says so
 }
 

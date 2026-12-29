@@ -212,6 +212,7 @@ type reach struct {
 	onNodes  map[Subject]bool // see isOnNode, with the groups of their namespaces
 	warnings []string
 	access   *clusterAccess
+	sets     map[Subject][]string // more keys of some subjects: see crossplane
 
 	isImpersonationAsked bool // the goal is a permission to impersonate
 }
@@ -305,6 +306,8 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	workflowScopes, ofWorkflows := r.workflowScopes(), unknownWriters{}
 	issuing, ofIssuers := r.certManagers(access), unknownWriters{}
 	syncing, ofStores := r.externalSecrets(), unknownWriters{}
+	composing, ofCrossplane := r.crossplane(), unknownWriters{}
+	g.sets = composing.sets
 	for _, s := range r.subjects {
 		grants := r.grants(s)
 		addStep := func(proto step, keys ...string) {
@@ -407,6 +410,8 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 		if !slices.ContainsFunc(syncing, func(c externalSecrets) bool { return c.account == s }) { // it may change all of them, for their status
 			ofStores.add(s, unknownStores)
 		}
+		unknownObjects := composing.addSteps(grants, access, addStep)
+		ofCrossplane.add(s, composing.withoutOwn(s, unknownObjects))
 		for i := range changedPods {
 			addStep(changedPods[i].step, changedPods[i].keys(access)...)
 		}
@@ -446,6 +451,7 @@ func (r *resolver) newReach(access *Access, uses *claimUses) *reach {
 	g.warnings = append(g.warnings, ofWorkflows.warnings(" where the input has no running controller for them: which pods they start is not known")...)
 	g.warnings = append(g.warnings, ofIssuers.warnings(" of cert-manager where the input has no running controller for them that may read Secrets: which ones these get is not known")...)
 	g.warnings = append(g.warnings, ofStores.warnings(" of External Secrets where the input has no running controller that takes them: what they reach is not known")...)
+	g.warnings = append(g.warnings, ofCrossplane.warnings(" of Crossplane where the input has no running controller that takes them: what they reach is not known")...)
 	return g
 }
 
@@ -672,6 +678,9 @@ func (g *reach) backwardsFrom(goals []string, target *Subject) *ways {
 		queue = nil
 		for _, to := range level {
 			for _, key := range setsOf(to.subject) {
+				arrive(key, &to)
+			}
+			for _, key := range g.sets[to.subject] {
 				arrive(key, &to)
 			}
 			if !to.isTagged || g.access.tags[to.subject].isAdmitted {
