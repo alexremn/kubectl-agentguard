@@ -36,6 +36,7 @@ func TestPaths_AClaimGoesWithItsOwner(t *testing.T) {
 	database := ownedBy(kube.Owner{Group: cnpg, Resource: "clusters", Kind: "Cluster", Name: "orders", IsCustom: true})
 	forAll := ownedBy(kube.Owner{Group: "example.org", Resource: "tenants", Kind: "Tenant", Name: "orders", IsCustom: true, IsClusterScoped: true})
 	set := ownedBy(kube.Owner{Group: "apps", Resource: "statefulsets", Kind: "StatefulSet", Name: "orders"})
+	pod := ownedBy(kube.Owner{Resource: "pods", Kind: "Pod", Name: "orders-0"})
 	for _, tt := range []struct {
 		name   string
 		owners option
@@ -50,7 +51,10 @@ func TestPaths_AClaimGoesWithItsOwner(t *testing.T) {
 		{"changing another claim", nil, inShop("", "persistentvolumeclaims", "patch", "logs"), "", ""},
 		{"changing claims of another namespace", nil, grantIn("agents", agent, rule("", "persistentvolumeclaims", "patch")), "", ""},
 		{"making claims", nil, inShop("", "persistentvolumeclaims", "create"), "", ""},
-		{"changing the status of the claim", nil, inShop("", "persistentvolumeclaims/status", "patch,update"), "", ""},
+		{"changing the status of the claim, which takes owner references too", nil, inShop("", "persistentvolumeclaims/status", "patch"), "delete-volume", forgedNote},
+		{"updating the status of this claim", nil, inShop("", "persistentvolumeclaims/status", "update", "orders-db"), "delete-volume", forgedNote},
+		{"reading the status of the claim", nil, inShop("", "persistentvolumeclaims/status", "get"), "", ""},
+		{"what else there is of the claim", nil, inShop("", "persistentvolumeclaims/finalizers", "patch,update"), "", ""},
 		{"deleting the claim says nothing about an owner", nil, inShop("", "persistentvolumeclaims", "delete"), "delete-volume", ""},
 
 		{"deleting the owner", database, inShop(cnpg, "clusters", "delete"), "delete-volume", ownerNote},
@@ -68,7 +72,10 @@ func TestPaths_AClaimGoesWithItsOwner(t *testing.T) {
 		{"changing the owner", database, inShop(cnpg, "clusters", "patch"), "delete-volume", changedNote},
 		{"updating this owner", database, inShop(cnpg, "clusters", "update", "orders"), "delete-volume", changedNote},
 		{"changing another object of that kind", database, inShop(cnpg, "clusters", "patch", "web"), "", ""},
-		{"changing the status of the owner", database, inShop(cnpg, "clusters/status", "patch"), "", ""},
+		{"changing the status of an owner of a custom kind, which keeps its owner references", database, inShop(cnpg, "clusters/status", "patch"), "", ""},
+		{"changing the status of an owner of a built-in kind", set, inShop("apps", "statefulsets/status", "update"), "delete-volume", changedNote},
+		{"changing the status of a pod that owns the claim, which keeps its owner references", pod, inShop("", "pods/status", "patch"), "", ""},
+		{"changing a pod that owns the claim", pod, inShop("", "pods", "patch"), "delete-volume", changedNote},
 
 		{"deleting the type of the owner", database, everywhere(types, "customresourcedefinitions", "delete", "clusters."+cnpg), "delete-volume", ""},
 		{"deleting every type", database, everywhere(types, "customresourcedefinitions", "delete"), "delete-volume", ""},

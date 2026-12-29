@@ -493,7 +493,9 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 	d := v.data
 	d.kinds = maps.Clone(v.data.kinds) // the change can say what more kinds are, and v keeps its own
 	for gk, kind := range change.kinds {
-		d.setOwnerKind(gk, kind)
+		if _, isThere := d.kinds[gk]; !isThere { // a cluster takes no second type for a kind, so a change cannot make a kind unknown
+			d.setOwnerKind(gk, kind)
+		}
 	}
 	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), slices.Concat(change.claims, change.made)
 	var warnings []string

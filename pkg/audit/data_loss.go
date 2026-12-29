@@ -121,7 +121,8 @@ var (
 	claimProbes = []probe{{resource: "persistentvolumeclaims", verbs: deleteVerbs}}
 	// The garbage collector deletes an object whose owner is gone, and whoever can change an object can name an owner that does
 	// not exist. So a claim also goes when it is changed, when its owner is deleted, and when that one is changed.
-	claimEdits      = []probe{{resource: "persistentvolumeclaims", verbs: changeVerbs}}
+	// A status takes all of the metadata of a claim, and so its owner references.
+	claimEdits      = []probe{{resource: "persistentvolumeclaims", verbs: changeVerbs}, {resource: "persistentvolumeclaims/status", verbs: changeVerbs}}
 	forgedNote      = "the claim can be given an owner that does not exist, and the garbage collector then deletes it"
 	ownerNote       = "the garbage collector deletes the claims that this object owns"
 	changedNote     = "the owner of the claim can be given an owner that does not exist, and the garbage collector then deletes both"
@@ -179,7 +180,13 @@ func (r *resolver) addDataSteps(grants []grant, uses *claimUses, certain, others
 	for i := range uses.owners {
 		o := &uses.owners[i]
 		add(deleteVolumeStep, theOwners(o), ownerNote, []probe{{group: o.Group, resource: o.Resource, verbs: deleteVerbs, clusterScoped: o.IsClusterScoped}})
-		add(deleteVolumeStep, theOwners(o), changedNote, []probe{{group: o.Group, resource: o.Resource, verbs: changeVerbs, clusterScoped: o.IsClusterScoped}})
+		changes := []probe{{group: o.Group, resource: o.Resource, verbs: changeVerbs, clusterScoped: o.IsClusterScoped}}
+		if !o.IsCustom && o.Resource != "pods" {
+			// The status of a built-in kind takes owner references as well. That of a custom kind and of a pod keeps them.
+			// ponytail: a few more built-in kinds keep them, none of which owns claims; a list of them, if one ever does
+			changes = append(changes, probe{group: o.Group, resource: o.Resource + "/status", verbs: changeVerbs, clusterScoped: o.IsClusterScoped})
+		}
+		add(deleteVolumeStep, theOwners(o), changedNote, changes)
 	}
 
 	for what, maker := range map[string]probe{theVolumes: volumeMaker, theContentRules: contentMaker} {
