@@ -3,8 +3,12 @@
 package integration
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/alexremn/kubectl-agentguard/pkg/audit"
 )
@@ -66,6 +70,84 @@ func TestPaths_CrossplaneInARealCluster(t *testing.T) {
 	for agent, kind := range steps {
 		if report, hasWarning := ask(agent); len(report.Paths) != 1 || len(report.Paths[0].Steps) != 2 || report.Paths[0].Steps[0].Kind != kind || hasWarning {
 			t.Errorf("%s: paths = %+v, warnings = %q", agent, report.Paths, report.Warnings)
+		}
+	}
+}
+
+// providerConfigTypes are the two kinds of provider-kubernetes for Objects with a namespace.
+const providerConfigTypes = `
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: providerconfigs.kubernetes.m.crossplane.io}
+spec:
+  group: kubernetes.m.crossplane.io
+  scope: Namespaced
+  names: {plural: providerconfigs, singular: providerconfig, kind: ProviderConfig}
+  versions: [{name: v1alpha1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: clusterproviderconfigs.kubernetes.m.crossplane.io}
+spec:
+  group: kubernetes.m.crossplane.io
+  scope: Cluster
+  names: {plural: clusterproviderconfigs, singular: clusterproviderconfig, kind: ClusterProviderConfig}
+  versions: [{name: v1alpha1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+`
+
+const kubeconfigProviderConfig = `
+{apiVersion: kubernetes.m.crossplane.io/v1alpha1, kind: ProviderConfig, metadata: {name: remote, namespace: configs-crossplane}, spec: {credentials: {source: Secret, secretRef: {namespace: configs-crossplane, name: remote, key: kubeconfig}}}}
+`
+
+const ownProviderConfig = `
+{apiVersion: kubernetes.m.crossplane.io/v1alpha1, kind: ClusterProviderConfig, metadata: {name: configs-crossplane-own}, spec: {credentials: {source: InjectedIdentity}}}
+`
+
+// The ProviderConfigs decide only for somebody who may read them, and only where the cluster has their kinds.
+func TestPaths_TheProviderConfigsOfCrossplaneInARealCluster(t *testing.T) {
+	in := func(manifest string) string {
+		return strings.ReplaceAll(manifest, "apps-crossplane", "configs-crossplane")
+	} // a namespace never goes away here
+	createForThisTest(t, in(crossplaneWriters))
+	createForThisTest(t, in(crossplaneDeployments))
+	ask := func(group string) (paths []audit.Path, warnings string) {
+		t.Helper()
+		report := decode[audit.PathReport](t, runAs(t, group, "paths", "configs-crossplane/object-agent", "--to", "secrets", "-o", "json"))
+		return report.Paths, strings.Join(report.Warnings, "\n")
+	}
+	const cannotList = "cannot list providerconfigs.kubernetes.crossplane.io, clusterproviderconfigs.kubernetes.m.crossplane.io"
+	if paths, warnings := ask(volumeListers); len(paths) != 1 || strings.Contains(warnings, "ProviderConfig") {
+		t.Errorf("without the kinds: paths = %+v, warnings %q, want the path as without ProviderConfigs", paths, warnings)
+	}
+	createForThisTest(t, providerConfigTypes)
+	for _, kind := range []string{"ProviderConfigList", "ClusterProviderConfigList"} {
+		served := &unstructured.UnstructuredList{}
+		served.SetAPIVersion("kubernetes.m.crossplane.io/v1alpha1")
+		served.SetKind(kind)
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			err := admin.List(context.Background(), served)
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if paths, warnings := ask(volumeListers); len(paths) != 0 || strings.Contains(warnings, "ProviderConfig") {
+		t.Errorf("without a ProviderConfig: paths = %+v, warnings %q, want neither", paths, warnings)
+	}
+	if paths, warnings := ask(listers); len(paths) != 1 || !strings.Contains(warnings, cannotList) {
+		t.Errorf("without the permission: paths = %+v, warnings %q, want a path and a warning", paths, warnings)
+	}
+	for _, tt := range []struct{ name, config, want string }{
+		{"a kubeconfig", kubeconfigProviderConfig, "the provider reads what an Object refers to with its own permissions; what it describes is made with the login of the ProviderConfig configs-crossplane/remote, which is another one"},
+		{"the login of the provider", ownProviderConfig, "with its own permissions, as the ClusterProviderConfig configs-crossplane-own says"},
+	} {
+		createForThisTest(t, tt.config)
+		paths, warnings := ask(volumeListers)
+		if len(paths) != 1 || paths[0].Steps[0].Kind != "crossplane-object" || !strings.Contains(paths[0].Steps[0].Note, tt.want) || strings.Contains(warnings, "ProviderConfig") {
+			t.Errorf("with %s: paths = %+v, warnings %q, want a path with %q and no warning", tt.name, paths, warnings, tt.want)
 		}
 	}
 }

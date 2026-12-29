@@ -74,11 +74,14 @@ type Snapshot struct {
 	RoleBindings        []rbacv1.RoleBinding
 	ClusterRoleBindings []rbacv1.ClusterRoleBinding
 	Workloads           []Workload
-	AWSAuth             []corev1.ConfigMap   // offline only: kube-system/aws-auth, which lets IAM principals into an EKS cluster
-	ForbidsHostAccess   map[string]bool      // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
-	NamespacesListed    bool                 // live only: the cluster has no namespaces but those in ForbidsHostAccess
-	Volumes             *Volumes             // nil when not read
-	AppProjects         []AppProject         // of Argo CD; live, nil when not read
-	Sources             map[ObjectRef]Source // offline only; the first definition of an object wins
-	Warnings            []string
+	AWSAuth             []corev1.ConfigMap // offline only: kube-system/aws-auth, which lets IAM principals into an EKS cluster
+	ForbidsHostAccess   map[string]bool    // by namespace: its labels make Pod Security refuse pods with HostAccess; nil when not read
+	NamespacesListed    bool               // live only: the cluster has no namespaces but those in ForbidsHostAccess
+	Volumes             *Volumes           // nil when not read
+	AppProjects         []AppProject       // of Argo CD; live, nil when not read
+	// ProviderConfigs are those of the providers of Crossplane for Kubernetes and Helm, by API group. A group is missing when its
+	// ones are not known.
+	ProviderConfigs map[string][]ProviderConfig
+	Sources         map[ObjectRef]Source // offline only; the first definition of an object wins
+	Warnings        []string
 }

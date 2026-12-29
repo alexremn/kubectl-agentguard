@@ -202,7 +202,7 @@ func TestPaths_AStepThroughCrossplaneSaysWhatItTakes(t *testing.T) {
 		{"a changed Object, for a provider that can start pods", []option{grant("kubernetes.crossplane.io", "objects", "patch"), kubernetes, pods(theProvider)},
 			[]string{"what an Object describes", "ProviderConfig", change}, []string{limited}},
 		{"a Composition", []option{grant("apiextensions.crossplane.io", "compositions", "create"), core, pods(theXP)},
-			[]string{"what a Composition describes", "composite resource"}, []string{change, limited}},
+			[]string{"what a Composition describes", "composite resource"}, []string{change, limited, "ProviderConfig"}},
 		{"an Operation", []option{grant("ops.crossplane.io", "operations", "create"), operating, clusterGrant(theXP, readsSecrets)},
 			[]string{"what an Operation describes", "function", limited}, []string{change, "composite resource"}},
 		{"a Provider, for the Secrets", []option{grant(pkg, "providers", "create"), core, rbacPart}, []string{"RBAC manager", "every Provider"}, []string{change, limited, "composite resource"}},

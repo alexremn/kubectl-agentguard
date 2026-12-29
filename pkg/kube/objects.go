@@ -91,6 +91,9 @@ func (l *loader) loadObject(raw []byte, inherited metav1.TypeMeta, depth int, so
 		l.addAppProject(raw)
 		return nil
 	}
+	if group, ok := providerConfigOf(gk); ok {
+		return l.addProviderConfig(gk, group, raw)
+	}
 	if l.addVolumeManifest(gk, raw, source) {
 		return nil
 	}
@@ -247,6 +250,9 @@ func (s *Snapshot) sort() {
 	slices.SortStableFunc(s.AppProjects, func(a, b AppProject) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
+	for _, configs := range s.ProviderConfigs {
+		sortProviderConfigs(configs)
+	}
 	slices.SortStableFunc(s.Workloads, func(a, b Workload) int {
 		return cmp.Or(
 			cmp.Compare(a.Ref.Namespace, b.Ref.Namespace),

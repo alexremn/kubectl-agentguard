@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- `paths` and `who-can` read the ProviderConfigs of Crossplane's providers for Kubernetes and Helm. Where an Object or a Release has no ProviderConfig to name and the subject cannot make one, the step `crossplane-object` is no longer there, because the provider does nothing with such an object. Otherwise the note of the step now says what the ProviderConfig means: the provider's own login (`InjectedIdentity`), with the name of the ProviderConfig, or another login, with which the provider still reads what the object refers to with its own permissions. Where the ProviderConfigs are not known, the step stays as it was.
+- Against a cluster in which one of these providers runs, `paths` and `who-can` now also list `providerconfigs` and `clusterproviderconfigs` of its API groups. Without that permission there is a warning, which counts with `--strict`, and the step stays as it was. The README has the rule.
+
 ## 0.22.0 - 2026-12-29
 
 ### Added

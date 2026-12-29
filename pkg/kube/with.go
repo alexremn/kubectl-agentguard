@@ -28,7 +28,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	}
 	l.finish()
 	change := l.snap
-	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && change.AppProjects == nil && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero) == 0) {
+	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && change.AppProjects == nil && len(change.ProviderConfigs) == 0 && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero) == 0) {
 		return nil, nil, nothingFound(paths)
 	}
 	volumesAfter, err := s.Volumes.with(&l.data, false)
@@ -40,6 +40,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		return nil, nil, err
 	}
 	projectsAfter, projectsOfBoth := s.appProjectsWith(change.AppProjects)
+	configsAfter, configsOfBoth := s.providerConfigsWith(change.ProviderConfigs)
 	after = &Snapshot{
 		ServiceAccounts:     replace(s.ServiceAccounts, change.ServiceAccounts),
 		Roles:               replace(s.Roles, change.Roles),
@@ -51,6 +52,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		ForbidsHostAccess:   merge(s.ForbidsHostAccess, change.ForbidsHostAccess),
 		Volumes:             volumesAfter,
 		AppProjects:         projectsAfter,
+		ProviderConfigs:     configsAfter,
 		NamespacesListed:    s.NamespacesListed,
 	}
 	if len(change.AWSAuth) > 0 && !s.Offline {
@@ -70,6 +72,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 		ForbidsHostAccess:   maps.Clone(after.ForbidsHostAccess),
 		Volumes:             volumesOfBoth,
 		AppProjects:         projectsOfBoth,
+		ProviderConfigs:     configsOfBoth,
 		NamespacesListed:    s.NamespacesListed,
 	}
 	for namespace, forbids := range s.ForbidsHostAccess {

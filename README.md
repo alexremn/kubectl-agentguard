@@ -360,7 +360,12 @@ A SecretStore of [External Secrets](https://external-secrets.io) names a server 
 | `crossplane-compose` | Compositions and new revisions of them, and Operations, CronOperations and WatchOperations if Crossplane runs with `--enable-operations` | the ServiceAccount of Crossplane |
 | `crossplane-package` | Configurations, Providers, Functions, their revisions, the Lock, ImageConfigs, DeploymentRuntimeConfigs and ControllerConfigs | the ServiceAccounts that packages run as, that of Crossplane, and every Secret if the RBAC manager runs |
 
-- The note of each step says what else it takes, such as a ProviderConfig with the identity of the provider, a composite resource that uses the Composition, or a package that uses the runtime config. The tool does not read these objects. So a step can show too much, for example where the ProviderConfig names another cluster.
+- The note of each step says what else it takes, such as a composite resource that uses the Composition, or a package that uses the runtime config. The tool does not read these objects, so a step can show too much.
+- An Object or a Release needs a ProviderConfig that it can name: without one the provider does nothing with it, so `crossplane-object` is not there. An object without a namespace can name any ProviderConfig of its API group. One in a namespace can name a ProviderConfig of that namespace and any ClusterProviderConfig. If the subject may make a ProviderConfig that fits, the step is there too.
+- The note says what the ProviderConfig means. With `credentials.source: InjectedIdentity` and no `identity`, the provider makes what the object describes as its own ServiceAccount in this cluster, and the note names that ProviderConfig. Any other source is a kubeconfig, in a Secret, a variable or a file that the tool does not read, so where the object itself lands is not known.
+- The step stays with a kubeconfig too. The provider reads what the object refers to (`references` of an Object, `valuesFrom` and `patchesFrom` of a Release) with its own ServiceAccount, whatever the ProviderConfig says. So here the step shows more than the object can do: it reads with the permissions of the provider, and does not make things with them. Whoever may change that ProviderConfig, or the Secret with its kubeconfig, can make it the provider's own login.
+- A new ProviderConfig counts only if the same subject may write the object. If one identity may write Objects and another one that it can act as may make ProviderConfigs, neither gets the step from that.
+- Where the ProviderConfigs are not known, the step stays, and its note says `if the ProviderConfig says so`. That is so against a cluster in which they cannot be listed or the provider is too old to have that kind, and in files that have no ProviderConfig of that provider at all. Files with one are taken to have all of that provider.
 - An Object or a Release in a namespace is not limited to that namespace. Whoever may write a Provider or a Function, or change a revision of one, and may also write a runtime config chooses the ServiceAccount of the package, among those of the namespace in which packages run. A runtime config alone counts only where there is one to change. A changed revision leads to the packages of its kind that run, of the revisions that the rule names if it names any, and to the ServiceAccounts that a runtime config names.
 - Crossplane is known by its arguments `core start`, the RBAC manager by `rbac start`, and the two providers by the name of their image, or by the label `pkg.crossplane.io/provider` on a pod whose container is named `package-runtime`, as Crossplane writes it. A flag with a value of its own before `core` hides Crossplane. The namespace in which packages run is read from `--namespace` or `POD_NAMESPACE`. With `--package-runtime=External`, Crossplane runs no packages.
 - If somebody may write these objects, by a rule that names them or their API group, and the input has no running Crossplane, or no such provider for Objects and Releases, there is a warning. Where Crossplane runs with Operations switched off, or does not run packages itself, these give neither a step nor a warning.
@@ -468,6 +473,7 @@ The exit code is 2 if the change adds a path, for a subject or for pods, also wh
 - `--iam-dir` counts for both sides, so a change of IAM policies or access entries does not show. A change of `aws-auth` does, if its manifest is in `--with`. Against a cluster, everybody in it counts as new, because the one of the cluster is not read.
 - A way over a change of `aws-auth` (`edit-aws-auth`) that was there does not hide a new one that needs no `aws-auth`: the cluster may no longer read it.
 - Manifests without a namespace get that of `-n`, and against a cluster else that of the kubeconfig, as with `kubectl apply`. A project (AppProject) of Argo CD without one counts for every Argo CD instead.
+- A ProviderConfig of Crossplane in the change counts only where those of its provider are known before it: listed from the cluster, or in the files of `-f`. Else the step through an Object is there already, on both sides. Where they are known, it adds a path only if it is the first one that the object can name. A second one changes the note at most.
 
 Flags: `-f`, `--iam-dir`, `--eks-cluster`, `--to`, `--with`, `--velero-namespace`, `-o table|json|yaml`.
 
@@ -586,6 +592,14 @@ Where Argo CD runs, `paths` and `who-can` also list its projects. Without this r
 ```yaml
 - apiGroups: [argoproj.io]
   resources: [appprojects]
+  verbs: [list]
+```
+
+Where provider-kubernetes or provider-helm of Crossplane runs, they also list its ProviderConfigs. Without this rule there is a warning, and the step through an Object or a Release stays as if a ProviderConfig allowed it:
+
+```yaml
+- apiGroups: [kubernetes.crossplane.io, kubernetes.m.crossplane.io, helm.crossplane.io, helm.m.crossplane.io]
+  resources: [providerconfigs, clusterproviderconfigs]
   verbs: [list]
 ```
 

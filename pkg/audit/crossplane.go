@@ -89,6 +89,8 @@ type crossplane struct {
 	// The ServiceAccounts of the packages that run, by the keys of their sets. One key for all of a namespace keeps the graph
 	// linear where many subjects can write packages and many packages run.
 	sets map[Subject][]string
+
+	configs map[string]providerConfigs // of the providers, by API group; a group is missing when its ones are not known
 }
 
 func packagesIn(namespace string) string { return "crossplane packages in " + namespace }
@@ -112,7 +114,7 @@ func revisionKeys(kind, namespace string, names []string) []string {
 }
 
 func (r *resolver) crossplane() *crossplane {
-	x := &crossplane{sets: map[Subject][]string{}}
+	x := &crossplane{sets: map[Subject][]string{}, configs: indexProviderConfigs(r.providerConfigs)}
 	for _, s := range r.byScope[clusterScope] {
 		first := len(x.parts)
 		for _, w := range r.running[s] {
@@ -169,12 +171,27 @@ type crossplaneWay struct {
 	kind, note string
 	keys       []string
 	named      func(names []string) []string // if set, the keys for a rule that names these objects, or none
+	tail       string                        // what the note ends in, after what the ProviderConfigs say, which is the note of an Object
 }
 
 // addSteps adds where grants lead through the objects of Crossplane. It returns the types of those that they can write where no
 // known part takes them.
 func (x *crossplane) addSteps(grants []grant, access *Access, addStep func(proto step, keys ...string)) (unknown []string) {
-	add := func(t *storeType, isTaken bool, ways func(isChange bool) []crossplaneWay, isChange bool) {
+	makers := configMakers{grants: grants}
+	// Only the first step to a ServiceAccount is kept. So of the grants for the objects of a provider, only those with the most
+	// login give a step: the note of another one would say less than the subject reaches.
+	most := map[string]login{}
+	for i := range providedTypes {
+		t := &providedTypes[i]
+		hits := slices.Concat(t.made(grants), t.changed(grants))
+		for j := range hits {
+			l, _ := x.loginFor(&t.storeType, &makers, grants[hits[j].grant].scope())
+			if old, isSeen := most[t.provider]; !isSeen || l < old {
+				most[t.provider] = l
+			}
+		}
+	}
+	add := func(t *storeType, isTaken bool, ways func(isChange bool) []crossplaneWay, isChange bool, provider string) {
 		hits, change := t.made(grants), ""
 		if isChange {
 			hits, change = t.changed(grants), changeNote
@@ -185,12 +202,19 @@ func (x *crossplane) addSteps(grants []grant, access *Access, addStep func(proto
 		found := ways(isChange)
 		for i := range hits {
 			h := &hits[i]
+			said := ""
+			if provider != "" && isTaken {
+				var l login
+				if l, said = x.loginFor(t, &makers, grants[h.grant].scope()); l == loginNone || l != most[provider] {
+					continue
+				}
+			}
 			for _, way := range found {
 				keys := way.keys
 				if way.named != nil {
 					keys = way.named(grants[h.grant].rule.ResourceNames)
 				}
-				addStep(step{kind: way.kind, hit: *h, note: joinNotes(way.note, change)}, keys...)
+				addStep(step{kind: way.kind, hit: *h, note: joinNotes(way.note+said, way.tail, change)}, keys...)
 			}
 			isMeant := slices.Contains(h.resources, t.resource) || slices.Contains(h.apiGroups, t.group)
 			if !isTaken && isMeant && grants[h.grant].via == "" { // a group has its own warning
@@ -208,22 +232,21 @@ func (x *crossplane) addSteps(grants []grant, access *Access, addStep func(proto
 		for i := range providedTypes {
 			t := &providedTypes[i]
 			isTaken := slices.ContainsFunc(x.parts, func(p crossplanePart) bool { return p.Is == t.provider })
-			add(&t.storeType, isTaken, func(bool) []crossplaneWay { return x.throughProvider(t.provider, t.kind) }, isChange)
+			add(&t.storeType, isTaken, func(bool) []crossplaneWay { return x.throughProvider(t.provider) }, isChange, t.provider)
 		}
 		for i := range coreTypes {
 			t := &coreTypes[i]
-			add(t, hasCore, func(isChange bool) []crossplaneWay { return x.throughCore(t, isChange, configures, access) }, isChange)
+			add(t, hasCore, func(isChange bool) []crossplaneWay { return x.throughCore(t, isChange, configures, access) }, isChange, "")
 		}
 	}
 	return unknown
 }
 
-func (x *crossplane) throughProvider(provider, kind string) []crossplaneWay {
+func (x *crossplane) throughProvider(provider string) []crossplaneWay {
 	var ways []crossplaneWay
 	for i := range x.parts {
 		if p := &x.parts[i]; p.Is == provider {
-			note := "the provider makes what " + withArticle(kind) + " describes, with its own permissions if the ProviderConfig says so"
-			ways = append(ways, crossplaneWay{kind: objectStep, note: p.note(note), keys: []string{p.account.String()}})
+			ways = append(ways, crossplaneWay{kind: objectStep, tail: p.note(""), keys: []string{p.account.String()}})
 		}
 	}
 	return ways

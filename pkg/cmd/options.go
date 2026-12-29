@@ -60,6 +60,7 @@ func (o *inputOptions) load(ctx context.Context, stdin io.Reader, defaultNamespa
 		if live.AppProjects, err = dynamic.NewForConfig(config); err != nil {
 			return nil, err
 		}
+		live.ProviderConfigs = live.AppProjects
 		if o.readsVolumes {
 			live.Volumes = live.AppProjects
 		}
