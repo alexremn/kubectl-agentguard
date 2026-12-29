@@ -80,6 +80,7 @@ func TestPaths_LeadThroughCrossplane(t *testing.T) {
 	)
 	helm := account("xp", "provider-helm-1")
 	named := all(core, named, clusterGrant(theNamed, readsSecrets))
+	theFunction := account("xp", "function-a-1")
 	elsewhere := runsPart(account("web", "deployer"), packageLabels("function", "function-a-1"))
 	for _, tt := range []struct {
 		name  string
@@ -126,6 +127,10 @@ func TestPaths_LeadThroughCrossplane(t *testing.T) {
 		{"a changed revision of a Provider", can(pkg, "providerrevisions", "patch"), providers, viaOwn},
 		{"a changed revision of a Function, where only a Provider runs", can(pkg, "functionrevisions", "update"), providers, ""},
 		{"a changed revision of a Function", can(pkg, "functionrevisions", "update"), named, viaNamed},
+		{"a changed revision of a Function, as the account with its name", can(pkg, "functionrevisions", "patch"), all(core, runsPart(theFunction, packageLabels("function", theFunction.Name)), clusterGrant(theFunction, readsSecrets)), "crossplane-package ServiceAccount/xp/function-a-1 > read-secrets secrets"},
+		{"a changed revision of a Provider, where only a Function runs", can(pkg, "providerrevisions", "patch"), all(core, runsPart(theFunction, packageLabels("function", theFunction.Name)), clusterGrant(theFunction, readsSecrets)), ""},
+		{"a changed revision with its name, for a package that runs elsewhere", can(pkg, "functionrevisions", "patch", "function-a-1"), all(core, elsewhere, clusterGrant(account("web", "deployer"), readsSecrets)), ""},
+		{"an image config, for a package that runs elsewhere", can(pkg, "imageconfigs", "create"), all(core, elsewhere, clusterGrant(account("web", "deployer"), readsSecrets)), ""},
 		{"a changed revision with its name", can(pkg, "providerrevisions", "patch", theProvider.Name), providers, viaOwn},
 		{"a changed revision with the name of another", can(pkg, "providerrevisions", "patch", "provider-helm-1"), providers, ""},
 		{"a changed revision, for the account that a runtime config names", can(pkg, "providerrevisions", "patch", "other"), named, viaNamed},
