@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths --to data-loss`, `--to pvc:...` and `who-can` follow the owner references of a claim. The garbage collector deletes a claim whose owner is gone, so the step `delete-volume` is now also there for `patch` or `update` on the claim, which can name an owner that does not exist, for `delete`, `patch` or `update` on an object that the claim names as its owner, and for `delete` on the CustomResourceDefinition of that owner. Against a cluster the tool asks the API server which resource the kind of an owner is; in files it reads that from a CustomResourceDefinition. A kind that it cannot place gives a warning, which counts with `--strict`, and so does a claim with more than one owner, which goes only when all of them are gone.
+
 ## 0.24.0 - 2026-12-29
 
 ### Added

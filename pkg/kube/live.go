@@ -36,7 +36,8 @@ type listing struct {
 	list     pager.ListPageFunc
 }
 
-// LoadLive lists the RBAC objects, ServiceAccounts and workloads of a cluster. It issues no other verb than list.
+// LoadLive lists the RBAC objects, ServiceAccounts and workloads of a cluster. It issues no other verb than list, besides asking
+// which resources the cluster serves, for the owners of claims.
 func LoadLive(ctx context.Context, client kubernetes.Interface, opts LiveOptions) (*Snapshot, error) {
 	c := &collector{snap: &Snapshot{}}
 	for _, l := range accessListings(client, opts.Namespace) {

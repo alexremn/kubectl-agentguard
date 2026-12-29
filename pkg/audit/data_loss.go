@@ -73,6 +73,7 @@ func (r *resolver) volumeWarnings() []string {
 // What the steps to a loss are about. The key of such a step has the place of the object, and its name if the grant has one.
 const (
 	theClaims       = "claims"
+	theForgedClaims = "claims with another owner"
 	theNamespaces   = "namespaces"
 	theSets         = "StatefulSets"
 	theReplicas     = "replicas"
@@ -117,7 +118,13 @@ const snapshotGroup = "snapshot.storage.k8s.io"
 var (
 	changeVerbs = []string{"patch", "update"}
 
-	claimProbes     = []probe{{resource: "persistentvolumeclaims", verbs: deleteVerbs}}
+	claimProbes = []probe{{resource: "persistentvolumeclaims", verbs: deleteVerbs}}
+	// The garbage collector deletes an object whose owner is gone, and whoever can change an object can name an owner that does
+	// not exist. So a claim also goes when it is changed, when its owner is deleted, and when that one is changed.
+	claimEdits      = []probe{{resource: "persistentvolumeclaims", verbs: changeVerbs}}
+	forgedNote      = "the claim can be given an owner that does not exist, and the garbage collector then deletes it"
+	ownerNote       = "the garbage collector deletes the claims that this object owns"
+	changedNote     = "the owner of the claim can be given an owner that does not exist, and the garbage collector then deletes both"
 	namespaceProbes = []probe{{resource: "namespaces", verbs: []string{"delete"}}} // a RoleBinding grants it for the namespace of the binding
 	// The controllers do the rest once the policy says Delete and the volume, or the snapshot, is no longer in use.
 	volumeProbes = []probe{{resource: "persistentvolumes", verbs: changeVerbs, clusterScoped: true}}
@@ -168,6 +175,12 @@ func (r *resolver) addDataSteps(grants []grant, uses *claimUses, certain, others
 	add(deleteVolumeStep, theContents, "", contentDrops)
 	add(changeVolumeStep, theContentRules, "", contentEdits)
 	add(deleteVolumeStep, theTypes, "", typeProbes)
+	add(deleteVolumeStep, theForgedClaims, forgedNote, claimEdits)
+	for i := range uses.owners {
+		o := &uses.owners[i]
+		add(deleteVolumeStep, theOwners(o), ownerNote, []probe{{group: o.Group, resource: o.Resource, verbs: deleteVerbs, clusterScoped: o.IsClusterScoped}})
+		add(deleteVolumeStep, theOwners(o), changedNote, []probe{{group: o.Group, resource: o.Resource, verbs: changeVerbs, clusterScoped: o.IsClusterScoped}})
+	}
 
 	for what, maker := range map[string]probe{theVolumes: volumeMaker, theContentRules: contentMaker} {
 		hits := append(scan(grants, []probe{maker}), applyHits(grants, maker)...)
@@ -230,7 +243,11 @@ type claimUses struct {
 	claims  map[[2]string]*kube.Claim
 	running []*kube.Workload
 	named   map[string][]*kube.Workload // those of all namespaces, by ownerName
+	owners  []kube.Owner                // one of each resource that owns a claim, without a name
 }
+
+// theOwners is what a step is about that deletes the objects of the resource of o, or that changes them.
+func theOwners(o *kube.Owner) string { return "owners: " + o.Resource + "." + o.Group }
 
 func (r *resolver) claimUses() *claimUses {
 	u := &claimUses{of: map[[2]string][]claimUse{}, users: map[string]bool{}, claims: map[[2]string]*kube.Claim{}, named: map[string][]*kube.Workload{}}
@@ -269,6 +286,11 @@ func (r *resolver) claimUses() *claimUses {
 	for _, claims := range [][]kube.Claim{r.volumes.Claims, r.volumes.Others} {
 		for i := range claims {
 			u.claims[[2]string{claims[i].Namespace, claims[i].Name}] = &claims[i]
+			for _, o := range claims[i].Owners {
+				if o.Name = ""; !slices.Contains(u.owners, o) {
+					u.owners = append(u.owners, o)
+				}
+			}
 		}
 	}
 	if len(sets) == 0 {
@@ -429,6 +451,14 @@ func claimKeys(c *kube.Claim, uses []claimUse) []string {
 			}
 			if set.DeletesClaimsWhenScaled {
 				keys = append(keys, dataKeys(theReplicas, c.Namespace, set.Ref.Name)...)
+			}
+		}
+		keys = append(keys, dataKeys(theForgedClaims, c.Namespace, c.Name)...)
+		for i := range c.Owners { // a grant for an owner without a namespace is for all namespaces, which these keys have too
+			o := &c.Owners[i]
+			keys = append(keys, dataKeys(theOwners(o), c.Namespace, o.Name)...)
+			if o.IsCustom {
+				keys = append(keys, dataKeys(theTypes, clusterScope, o.Resource+"."+o.Group)...)
 			}
 		}
 	}

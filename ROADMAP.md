@@ -43,7 +43,9 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] The path that proves it, also when it goes through `exec` or through another ServiceAccount.
 - [x] The reverse: who can destroy the data of a claim.
 - [x] Velero backups, for the volumes that a backup has a copy of.
-- [ ] Velero backups that only have snapshots of volumes, forged owner references, and volumes whose claim is gone.
+- [x] Owner references: whoever can change a claim or its owner, or delete that owner, loses the claim to the garbage collector.
+- [ ] Volumes whose claim is gone.
+- [ ] Velero backups that only have snapshots of volumes.
 - [x] What the hooks of a Velero Backup or Restore reach besides the backups: commands in the pods of other namespaces.
 - [ ] A rule for `audit` that reports who can write Velero Backups, Restores and Schedules, or download backups with a DownloadRequest.
 - [ ] A summary of every ServiceAccount that can destroy data, worst first.

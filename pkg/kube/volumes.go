@@ -43,6 +43,7 @@ type Claim struct {
 	Backups         []Backup
 	Copies          []Copy      // the newest first
 	SameDisk        [][2]string // the namespaces and names of the other claims on the same disk
+	Owners          []Owner     // the owner of a claim that has one, if its resource is known
 
 	disks []stored // of its volumes, if they are CSI volumes
 }
@@ -90,7 +91,8 @@ type volumeCollector struct {
 	classes     []storagev1.StorageClass
 	contents    []snapshotContent
 	velero      []veleroObject
-	moreSecrets map[[2]string][]string // those that a change gives to a BackupStorageLocation, besides its own
+	kinds       map[schema.GroupKind]ownerKind // of the owners of claims: from the CustomResourceDefinitions in files, or from the cluster
+	moreSecrets map[[2]string][]string         // those that a change gives to a BackupStorageLocation, besides its own
 	// veleroNamespace is the namespace whose backups count, and now the time that says which of them have expired.
 	veleroNamespace string
 	now             time.Time
@@ -150,6 +152,8 @@ func (l *loader) addVolumeManifest(gk schema.GroupKind, raw []byte, source Sourc
 		if err = utiljson.Unmarshal(raw, &class); err == nil {
 			l.data.classes = append(l.data.classes, class)
 		}
+	case schema.GroupKind{Group: crdGroup, Kind: "CustomResourceDefinition"}:
+		err = l.data.addOwnerKind(raw)
 	case schema.GroupKind{Group: snapshotContents.Group, Kind: "VolumeSnapshotContent"}:
 		var content snapshotContent
 		if err = utiljson.Unmarshal(raw, &content); err == nil {
@@ -216,6 +220,7 @@ func (c *collector) listVolumes(ctx context.Context, core kubernetes.Interface, 
 			return fmt.Errorf("cannot list %s (the question about data loss needs \"list\" on it): %w", l.resource, err)
 		}
 	}
+	c.data.askOwnerKinds(core.Discovery())
 	err := c.list(ctx, listing{snapshotContents.Resource, page(client.Resource(snapshotContents).List)})
 	switch {
 	case apierrors.IsNotFound(err): // the cluster has no snapshots
@@ -253,7 +258,9 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 	}
 	backups := d.backups(isOffline)
 	copies, warnings := d.copies(isOffline, d.now)
+	owners := map[[2]string][]metav1.OwnerReference{} // of a claim, whichever of its definitions names them
 	add := func(to *[]Claim, c *corev1.PersistentVolumeClaim) {
+		owners[[2]string{c.Namespace, c.Name}] = addOwners(owners[[2]string{c.Namespace, c.Name}], c)
 		claim, volumes := Claim{Namespace: c.Namespace, Name: c.Name, Copies: copies[string(c.UID)]}, byName[c.Spec.VolumeName]
 		if c.Spec.VolumeName != "" {
 			claim.Volumes = []string{c.Spec.VolumeName}
@@ -297,7 +304,8 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 	for i := range d.others {
 		c := &d.others[i]
 		switch key := [2]string{c.Namespace, c.Name}; {
-		case d.isBound[key]:
+		case d.isBound[key]: // it keeps its volume, and has the owners that the change gives it besides
+			owners[key] = addOwners(owners[key], c)
 		case isDefined[key]:
 			add(&out.Claims, c)
 		default:
@@ -305,8 +313,21 @@ func (d *volumeCollector) resolve(isOffline bool) *Volumes {
 		}
 	}
 	out.Claims, out.Others = mergeClaims(out.Claims), mergeClaims(out.Others)
+	// The garbage collector deletes a claim only when all its owners are gone, so of several owners none alone decides.
+	unknown, several := map[schema.GroupKind]bool{}, 0
+	for _, claims := range [][]Claim{out.Claims, out.Others} {
+		for i := range claims {
+			switch refs := owners[[2]string{claims[i].Namespace, claims[i].Name}]; len(refs) {
+			case 0:
+			case 1:
+				claims[i].Owners = d.ownerOf(&refs[0], unknown)
+			default:
+				several++
+			}
+		}
+	}
 	out.findSharedDisks()
-	out.Warnings = append(out.Warnings, warnings...)
+	out.Warnings = append(append(out.Warnings, warnings...), ownerWarnings(unknown, several)...)
 	return out
 }
 
@@ -470,6 +491,10 @@ func (v *Volumes) with(change *volumeCollector, isBoth bool) (*Volumes, error) {
 		return nil, nil
 	}
 	d := v.data
+	d.kinds = maps.Clone(v.data.kinds) // the change can say what more kinds are, and v keeps its own
+	for gk, kind := range change.kinds {
+		d.setOwnerKind(gk, kind)
+	}
 	d.warnings, d.others = slices.Concat(v.data.warnings, change.warnings, v.aliasWarnings(change)), slices.Concat(change.claims, change.made)
 	var warnings []string
 	d.velero, d.moreSecrets, warnings = v.data.withVelero(change.velero)

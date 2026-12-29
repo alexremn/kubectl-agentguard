@@ -28,7 +28,7 @@ func (s *Snapshot) With(paths []string, stdin io.Reader, defaultNamespace string
 	}
 	l.finish()
 	change := l.snap
-	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && change.AppProjects == nil && len(change.ProviderConfigs) == 0 && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero) == 0) {
+	if l.recognised == 0 && change.ForbidsHostAccess == nil && change.AWSAuth == nil && change.AppProjects == nil && len(change.ProviderConfigs) == 0 && (s.Volumes == nil || len(l.data.volumes)+len(l.data.contents)+len(l.data.velero)+len(l.data.kinds) == 0) {
 		return nil, nil, nothingFound(paths)
 	}
 	volumesAfter, err := s.Volumes.with(&l.data, false)
