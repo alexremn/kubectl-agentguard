@@ -38,13 +38,65 @@ func TestProviderConfig_IsOwn(t *testing.T) {
 		`{"credentials": {"source": 5}}`:                                                                                            true,
 		`{}`:                                                                                                                        true,
 	} {
-		c := newProviderConfig(ProviderConfigKind, []byte(`{"metadata": {"name": "default", "namespace": "shop"}, "spec": `+spec+`}`))
+		c := newProviderConfig(&providerConfigGroup{}, ProviderConfigKind, []byte(`{"metadata": {"name": "default", "namespace": "shop"}, "spec": `+spec+`}`))
 		if c.IsOwn != want || c.Name != "default" || c.Namespace != "shop" || c.Kind != ProviderConfigKind {
 			t.Errorf("%s: %+v, want default in shop with IsOwn %t", spec, c, want)
 		}
 	}
-	if c := newProviderConfig(ProviderConfigKind, []byte(`{"spec": `)); !c.IsOwn {
+	if c := newProviderConfig(&providerConfigGroup{}, ProviderConfigKind, []byte(`{"spec": `)); !c.IsOwn {
 		t.Errorf("one that cannot be read: %+v, want IsOwn", c)
+	}
+}
+
+// Whoever writes the Secret with the kubeconfig chooses the login, so its namespace is kept. The provider for Helm reads the Secret
+// of a ProviderConfig with a namespace in that namespace, whatever the ProviderConfig names.
+func TestLoadFiles_KeepsTheNamespaceOfAKubeconfigSecret(t *testing.T) {
+	const inVault = `spec: {credentials: {source: Secret, secretRef: {namespace: vault, name: kube, key: kubeconfig}}}`
+	for manifest, want := range map[string]string{
+		"{apiVersion: kubernetes.m.crossplane.io/v1alpha1, kind: ProviderConfig, metadata: {name: a, namespace: shop}, " + inVault + "}":                                                                 "vault",
+		"{apiVersion: kubernetes.m.crossplane.io/v1alpha1, kind: ClusterProviderConfig, metadata: {name: a}, " + inVault + "}":                                                                           "vault",
+		"{apiVersion: kubernetes.crossplane.io/v1alpha1, kind: ProviderConfig, metadata: {name: a}, " + inVault + "}":                                                                                    "vault",
+		"{apiVersion: helm.m.crossplane.io/v1beta1, kind: ProviderConfig, metadata: {name: a, namespace: shop}, " + inVault + "}":                                                                        "shop",
+		"{apiVersion: helm.m.crossplane.io/v1beta1, kind: ClusterProviderConfig, metadata: {name: a}, " + inVault + "}":                                                                                  "vault",
+		"{apiVersion: helm.crossplane.io/v1beta1, kind: ProviderConfig, metadata: {name: a}, " + inVault + "}":                                                                                           "vault",
+		"{apiVersion: kubernetes.crossplane.io/v1alpha1, kind: ProviderConfig, metadata: {name: a}, spec: {credentials: {source: Environment, secretRef: {namespace: vault, name: kube, key: k}}}}":      "",
+		"{apiVersion: kubernetes.crossplane.io/v1alpha1, kind: ProviderConfig, metadata: {name: a}, spec: {credentials: {source: InjectedIdentity, secretRef: {namespace: vault, name: kube, key: k}}}}": "",
+		"{apiVersion: helm.m.crossplane.io/v1beta1, kind: ProviderConfig, metadata: {name: a, namespace: shop}, " + ownLogin + "}":                                                                       "",
+	} {
+		snap, err := LoadFiles([]string{"-"}, strings.NewReader(controllerManifest+"\n---\n"+manifest), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, configs := range snap.ProviderConfigs {
+			for _, c := range configs {
+				got = append(got, c.SecretNamespace)
+			}
+		}
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: namespaces of the Secret = %q, want %q", manifest, got, want)
+		}
+	}
+}
+
+func TestLoadLive_KeepsTheNamespaceOfAKubeconfigSecret(t *testing.T) {
+	config := liveConfig("helm.m.crossplane.io/v1beta1", "ProviderConfig", "shop", "a", "Secret")
+	if err := unstructured.SetNestedField(config.Object, "vault", "spec", "credentials", "secretRef", "namespace"); err != nil {
+		t.Fatal(err)
+	}
+	other := liveConfig("kubernetes.m.crossplane.io/v1alpha1", "ProviderConfig", "shop", "a", "Secret")
+	if err := unstructured.SetNestedField(other.Object, "vault", "spec", "credentials", "secretRef", "namespace"); err != nil {
+		t.Fatal(err)
+	}
+	providers := []runtime.Object{runningProvider("provider-helm"), runningProvider("provider-kubernetes")}
+	snap, err := LoadLive(context.Background(), fake.NewClientset(providers...), LiveOptions{ProviderConfigs: configClient(config, other)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for group, want := range map[string]string{"helm.m.crossplane.io": "shop", "kubernetes.m.crossplane.io": "vault"} {
+		if configs := snap.ProviderConfigs[group]; len(configs) != 1 || configs[0].SecretNamespace != want {
+			t.Errorf("%s: %+v, want one with its Secret in %s", group, configs, want)
+		}
 	}
 }
 

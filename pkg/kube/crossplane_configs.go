@@ -32,6 +32,7 @@ type ProviderConfig struct {
 	Kind            string
 	Namespace, Name string // Namespace only where the kind has one
 	IsOwn           bool   // the provider logs in to this cluster as its own ServiceAccount
+	SecretNamespace string // where the Secret with its kubeconfig is, if it has one: whoever writes that chooses the login
 }
 
 // providerConfigGroup is an API group with ProviderConfigs.
@@ -50,10 +51,10 @@ var providerConfigGroups = map[string]providerConfigGroup{
 }
 
 // kubeconfigSources are the sources of credentials that are a kubeconfig, or nothing. InjectedIdentity is the other one.
-var kubeconfigSources = []string{"Secret", "Environment", "Filesystem", "None"}
+var kubeconfigSources = []string{secretSource, "Environment", "Filesystem", "None"}
 
-// newProviderConfig reads one as the API server does: with the case of the names.
-func newProviderConfig(kind string, raw []byte) ProviderConfig {
+// newProviderConfig reads one of a group as the API server does: with the case of the names.
+func newProviderConfig(group *providerConfigGroup, kind string, raw []byte) ProviderConfig {
 	var fields struct {
 		Metadata struct {
 			Name      string `json:"name"`
@@ -61,7 +62,10 @@ func newProviderConfig(kind string, raw []byte) ProviderConfig {
 		} `json:"metadata"`
 		Spec struct {
 			Credentials struct {
-				Source string `json:"source"`
+				Source    string `json:"source"`
+				SecretRef struct {
+					Namespace string `json:"namespace"`
+				} `json:"secretRef"`
 			} `json:"credentials"`
 			Identity struct { // a login of a cloud, in place of the provider's own token
 				Type string `json:"type"`
@@ -69,9 +73,29 @@ func newProviderConfig(kind string, raw []byte) ProviderConfig {
 		} `json:"spec"`
 	}
 	err := kjson.UnmarshalCaseSensitivePreserveInts(raw, &fields)
-	return ProviderConfig{
+	c := ProviderConfig{
 		Kind: kind, Namespace: fields.Metadata.Namespace, Name: fields.Metadata.Name,
 		IsOwn: err != nil || fields.Spec.Identity.Type == "" && !slices.Contains(kubeconfigSources, fields.Spec.Credentials.Source),
+	}
+	if fields.Spec.Credentials.Source == secretSource {
+		c.SecretNamespace = fields.Spec.Credentials.SecretRef.Namespace
+		// The provider for Helm reads the Secret of a ProviderConfig with a namespace next to it, whatever namespace that names.
+		if group.provider == CrossplaneHelm && group.hasNamespace && kind == ProviderConfigKind {
+			c.SecretNamespace = secretNextToIt
+		}
+	}
+	return c
+}
+
+const (
+	secretSource   = "Secret"
+	secretNextToIt = "\x00" // until the namespace of the ProviderConfig is known, which files may leave out
+)
+
+// placeSecret is for after the namespace of c is known.
+func (c *ProviderConfig) placeSecret() {
+	if c.SecretNamespace == secretNextToIt {
+		c.SecretNamespace = c.Namespace
 	}
 }
 
@@ -86,7 +110,7 @@ func providerConfigOf(gk schema.GroupKind) (group *providerConfigGroup, ok bool)
 
 // addProviderConfig is for files. Whoever gives one ProviderConfig of a provider is taken to give all of that provider.
 func (l *loader) addProviderConfig(gk schema.GroupKind, group *providerConfigGroup, raw []byte) error {
-	c := newProviderConfig(gk.Kind, raw)
+	c := newProviderConfig(group, gk.Kind, raw)
 	if c.Name == "" {
 		return fmt.Errorf("%s has no metadata.name", gk.Kind)
 	}
@@ -99,6 +123,7 @@ func (l *loader) addProviderConfig(gk schema.GroupKind, group *providerConfigGro
 			l.unnamespaced++
 		}
 	}
+	c.placeSecret()
 	if l.snap.ProviderConfigs == nil {
 		l.snap.ProviderConfigs = map[string][]ProviderConfig{}
 	}
@@ -150,7 +175,9 @@ func (s *Snapshot) listProviderConfigs(ctx context.Context, client dynamic.Inter
 				if err != nil {
 					return fmt.Errorf("cannot read %s.%s: %w", resource, name, err)
 				}
-				found = append(found, newProviderConfig(kinds[resource], raw))
+				c := newProviderConfig(&group, kinds[resource], raw)
+				c.placeSecret()
+				found = append(found, c)
 				return nil
 			})
 			if err != nil {

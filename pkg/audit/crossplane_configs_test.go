@@ -22,6 +22,14 @@ func providerConfig(group, kind, namespace, name string, isOwn bool) option {
 	}
 }
 
+// secretConfig is one with a kubeconfig in a Secret of that namespace.
+func secretConfig(group, kind, namespace, name, secretNamespace string) option {
+	return func(snap *kube.Snapshot) {
+		providerConfig(group, kind, namespace, name, false)(snap)
+		snap.ProviderConfigs[group][len(snap.ProviderConfigs[group])-1].SecretNamespace = secretNamespace
+	}
+}
+
 // known says that the input has all ProviderConfigs of these groups.
 func known(groups ...string) option {
 	return func(snap *kube.Snapshot) {
@@ -47,6 +55,7 @@ func TestPaths_TheProviderConfigsDecideTheStepThroughAnObject(t *testing.T) {
 		unsure    = "the provider makes what an Object describes, with its own permissions if the ProviderConfig says so; "
 		written   = "with its own permissions if the ProviderConfig says so, which the subject can write too; "
 		own       = "the provider makes what an Object describes, with its own permissions, as the "
+		bySecret  = "the provider makes what an Object describes, with its own permissions if the kubeconfig of the "
 		other     = "the provider reads what an Object refers to with its own permissions; what it describes is made with the login of the "
 		another   = ", which is another one; "
 	)
@@ -101,6 +110,9 @@ func TestPaths_TheProviderConfigsDecideTheStepThroughAnObject(t *testing.T) {
 		{"in two namespaces, with a ProviderConfig in the second only", []option{objectInShop, in("web", modernObjects, "objects", "create"), both, config(pc, "web", "a", false)}, other + "ProviderConfig web/a" + another},
 		{"both kinds of Object, with its own login for the second", []option{can(legacyObjects+","+modernObjects, "objects", "create"), config(pc, "", "default", false), config(cpc, "", "default", true)}, own + "ClusterProviderConfig default says; "},
 		{"a new and a changed Object, with its own login for the changed", []option{object, in("shop", modernObjects, "objects", "patch"), config(pc, "", "default", false), config(pc, "shop", "a", true)}, own + "ProviderConfig shop/a says; "},
+		{"both kinds of Object, with a new ProviderConfig for the second and the first not known", []option{object, in("shop", modernObjects, "objects,providerconfigs", "create"), known(modernObjects)}, written},
+		{"both kinds of Object, with its own login for the first and a new ProviderConfig for the second", []option{object, in("shop", modernObjects, "objects,providerconfigs", "create"), both, config(pc, "", "default", true)}, own + "ProviderConfig default says; "},
+		{"both kinds of Object, with a new ProviderConfig for the first and its own login for the second", []option{can(legacyObjects, "objects,providerconfigs", "create"), objectInShop, both, config(pc, "shop", "a", true)}, own + "ProviderConfig shop/a says; "},
 		{"both kinds of Object, where only the second is known", []option{can(legacyObjects+","+modernObjects, "objects", "create"), config(cpc, "", "default", false)}, unsure},
 		{"in two namespaces, with its own login in the first", []option{objectInShop, in("web", modernObjects, "objects", "create"), config(pc, "shop", "a", true), config(pc, "web", "a", false)}, own + "ProviderConfig shop/a says; "},
 
@@ -115,6 +127,10 @@ func TestPaths_TheProviderConfigsDecideTheStepThroughAnObject(t *testing.T) {
 		{"with a Role for a ProviderConfig without a namespace", []option{object, in("shop", legacyObjects, "providerconfigs", "create"), both}, none},
 		{"with a new ProviderConfig of the old group, for an Object with a namespace", []option{objectInShop, can(legacyObjects, "providerconfigs", "create"), both}, none},
 
+		{"with a kubeconfig that the subject may change", []option{object, can(legacyObjects, "providerconfigs", "patch"), config(pc, "", "default", false)}, written},
+		{"with a kubeconfig in a Secret that the subject may write", []option{object, in("vault", "", "secrets", "update"), secretConfig(legacyObjects, pc, "", "default", "vault")}, bySecret + "ProviderConfig default says so, which is in a Secret that the subject can write; "},
+		{"both kinds of Object, with a kubeconfig in a Secret that the subject may write for the second, and the first not known", []option{object, objectInShop, in("vault", "", "secrets", "update"), known(modernObjects), secretConfig(modernObjects, pc, "shop", "a", "vault")}, bySecret + "ProviderConfig shop/a says so, which is in a Secret that the subject can write; "},
+		{"with a kubeconfig in a Secret, and Secrets elsewhere", []option{object, in("shop", "", "secrets", "update"), secretConfig(legacyObjects, pc, "", "default", "vault")}, other + "ProviderConfig default" + another},
 		{"in a namespace, with a new ProviderConfig there", []option{objectInShop, in("shop", modernObjects, "providerconfigs", "create"), both}, written},
 		{"in a namespace, with a new ProviderConfig in another", []option{objectInShop, in("web", modernObjects, "providerconfigs", "create"), both}, none},
 		{"in a namespace, with a new ProviderConfig in any", []option{objectInShop, can(modernObjects, "providerconfigs", "create"), both}, written},
@@ -153,19 +169,19 @@ func TestPaths_TheProviderConfigsDecideTheStepThroughAnObject(t *testing.T) {
 
 // The probes leave out a rule for everything, so it is counted here, where it holds. Through paths this cannot be seen: all of a
 // namespace has a shorter way to the provider.
-func TestConfigMakers_CountARuleForEverything(t *testing.T) {
+func TestConfigWriters_CountARuleForEverything(t *testing.T) {
 	everything, types := rule("*", "*", "*"), configTypes(modernObjects, false)
 	forAll, inOne := types[0], types[1]
-	inNamespaces := configMakers{grants: []grant{{namespace: "web", rule: everything}, {namespace: "shop", rule: rule(modernObjects, "providerconfigs", "create")}}}
-	if got, want := inNamespaces.of(inOne), map[string]bool{"web": true, "shop": true}; !maps.Equal(got, want) {
+	inNamespaces := configWriters{grants: []grant{{namespace: "web", rule: everything}, {namespace: "shop", rule: rule(modernObjects, "providerconfigs", "create")}}}
+	if got, want := inNamespaces.of(inOne).made, map[string]bool{"web": true, "shop": true}; !maps.Equal(got, want) {
 		t.Errorf("ProviderConfigs: scopes = %v, want %v", got, want)
 	}
-	if got := inNamespaces.of(forAll); len(got) != 0 {
+	if got := inNamespaces.of(forAll).made; len(got) != 0 {
 		t.Errorf("ClusterProviderConfigs: scopes = %v, want none, as a Role gives nothing on a kind without a namespace", got)
 	}
-	everywhere := configMakers{grants: []grant{{rule: everything}}}
+	everywhere := configWriters{grants: []grant{{rule: everything}}}
 	for _, kind := range types {
-		if got, want := everywhere.of(kind), map[string]bool{clusterScope: true}; !maps.Equal(got, want) {
+		if got, want := everywhere.of(kind).made, map[string]bool{clusterScope: true}; !maps.Equal(got, want) {
 			t.Errorf("%s: scopes = %v, want %v", kind.kind, got, want)
 		}
 	}

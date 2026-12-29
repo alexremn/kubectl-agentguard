@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths` and `who-can` follow ObservedObjectCollections of Crossplane's provider for Kubernetes. A collection makes the provider list objects of a chosen kind with the login of a ProviderConfig and keep them in Objects. So whoever may write one gets the step `crossplane-object`, with a note of its own, if a ProviderConfig that the collection can name gives the provider its own login, if the ProviderConfigs are not known, or if the subject can give it that login: by making a ProviderConfig, changing one that is there, or writing Secrets in the namespace of the Secret with its kubeconfig. Without the provider in the input, collections are named in the warning about objects of Crossplane that no running controller takes, which counts with `--strict`.
+
+### Changed
+
+- For Objects and Releases of Crossplane, the note of `crossplane-object` now says that the subject can write the ProviderConfig too if it may change one that the object can name, or write Secrets in the namespace of the Secret with its kubeconfig. Until now only making a new ProviderConfig counted.
+
 ## 0.23.0 - 2026-12-29
 
 ### Changed
