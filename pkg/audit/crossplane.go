@@ -2,6 +2,7 @@ package audit
 
 import (
 	"slices"
+	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 
@@ -30,6 +31,7 @@ const (
 	lockNote     = "Crossplane installs the packages that the Lock names as dependencies"
 	imageNote    = "an ImageConfig can give Crossplane another image for a package that is installed"
 	revisionNote = "Crossplane runs the image that a revision names"
+	repointNote  = "Crossplane runs a revision as the ServiceAccount that its runtime config names, until its package names its own again"
 )
 
 // providedTypes are the types that a provider takes.
@@ -96,6 +98,19 @@ func namedPackagesIn(namespace string) string {
 	return "crossplane packages with a named account in " + namespace
 }
 
+// revisionKeys are the keys of the packages of one kind ("provider" or "function") that run for the revisions with these names,
+// or for any revision.
+func revisionKeys(kind, namespace string, names []string) []string {
+	if len(names) == 0 {
+		return []string{"crossplane " + kind + " revisions in " + namespace}
+	}
+	keys := make([]string, 0, len(names))
+	for _, name := range names {
+		keys = append(keys, "crossplane "+kind+" revision "+name+" in "+namespace)
+	}
+	return keys
+}
+
 func (r *resolver) crossplane() *crossplane {
 	x := &crossplane{sets: map[Subject][]string{}}
 	for _, s := range r.byScope[clusterScope] {
@@ -107,11 +122,18 @@ func (r *resolver) crossplane() *crossplane {
 					x.parts = append(x.parts, crossplanePart{CrossplanePart: p, account: s})
 				}
 			}
-			if w.Labels[kube.CrossplaneProviderLabel] == "" && w.Labels[kube.CrossplaneFunctionLabel] == "" {
-				continue
+			kind := "provider"
+			if w.Labels[kube.CrossplaneProviderLabel] == "" {
+				if w.Labels[kube.CrossplaneFunctionLabel] == "" {
+					continue
+				}
+				kind = "function"
 			}
+			revision := w.Labels[kube.CrossplaneRevisionLabel]
 			x.sets[s] = append(x.sets[s], packagesIn(s.Namespace))
-			if s.Name != w.Labels[kube.CrossplaneRevisionLabel] {
+			x.sets[s] = append(x.sets[s], revisionKeys(kind, s.Namespace, nil)...)
+			x.sets[s] = append(x.sets[s], revisionKeys(kind, s.Namespace, []string{revision})...)
+			if s.Name != revision {
 				x.sets[s] = append(x.sets[s], namedPackagesIn(s.Namespace))
 			}
 		}
@@ -146,7 +168,7 @@ func (p *crossplanePart) note(note string) string {
 type crossplaneWay struct {
 	kind, note string
 	keys       []string
-	accountsIn string // if set, it leads to the ServiceAccounts of this namespace that have the name of the object
+	named      func(names []string) []string // if set, the keys for a rule that names these objects, or none
 }
 
 // addSteps adds where grants lead through the objects of Crossplane. It returns the types of those that they can write where no
@@ -165,8 +187,8 @@ func (x *crossplane) addSteps(grants []grant, access *Access, addStep func(proto
 			h := &hits[i]
 			for _, way := range found {
 				keys := way.keys
-				if way.accountsIn != "" {
-					keys = accountKeys(way.accountsIn, grants[h.grant].rule.ResourceNames)
+				if way.named != nil {
+					keys = way.named(grants[h.grant].rule.ResourceNames)
 				}
 				addStep(step{kind: way.kind, hit: *h, note: joinNotes(way.note, change)}, keys...)
 			}
@@ -273,10 +295,22 @@ func (x *crossplane) throughPackage(core *crossplanePart, resource string, isCha
 		if resource == "providerrevisions" {
 			manager(revisionNote)
 		}
-		if isChange {
-			packages(packagesIn(namespace), revisionNote+", from version 2 also after a change, as the ServiceAccount of the package")
-		} else if namespace != "" {
-			ways = append(ways, crossplaneWay{kind: packageStep, note: revisionNote + ", as the ServiceAccount that has its name", accountsIn: namespace})
+		if !isChange {
+			if namespace != "" {
+				ways = append(ways, crossplaneWay{kind: packageStep, note: revisionNote + ", as the ServiceAccount that has its name", named: func(names []string) []string {
+					return accountKeys(namespace, names)
+				}})
+			}
+			return ways
+		}
+		kind := strings.TrimSuffix(resource, "revisions")
+		ways = append(ways, crossplaneWay{kind: packageStep, note: revisionNote + ", from version 2 also after a change, as the ServiceAccount of the package", named: func(names []string) []string {
+			return revisionKeys(kind, namespace, names)
+		}})
+		// The package writes the runtime config that it names into its revision again, so this holds until then.
+		packages(namedPackagesIn(namespace), repointNote)
+		if configures && namespace != "" {
+			ways = append(ways, way(repointNote+", and the subject can write both", newPodKeys(namespace, access)...))
 		}
 	case "deploymentruntimeconfigs", "controllerconfigs":
 		if isChange && namespace != "" { // a new one does nothing until a package uses it
