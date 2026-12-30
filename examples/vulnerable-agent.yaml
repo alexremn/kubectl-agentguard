@@ -366,3 +366,89 @@ subjects:
 - kind: ServiceAccount
   name: platform-agent
   namespace: agents
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: velero
+---
+# AG014: meant for a backup before a risky change. But a Backup names commands that Velero runs in pods, with its own
+# permissions and not with those of the agent, and the installer of Velero makes it cluster-admin.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ag014-start-backups
+  namespace: velero
+rules:
+- apiGroups: [velero.io]
+  resources: [backups]
+  verbs: [get, list, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ag014-start-backups
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ag014-start-backups
+subjects:
+- kind: ServiceAccount
+  name: platform-agent
+  namespace: agents
+---
+# AG015: meant for the log of a backup. But Velero answers a DownloadRequest for the backup itself in the same way, with
+# a URL in the status of the request, and the backup has the Secrets of the namespaces that it covers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ag015-download-backups
+  namespace: velero
+rules:
+- apiGroups: [velero.io]
+  resources: [downloadrequests]
+  verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ag015-download-backups
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ag015-download-backups
+subjects:
+- kind: ServiceAccount
+  name: platform-agent
+  namespace: agents
+---
+# The Velero that AG014 and AG015 are about. Its installer also binds this account to cluster-admin, which is left out
+# here: the file is about the agents.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: velero
+  namespace: velero
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velero
+  namespace: velero
+spec:
+  selector:
+    matchLabels:
+      deploy: velero
+  template:
+    metadata:
+      labels:
+        deploy: velero
+    spec:
+      serviceAccountName: velero
+      containers:
+      - name: velero
+        image: velero/velero:v1.19.0
+        command: [/velero]
+        args: [server]

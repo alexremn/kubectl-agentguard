@@ -178,7 +178,7 @@ findings:
     Role/agents/ag010-deploy-anything'
   rationale: The subject can create pods, Deployments, Jobs or other workloads, or
     change existing ones, where a ServiceAccount has findings from AG001 to AG007,
-    AG009 or AG011 to AG013 that the subject does not have. A pod can run as any ServiceAccount
+    AG009 or AG011 to AG015 that the subject does not have. A pod can run as any ServiceAccount
     of its namespace, so a prompt-injected or buggy agent can start one as that account
     and use its permissions in Kubernetes and AWS. The finding takes the severity
     of the highest finding it reaches.
@@ -361,7 +361,7 @@ findings:
     ClusterRoleBinding/ag003-cluster-admin to ClusterRole/cluster-admin'
   rationale: The subject can create pods, Deployments, Jobs or other workloads, or
     change existing ones, where a ServiceAccount has findings from AG001 to AG007,
-    AG009 or AG011 to AG013 that the subject does not have. A pod can run as any ServiceAccount
+    AG009 or AG011 to AG015 that the subject does not have. A pod can run as any ServiceAccount
     of its namespace, so a prompt-injected or buggy agent can start one as that account
     and use its permissions in Kubernetes and AWS. The finding takes the severity
     of the highest finding it reaches.
@@ -476,6 +476,50 @@ findings:
     name: platform-agent
     namespace: agents
   title: Approving client certificates for the API server
+- evidence:
+  - apiGroups:
+    - velero.io
+    binding:
+      kind: RoleBinding
+      name: ag014-start-backups
+      namespace: velero
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 387
+    resources:
+    - backups
+    role:
+      kind: Role
+      name: ag014-start-backups
+      namespace: velero
+    scope: velero
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 377
+    summary: create on backups (API group velero.io) in namespace velero, through
+      RoleBinding/velero/ag014-start-backups to Role/velero/ag014-start-backups
+    verbs:
+    - create
+  message: 'can make Velero act for it with a Backup, a Restore or a Schedule: create
+    on backups (API group velero.io) in namespace velero, through RoleBinding/velero/ag014-start-backups
+    to Role/velero/ag014-start-backups'
+  rationale: 'A Backup names commands that Velero runs in pods, a Schedule makes Backups,
+    and a Restore starts pods with the containers that it names. Velero does this
+    with its own permissions, not with those of whoever wrote the object, and its
+    installer makes it cluster-admin, so a prompt-injected or buggy agent can act
+    in the workloads of all namespaces. Velero looks only at the objects in its own
+    namespace: in another one the grant has no effect, and no use.'
+  remediation: Remove create, patch and update on backups, restores and schedules
+    of velero.io from the role. Leave backups to the Schedules that an administrator
+    wrote and restores to a person; an agent that reports on backups needs get, list
+    and watch only.
+  ruleId: AG014
+  severity: CRITICAL
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
+  title: Writing Velero Backups, Restores or Schedules
 - evidence:
   - iam:
       actions:
@@ -707,6 +751,50 @@ findings:
     namespace: agents
   title: Changing or deleting nodes
 - evidence:
+  - apiGroups:
+    - velero.io
+    binding:
+      kind: RoleBinding
+      name: ag015-download-backups
+      namespace: velero
+    bindingSource:
+      file: examples/vulnerable-agent.yaml
+      line: 413
+    resources:
+    - downloadrequests
+    role:
+      kind: Role
+      name: ag015-download-backups
+      namespace: velero
+    scope: velero
+    source:
+      file: examples/vulnerable-agent.yaml
+      line: 403
+    summary: create, get on downloadrequests (API group velero.io) in namespace velero,
+      through RoleBinding/velero/ag015-download-backups to Role/velero/ag015-download-backups
+    verbs:
+    - create
+    - get
+  message: 'can download the backups of Velero: create, get on downloadrequests (API
+    group velero.io) in namespace velero, through RoleBinding/velero/ag015-download-backups
+    to Role/velero/ag015-download-backups'
+  rationale: Velero answers a DownloadRequest with a signed URL for a backup, which
+    it writes into the status of the request. Whoever can create a request and read
+    it, also as the answer to a patch or a delete, gets the backup with the Secrets
+    of the namespaces that it covers, whatever RBAC says about those Secrets, so a
+    prompt-injected or buggy agent can take them out of the cluster. Velero looks
+    only at the requests in its own namespace.
+  remediation: Remove create on downloadrequests of velero.io from the role. Reading
+    them alone still shows the URLs of the requests that others make until they expire,
+    so remove get, list, watch, patch and delete too unless the agent needs them.
+  ruleId: AG015
+  severity: HIGH
+  subject:
+    kind: ServiceAccount
+    name: platform-agent
+    namespace: agents
+  title: Downloading Velero backups
+- evidence:
   - source:
       file: examples/vulnerable-agent.yaml
       line: 77
@@ -720,7 +808,7 @@ findings:
     gives it the permissions behind AG002, AG005; whether a workload uses the token
     cannot be determined statically
   rationale: The ServiceAccount has at least one finding from AG001 to AG006 or AG011
-    to AG013 and its token is mounted into the pods that run as it, so a prompt-injected
+    to AG015 and its token is mounted into the pods that run as it, so a prompt-injected
     or buggy agent in such a pod can use those permissions. Whether the workload uses
     the token cannot be determined statically.
   remediation: 'If the workload does not call the Kubernetes API, set automountServiceAccountToken:
@@ -791,17 +879,23 @@ subjects:
     name: ops-agent
     namespace: agents
 - blastRadius: CRITICAL
-  findings: 3
+  findings: 5
   subject:
     kind: ServiceAccount
     name: platform-agent
     namespace: agents
+- blastRadius: LOW
+  findings: 0
+  subject:
+    kind: ServiceAccount
+    name: velero
+    namespace: velero
 summary:
   findings:
-    critical: 9
-    high: 5
+    critical: 10
+    high: 6
     low: 0
     medium: 1
   skipped: 0
-  subjects: 10
+  subjects: 11
 warnings: []

@@ -1,4 +1,4 @@
-// Package audit resolves RBAC grants, evaluates the AG001-AG013 rules against them, and explains or narrows
+// Package audit resolves RBAC grants, evaluates the AG001-AG015 rules against them, and explains or narrows
 // the permissions of one subject.
 package audit
 
@@ -144,7 +144,7 @@ type Rule struct {
 	Title, Rationale, Remediation string
 }
 
-// Rules returns the detection rules, AG001 to AG013 in order.
+// Rules returns the detection rules, AG001 to AG015 in order.
 func Rules() []Rule {
 	return []Rule{
 		{
@@ -207,7 +207,7 @@ func Rules() []Rule {
 		{
 			ID: "AG008", Severity: SeverityMedium,
 			Title: "Privileged ServiceAccount token is automounted into workloads",
-			Rationale: "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG013 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. " +
+			Rationale: "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG015 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. " +
 				"Whether the workload uses the token cannot be determined statically.",
 			Remediation: "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. " +
 				"If it does, reduce the ServiceAccount's permissions as the other findings describe.",
@@ -224,7 +224,7 @@ func Rules() []Rule {
 			// The highest that a finding can have: GitHub ranks the results of a rule by the severity of the rule.
 			ID: "AG010", Severity: SeverityCritical,
 			Title: "Creating pods or workloads gives the power of a more privileged ServiceAccount",
-			Rationale: "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007, AG009 or AG011 to AG013 that the subject does not have. " +
+			Rationale: "The subject can create pods, Deployments, Jobs or other workloads, or change existing ones, where a ServiceAccount has findings from AG001 to AG007, AG009 or AG011 to AG015 that the subject does not have. " +
 				"A pod can run as any ServiceAccount of its namespace, so a prompt-injected or buggy agent can start one as that account and use its permissions in Kubernetes and AWS. " +
 				"The finding takes the severity of the highest finding it reaches.",
 			Remediation: "Run the agent's workloads in a namespace without privileged ServiceAccounts, or reduce the permissions of the ServiceAccounts that the finding names. " +
@@ -255,6 +255,24 @@ func Rules() []Rule {
 			Remediation: "Remove update, patch, delete and deletecollection on nodes from the role. " +
 				"Leave labels, taints and the removal of nodes to the autoscaler or a pipeline with its own identity.",
 		},
+		{
+			ID: "AG014", Severity: SeverityCritical,
+			Title: "Writing Velero Backups, Restores or Schedules",
+			Rationale: "A Backup names commands that Velero runs in pods, a Schedule makes Backups, and a Restore starts pods with the containers that it names. " +
+				"Velero does this with its own permissions, not with those of whoever wrote the object, and its installer makes it cluster-admin, so a prompt-injected or buggy agent can act in the workloads of all namespaces. " +
+				"Velero looks only at the objects in its own namespace: in another one the grant has no effect, and no use.",
+			Remediation: "Remove create, patch and update on backups, restores and schedules of velero.io from the role. " +
+				"Leave backups to the Schedules that an administrator wrote and restores to a person; an agent that reports on backups needs get, list and watch only.",
+		},
+		{
+			ID: "AG015", Severity: SeverityHigh,
+			Title: "Downloading Velero backups",
+			Rationale: "Velero answers a DownloadRequest with a signed URL for a backup, which it writes into the status of the request. " +
+				"Whoever can create a request and read it, also as the answer to a patch or a delete, gets the backup with the Secrets of the namespaces that it covers, whatever RBAC says about those Secrets, so a prompt-injected or buggy agent can take them out of the cluster. " +
+				"Velero looks only at the requests in its own namespace.",
+			Remediation: "Remove create on downloadrequests of velero.io from the role. " +
+				"Reading them alone still shows the URLs of the requests that others make until they expire, so remove get, list, watch, patch and delete too unless the agent needs them.",
+		},
 	}
 }
 
@@ -265,7 +283,7 @@ func RulesWith(custom []Rule) []Rule {
 	if len(custom) == 0 {
 		return rules
 	}
-	text := strings.NewReplacer(" or AG011 to AG013 ", ", AG011 to AG013 or your own rules ")
+	text := strings.NewReplacer(" or AG011 to AG015 ", ", AG011 to AG015 or your own rules ")
 	for i := range rules {
 		rules[i].Rationale = text.Replace(rules[i].Rationale)
 	}
@@ -286,7 +304,7 @@ func RuleByID(id string) (Rule, bool) {
 type Evidence struct {
 	Summary string `json:"summary"` // one line, human readable, built from the fields below
 
-	// RBAC grant (AG001-AG006, AG010-AG013)
+	// RBAC grant (AG001-AG006, AG010-AG015)
 	Binding       *kube.ObjectRef `json:"binding,omitempty"`
 	Role          *kube.ObjectRef `json:"role,omitempty"`
 	Scope         string          `json:"scope,omitempty"`         // namespace, or "*" for cluster-wide

@@ -17,6 +17,8 @@ var rbacRules = []struct {
 	{"AG011", checkNodeProxy},
 	{"AG012", checkCertificates},
 	{"AG013", checkNodeWrites},
+	{"AG014", checkVeleroOrders},
+	{"AG015", checkDownloads},
 }
 
 // rbacFinding is a finding of one of rbacRules or of a custom rule. grants[i] is the index, in the evaluated slice, of the

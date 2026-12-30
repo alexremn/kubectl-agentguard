@@ -138,6 +138,8 @@ func TestRules_AreTheDocumentedRulesInOrder(t *testing.T) {
 		{"AG011", SeverityCritical, "Access to the kubelet API through nodes/proxy"},
 		{"AG012", SeverityCritical, "Approving client certificates for the API server"},
 		{"AG013", SeverityHigh, "Changing or deleting nodes"},
+		{"AG014", SeverityCritical, "Writing Velero Backups, Restores or Schedules"},
+		{"AG015", SeverityHigh, "Downloading Velero backups"},
 	}
 	got := Rules()
 	if len(got) != len(want) {

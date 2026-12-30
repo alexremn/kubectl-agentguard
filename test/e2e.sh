@@ -57,7 +57,7 @@ for format in table json yaml sarif; do
   # SARIF carries the version of the binary, which the checked-in file has as "dev".
   [[ "$format" == sarif ]] || same "audit -o $format prints the expected output" "examples/expected/$file" "$file"
 done
-for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008 AG009 AG010 AG011 AG012 AG013; do
+for rule in AG001 AG002 AG003 AG004 AG005 AG006 AG007 AG008 AG009 AG010 AG011 AG012 AG013 AG014 AG015; do
   has "SARIF reports $rule" audit.sarif "\"ruleId\": \"$rule\""
 done
 
@@ -81,10 +81,10 @@ same "who-can prints the expected output" examples/expected/who-can.txt who-can.
 check "a baseline of the same findings exits 0" 0 baseline.txt "${audit[@]}" --baseline "$out/audit.json"
 check "the example of an exception leaves the other findings" 2 exceptions.txt "${audit[@]}" --exceptions examples/exceptions.yaml
 has "the accepted finding is named" exceptions.txt.stderr "accepted: AG006 ServiceAccount/agents/cleanup until 2099-12-31: "
-has "only that one is left out" exceptions.txt "14 findings ("
+has "only that one is left out" exceptions.txt "16 findings ("
 check "the example of own rules exits 2" 2 rules.txt "${audit[@]}" --rules examples/rules.yaml
 has "the own rule is reported" rules.txt "CONFIG-1"
-has "it is one more finding" rules.txt "16 findings ("
+has "it is one more finding" rules.txt "18 findings ("
 
 check "the fixed example exits 0" 0 fixed.txt audit -f "$fixed" --all-subjects
 check "--fail-on critical passes a HIGH finding" 0 high.txt audit -f "$vulnerable" --subject agents/cleanup --fail-on critical
@@ -104,11 +104,12 @@ role_name() {
   awk -v kind="kind: $1" '$0 == kind { found = 1 } found && /^  name: / { print $2; exit }' "$2"
 }
 
-# bindings <name> <suggestion> prints a ServiceAccount and a binding to each
-# suggested role.
+# bindings <name> <suggestion> prints a ServiceAccount, a binding to the
+# suggested Role in its namespace, and one to the suggested ClusterRole.
 bindings() {
-  local name="$1" role cluster_role
+  local name="$1" role role_namespace cluster_role
   role="$(role_name Role "$2")"
+  role_namespace="$(awk '$0 == "kind: Role" { found = 1 } found && /^  namespace: / { print $2; exit }' "$2")"
   cluster_role="$(role_name ClusterRole "$2")"
   cat <<YAML
 ---
@@ -121,7 +122,7 @@ YAML
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: new, namespace: agents}
+metadata: {name: new, namespace: $role_namespace}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: $role}
 subjects: [{kind: ServiceAccount, name: $name, namespace: agents}]
 YAML
@@ -139,10 +140,12 @@ YAML
 }
 
 # The promise of suggest: bound to the suggested roles and nothing else, a
-# subject has no finding from AG001 to AG006 or AG011 to AG013.
+# subject has no finding from AG001 to AG006 or AG011 to AG015.
 suggested_is_clean() {
   local account="$1" name="${1#*/}"
   check "suggest for $account exits 0" 0 "suggest-$name.yaml" suggest "$account" -f "$vulnerable"
+  # bindings binds one Role: a second one would stay unbound, and clean for no reason.
+  [[ "$(grep -c '^kind: Role$' "$out/suggest-$name.yaml")" -le 1 ]] || fail "the suggestion for $account has more than one Role"
   {
     cat "$out/suggest-$name.yaml"
     bindings "$name" "$out/suggest-$name.yaml"
@@ -152,7 +155,7 @@ suggested_is_clean() {
   has "that audit saw $account" "rebound-$name.json" "\"name\": \"$name\""
   # A binding to a role that is not there would be a warning, and clean for no reason.
   has "that audit resolved every role" "rebound-$name.json" '"warnings": []'
-  if grep -E '"ruleId": "AG00[1-6]"' "$out/rebound-$name.json" >&2; then
+  if grep -E '"ruleId": "AG0(0[1-6]|1[1-5])"' "$out/rebound-$name.json" >&2; then
     fail "the roles suggested for $account still have findings"
   fi
 }

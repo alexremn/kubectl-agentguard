@@ -107,9 +107,9 @@ func TestAG008AndAG010_CountTheRulesAboutNodesAndCertificates(t *testing.T) {
 func TestRules_TheTextOfAG008AndAG010NamesEveryRuleTheyRestOn(t *testing.T) {
 	for _, custom := range [][]Rule{nil, {{ID: "OWN-1"}}} {
 		for _, r := range RulesWith(custom) {
-			want := map[string]string{"AG008": "from AG001 to AG006 or AG011 to AG013 ", "AG010": "from AG001 to AG007, AG009 or AG011 to AG013 "}[r.ID]
+			want := map[string]string{"AG008": "from AG001 to AG006 or AG011 to AG015 ", "AG010": "from AG001 to AG007, AG009 or AG011 to AG015 "}[r.ID]
 			if custom != nil {
-				want = map[string]string{"AG008": "from AG001 to AG006, AG011 to AG013 or your own rules ", "AG010": "from AG001 to AG007, AG009, AG011 to AG013 or your own rules "}[r.ID]
+				want = map[string]string{"AG008": "from AG001 to AG006, AG011 to AG015 or your own rules ", "AG010": "from AG001 to AG007, AG009, AG011 to AG015 or your own rules "}[r.ID]
 			}
 			if !strings.Contains(r.Rationale, want) {
 				t.Errorf("%s with %d own rules: %q does not say %q", r.ID, len(custom), r.Rationale, want)

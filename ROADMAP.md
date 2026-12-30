@@ -45,9 +45,8 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] Velero backups, for the volumes that a backup has a copy of.
 - [x] Owner references: whoever can change a claim or its owner, or delete that owner, loses the claim to the garbage collector.
 - [x] Volumes whose claim is gone: a released volume that is retained is a goal of its own, `pv:<name>`.
-- [ ] Velero backups that only have snapshots of volumes.
 - [x] What the hooks of a Velero Backup or Restore reach besides the backups: commands in the pods of other namespaces.
-- [ ] A rule for `audit` that reports who can write Velero Backups, Restores and Schedules, or download backups with a DownloadRequest.
+- [x] Rules for `audit` that report who can write Velero Backups, Restores and Schedules (AG014), or download backups with a DownloadRequest (AG015).
 - [ ] A summary of every ServiceAccount that can destroy data, worst first.
 
 ### v0.5: queries and unused permissions, as in [rbac-tool](https://github.com/alcideio/rbac-tool), [kubectl-rbac-map](https://github.com/hrishin/kubectl-rbacmap) and kubesplaining
@@ -88,3 +87,4 @@ These are not about the permissions of an identity, so they come last.
 
 - Changing anything in a cluster or in AWS.
 - Watching a cluster. This is a command for a terminal and for CI.
+- Velero backups that only have snapshots of volumes, as copies that save a claim: the cluster does not say which volumes they are of.

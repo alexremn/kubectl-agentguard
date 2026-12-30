@@ -12,7 +12,7 @@ labels: bug
 
 ## The finding
 
-- **Rule** (AG001-AG013):
+- **Rule** (AG001-AG015):
 - **Line of the report**:
 
 ## The role and the binding

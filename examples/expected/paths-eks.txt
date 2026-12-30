@@ -1,4 +1,4 @@
-cluster-admin: reached by 8 of 12 subjects
+cluster-admin: reached by 8 of 13 subjects
   ServiceAccount/agents/gitops-bot, 1 step
     1. impersonate -> cluster-admin: impersonate on groups cluster-wide, through ClusterRoleBinding/ag004-grant-itself-anything to ClusterRole/ag004-grant-itself-anything
   ServiceAccount/agents/ops-agent, 1 step
