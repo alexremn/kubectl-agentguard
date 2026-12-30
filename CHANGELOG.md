@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## Unreleased
 
+### Added
+
+- `audit`: AG014 (critical) reports who can create or change the Backups, Restores or Schedules of Velero, which Velero acts on with its own permissions. AG015 (high) reports who can download its backups: `create` on DownloadRequests together with reading them, also as the answer to a `patch` or a `delete`. Both go by the role alone, in whichever namespace it is, and count for AG008, AG010, `explain` and `suggest` like AG011 to AG013. A gate that passed can now fail on such a role; an [exception](README.md#exceptions) or a baseline accepts it.
+
 ### Changed
 
 - krew installs the plugin from the index of this project, which every release updates: `kubectl krew index add alexremn https://github.com/alexremn/krew-plugins.git`, then `kubectl krew install alexremn/agentguard`. The plugin is not in krew-index.

@@ -1330,7 +1330,7 @@
         "name": "ai-agent"
       },
       "message": "its token is mounted into Pod/agents/assistant, which gives it the permissions behind AG002, AG003, AG004, AG005, AG006; whether a workload uses the token cannot be determined statically",
-      "rationale": "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG013 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically.",
+      "rationale": "The ServiceAccount has at least one finding from AG001 to AG006 or AG011 to AG015 and its token is mounted into the pods that run as it, so a prompt-injected or buggy agent in such a pod can use those permissions. Whether the workload uses the token cannot be determined statically.",
       "remediation": "If the workload does not call the Kubernetes API, set automountServiceAccountToken: false in its pod spec. If it does, reduce the ServiceAccount's permissions as the other findings describe.",
       "evidence": [
         {

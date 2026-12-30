@@ -14,7 +14,7 @@ kubectl-agentguard is a pipeline: read everything, resolve who holds what, run t
                             |
         grants, workloads and IAM violations of each subject
                             |
-             rules AG001-AG013, escalation paths
+             rules AG001-AG015, escalation paths
               /             |              \
         audit.Report  audit.Explanation  audit.Suggestion
               \             |              /
@@ -62,7 +62,7 @@ The resolver turns a `Snapshot` into grants: one rule of one role, held by one s
 
 ## Rules, findings and blast radius
 
-AG001-AG006 and AG011-AG013 are functions over the grants of a subject (`rbacRules` in `rules.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has a finding of `rbacRules` of its own. AG010 (`rule_ag010.go`) takes the grants of the `run-as` path, and those that change the image of a pod, and compares the findings of the ServiceAccounts in their scope with the subject's own, by rule and place. The findings of the accounts are collected once per scope, with a number for every place. Each subject is then compared with every account of its scopes by those numbers, which stays cheap for thousands of accounts.
+AG001-AG006 and AG011-AG015 are functions over the grants of a subject (`rbacRules` in `rules.go`). Most are lists of probes, such as "create or get on pods/exec". The entries of a grant that answer a probe become the evidence of the finding. AG007 and AG009 take the violations that `eks.Check` and `eks.CheckAdmin` found and assign them to the ServiceAccounts linked to the role. AG007 asks who can get the role, so a pinned trust policy clears it. AG009 asks what the role can do, so nothing about the trust policy does. AG008 looks at the workloads of a subject that has a finding of `rbacRules` of its own. AG010 (`rule_ag010.go`) takes the grants of the `run-as` path, and those that change the image of a pod, and compares the findings of the ServiceAccounts in their scope with the subject's own, by rule and place. The findings of the accounts are collected once per scope, with a number for every place. Each subject is then compared with every account of its scopes by those numbers, which stays cheap for thousands of accounts.
 
 A subject has at most one finding per rule, with all the evidence in it. A finding that rests on one broad group alone is reported on the group, if the group is audited too.
 

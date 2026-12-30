@@ -94,6 +94,8 @@ func TestAudit_VulnerableExampleHasEveryRBACFindingOnItsSubject(t *testing.T) {
 		"AG011 ServiceAccount/agents/platform-agent",
 		"AG012 ServiceAccount/agents/platform-agent",
 		"AG013 ServiceAccount/agents/platform-agent",
+		"AG014 ServiceAccount/agents/platform-agent",
+		"AG015 ServiceAccount/agents/platform-agent",
 	)
 	if out.Mode != "live" {
 		t.Errorf("mode = %q, want live", out.Mode)
