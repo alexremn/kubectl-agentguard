@@ -9,12 +9,24 @@ import (
 	"github.com/alexremn/kubectl-agentguard/pkg/kube"
 )
 
-// GoalDataLoss stands for every PersistentVolumeClaim of the input. The goal of one is claimGoal.
+// GoalDataLoss stands for every PersistentVolumeClaim of the input, and for every volume that is left without its claim. The
+// goal of one is claimGoal.
 const GoalDataLoss = "data-loss"
 
-const claimPrefix = "pvc:"
+const (
+	claimPrefix  = "pvc:"
+	volumePrefix = "pv:"
+)
 
-func claimGoal(c *kube.Claim) string { return claimPrefix + c.Namespace + "/" + c.Name }
+// isLeft reports whether c is no claim but a volume whose claim is gone, as in kube.Volumes.Released.
+func isLeft(c *kube.Claim) bool { return c.Namespace == "" }
+
+func claimGoal(c *kube.Claim) string {
+	if isLeft(c) {
+		return volumePrefix + c.Name
+	}
+	return claimPrefix + c.Namespace + "/" + c.Name
+}
 
 // The kinds of the last step to the loss of a claim, besides those that also lead elsewhere.
 const (
@@ -31,7 +43,7 @@ const (
 
 // IsAboutData reports whether a goal needs kube.Snapshot.Volumes.
 func IsAboutData(goal string) bool {
-	return goal == GoalDataLoss || strings.HasPrefix(goal, claimPrefix)
+	return goal == GoalDataLoss || strings.HasPrefix(goal, claimPrefix) || strings.HasPrefix(goal, volumePrefix)
 }
 
 // claimsAsked returns the claims that goal is about, or nil and false for any other goal.
@@ -43,26 +55,35 @@ func (r *resolver) claimsAsked(goal string) (claims []*kube.Claim, isAsked bool,
 	if namespace, claim, ok := strings.Cut(name, "/"); isClaim && (!ok || namespace == "" || claim == "") {
 		return nil, true, fmt.Errorf("invalid goal %q: want %s<namespace>/<name>", goal, claimPrefix)
 	}
+	volume, isVolume := strings.CutPrefix(goal, volumePrefix)
+	if isVolume && volume == "" {
+		return nil, true, fmt.Errorf("invalid goal %q: want %s<name>", goal, volumePrefix)
+	}
 	if r.volumes != nil {
-		for i := range r.volumes.Claims {
-			if c := &r.volumes.Claims[i]; !isClaim || claimGoal(c) == goal {
-				claims = append(claims, c)
+		for _, list := range [][]kube.Claim{r.volumes.Claims, r.volumes.Released} {
+			for i := range list {
+				if c := &list[i]; goal == GoalDataLoss || claimGoal(c) == goal {
+					claims = append(claims, c)
+				}
 			}
 		}
 	}
-	if isClaim && len(claims) == 0 {
+	switch {
+	case isClaim && len(claims) == 0:
 		return nil, true, fmt.Errorf("the input has no PersistentVolumeClaim %s with a volume", name)
+	case isVolume && len(claims) == 0:
+		return nil, true, fmt.Errorf("the cluster has no released PersistentVolume %s with the reclaim policy Retain whose disk no claim has", volume)
 	}
 	return claims, true, nil
 }
 
 func (r *resolver) volumeWarnings() []string {
 	warnings := []string{elsewhereWarning}
-	if r.volumes == nil || len(r.volumes.Claims) == 0 {
+	if r.volumes == nil || len(r.volumes.Claims)+len(r.volumes.Released) == 0 {
 		warnings = append(warnings, "the input has no PersistentVolumeClaim with a volume")
 	}
 	if r.volumes != nil {
-		if slices.ContainsFunc(r.volumes.Claims, func(c kube.Claim) bool { return len(c.Copies) > 0 }) {
+		if slices.ContainsFunc(slices.Concat(r.volumes.Claims, r.volumes.Released), func(c kube.Claim) bool { return len(c.Copies) > 0 }) {
 			warnings = append(warnings, storageWarning)
 		}
 		warnings = append(warnings, r.volumes.Warnings...)
@@ -135,6 +156,7 @@ var (
 	contentMaker = probe{group: snapshotGroup, resource: "volumesnapshotcontents", verbs: createVerb, clusterScoped: true}
 
 	setNote      = "its StatefulSet deletes its claims"
+	releasedNote = "its claim is gone, and only the reclaim policy Retain keeps its disk"
 	setProbes    = []probe{{group: "apps", resource: "statefulsets", verbs: deleteVerbs}}
 	scaleProbes  = []probe{{group: "apps", resource: "statefulsets/scale", verbs: changeVerbs}}
 	typeProbes   = []probe{{group: "apiextensions.k8s.io", resource: "customresourcedefinitions", verbs: deleteVerbs, clusterScoped: true}}
@@ -419,6 +441,9 @@ func (l *lossWays) to(c *kube.Claim) *ways {
 	}
 	var keys []string
 	for _, claim := range out.claims {
+		if isLeft(claim) { // nobody can bind or mount it without changing the volume first
+			continue
+		}
 		uses := l.uses.of[[2]string{claim.Namespace, claim.Name}]
 		out.uses = append(out.uses, uses...)
 		keys = append(keys, claimKeys(claim, uses)...)
@@ -547,6 +572,8 @@ func (r *resolver) explainLoss(l *loss, s Subject, steps []PathStep) []PathStep 
 	switch {
 	case last.Kind == deleteVolumeStep && l.claim.Reclaim == "":
 		last.Note = joinNotes(last.Note, "if the volume goes with the claim: its reclaim policy is not known")
+	case last.Kind == changeVolumeStep && isLeft(l.claim):
+		last.Note = joinNotes(last.Note, releasedNote)
 	case last.Kind == execStep && last.Note == "":
 		last.Note = l.entry(last.Evidence.ResourceNames).Ref.String() + " mounts it"
 	}

@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/alexremn/kubectl-agentguard/pkg/audit"
 )
@@ -171,5 +173,71 @@ func TestPaths_TheOwnerOfAClaimInARealCluster(t *testing.T) {
 	}
 	if kinds, _, _ := ask("reader"); len(kinds) != 0 {
 		t.Errorf("whoever may only read the owner and the claim: steps = %q, want none", kinds)
+	}
+}
+
+const leftVolumes = `
+{apiVersion: v1, kind: Namespace, metadata: {name: left}}
+---
+{apiVersion: v1, kind: PersistentVolume, metadata: {name: left-db}, spec: {capacity: {storage: 1Gi}, accessModes: [ReadWriteOnce], persistentVolumeReclaimPolicy: Retain, csi: {driver: test.csi, volumeHandle: handle-left}, claimRef: {namespace: left, name: db, uid: 6f1f1c0a-0000-4000-8000-000000000002}}}
+---
+{apiVersion: v1, kind: ServiceAccount, metadata: {name: changer, namespace: left}}
+---
+{apiVersion: v1, kind: ServiceAccount, metadata: {name: deleter, namespace: left}}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: left-changer}, rules: [{apiGroups: [""], resources: [persistentvolumes], verbs: [patch]}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: left-deleter}, rules: [{apiGroups: [""], resources: [persistentvolumes], verbs: [delete]}, {apiGroups: [""], resources: [persistentvolumeclaims, namespaces], verbs: [delete]}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: left-changer}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: left-changer}, subjects: [{kind: ServiceAccount, name: changer, namespace: left}]}
+---
+{apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: left-deleter}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: left-deleter}, subjects: [{kind: ServiceAccount, name: deleter, namespace: left}]}
+`
+
+// A volume that is retained stays when its claim is deleted, and the cluster says that it is released.
+func TestPaths_AVolumeWhoseClaimIsGoneInARealCluster(t *testing.T) {
+	createForThisTest(t, leftVolumes)
+	const goal = "pv:left-db"
+	if r := runAs(t, volumeListers, "paths", "--to", goal); r.code != 1 || !strings.Contains(fmt.Sprint(r.err), "no released PersistentVolume left-db") {
+		t.Errorf("before the volume is released: exit code %d, error %v", r.code, r.err)
+	}
+
+	volume := &corev1.PersistentVolume{}
+	if err := admin.Get(context.Background(), client.ObjectKey{Name: "left-db"}, volume); err != nil {
+		t.Fatal(err)
+	}
+	volume.Status.Phase = corev1.VolumeReleased // no controller runs here that says so
+	if err := admin.Status().Update(context.Background(), volume); err != nil {
+		t.Fatal(err)
+	}
+
+	ask := func(account string) (kinds []string, note string) {
+		t.Helper()
+		report := decode[audit.PathReport](t, runAs(t, volumeListers, "paths", "left/"+account, "--to", goal, "-o", "json"))
+		for i := range report.Paths {
+			last := report.Paths[i].Steps[len(report.Paths[i].Steps)-1]
+			kinds, note = append(kinds, last.Kind), last.Note
+		}
+		return kinds, note
+	}
+	if kinds, note := ask("changer"); !slices.Equal(kinds, []string{"change-volume"}) || !strings.Contains(note, "its claim is gone") {
+		t.Errorf("whoever may change volumes: steps = %q, note = %q", kinds, note)
+	}
+	if kinds, _ := ask("deleter"); len(kinds) != 0 {
+		t.Errorf("whoever may only delete volumes, claims and namespaces: steps = %q, want none", kinds)
+	}
+	all := decode[audit.PathReport](t, runAs(t, volumeListers, "paths", "--to", "data-loss", "-o", "json"))
+	if !slices.Contains(all.Goals, goal) {
+		t.Errorf("--to data-loss: goals = %q, want the volume among them", all.Goals)
+	}
+
+	// A change that makes the cluster delete the disk takes no way to it away, and the tool says what the change does.
+	const deleting = "{apiVersion: v1, kind: PersistentVolume, metadata: {name: left-db}, spec: {persistentVolumeReclaimPolicy: Delete}}"
+	for _, to := range []string{goal, "data-loss"} {
+		r := runAs(t, volumeListers, "paths", "--to", to, "--with", writeManifest(t, deleting), "-o", "json")
+		c := decode[audit.PathChanges](t, r)
+		if r.code != 0 || len(c.Added)+len(c.Removed) != 0 || !strings.Contains(strings.Join(c.Warnings, "\n"), "gives the released PersistentVolume left-db the reclaim policy Delete") {
+			t.Errorf("--to %s with a change that deletes it: exit code %d, error %v, added %q, removed %q, warnings %q", to, r.code, r.err, senders(c.Added), senders(c.Removed), c.Warnings)
+		}
 	}
 }

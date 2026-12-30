@@ -44,7 +44,7 @@ The goal is that one tool answers these questions for an agent's identity. The l
 - [x] The reverse: who can destroy the data of a claim.
 - [x] Velero backups, for the volumes that a backup has a copy of.
 - [x] Owner references: whoever can change a claim or its owner, or delete that owner, loses the claim to the garbage collector.
-- [ ] Volumes whose claim is gone.
+- [x] Volumes whose claim is gone: a released volume that is retained is a goal of its own, `pv:<name>`.
 - [ ] Velero backups that only have snapshots of volumes.
 - [x] What the hooks of a Velero Backup or Restore reach besides the backups: commands in the pods of other namespaces.
 - [ ] A rule for `audit` that reports who can write Velero Backups, Restores and Schedules, or download backups with a DownloadRequest.

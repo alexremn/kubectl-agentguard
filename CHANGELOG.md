@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `paths --to data-loss` also looks at the volumes that are left without their claim: against a cluster, each PersistentVolume in the phase `Released` with the reclaim policy `Retain` is a goal of its own, and `--to pv:<name>` asks about one. Whoever can `patch` or `update` it, or `create` PersistentVolumes, reaches it with the step `change-volume`, if they can also destroy its backups: a snapshot of its disk and a Velero backup of the claim that it had count as such. `delete` on it does not count, because the disk stays. A cluster with such volumes now has more goals in `--to data-loss`. With `--with`, a change that gives such a volume another reclaim policy gets a warning.
+
+### Fixed
+
+- A claim that names a PersistentVolume which is bound to another claim by its UID no longer counts as having that volume. Such a claim stays pending in the cluster and has no data. Before, it was a goal of `--to data-loss`, with the ways to the volume of the other claim.
+
 ## 0.25.0 - 2026-12-30
 
 ### Added

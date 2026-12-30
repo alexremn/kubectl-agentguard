@@ -123,7 +123,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 			"change the exit code.\n\n" +
 			"--to data-loss shows who can destroy the data of each PersistentVolumeClaim so that nothing in the cluster brings it\n" +
 			"back, and --to pvc:NAMESPACE/NAME asks about one. A snapshot counts as a backup only against those who cannot destroy\n" +
-			"it too.\n\n" +
+			"it too. Against a cluster, a volume that was retained when its claim was deleted counts as well: --to pv:NAME.\n\n" +
 			"On EKS it also follows IAM roles and users into the cluster: by the access entries in --iam-dir, and by the ConfigMap\n" +
 			"aws-auth in -f or --iam-dir. iamrole:NAME and iamuser:NAME are one of them.\n\n" +
 			"With --with it shows which paths a change would add and remove, without applying it. Then the exit code is 2 if\n" +
@@ -151,7 +151,7 @@ func newPathsCmd(cf *genericclioptions.ConfigFlags, streams genericiooptions.IOS
 	}
 	p.add(cmd)
 	addIAMDirFlag(cmd, &p.iamDir)
-	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, data-loss, pvc:NAMESPACE/NAME, or a subject (default: the first three)")
+	cmd.Flags().StringVar(&goal, "to", "", "Where the paths end: cluster-admin, secrets, aws-admin, data-loss, pvc:NAMESPACE/NAME, pv:NAME, or a subject (default: the first three)")
 	cmd.Flags().StringVar(&p.eksCluster, eksClusterFlag, "", "Name of the EKS cluster, if the access entries in --"+iamDirFlag+" are for several")
 	cmd.Flags().StringVar(&p.veleroIn, veleroFlag, kube.DefaultVeleroNamespace, "Namespace of Velero: only the backups there count for --to data-loss")
 	cmd.Flags().StringArrayVar(&p.with, withFlag, nil,

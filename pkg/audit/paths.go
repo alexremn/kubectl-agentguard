@@ -177,7 +177,7 @@ func (r *resolver) goalSubject(goal string, hasIAM bool) (*Subject, error) {
 	}
 	subject, err := ParseSubject(goal)
 	if err != nil {
-		return nil, fmt.Errorf("unknown goal %q: want %s, %s, %s, %s, %s<namespace>/<name> or a subject: %w", goal, GoalClusterAdmin, GoalSecrets, GoalAWSAdmin, GoalDataLoss, claimPrefix, err)
+		return nil, fmt.Errorf("unknown goal %q: want %s, %s, %s, %s, %s<namespace>/<name>, %s<name> or a subject: %w", goal, GoalClusterAdmin, GoalSecrets, GoalAWSAdmin, GoalDataLoss, claimPrefix, volumePrefix, err)
 	}
 	if !r.has(subject) {
 		return nil, fmt.Errorf("%w: %s", ErrSubjectNotFound, subject)
