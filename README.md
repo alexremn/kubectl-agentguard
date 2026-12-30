@@ -26,8 +26,9 @@ Status: v0.26.0 is the latest release. [CHANGELOG.md](CHANGELOG.md) says what ch
 # Homebrew
 brew install alexremn/tap/kubectl-agentguard
 
-# krew, once the plugin is accepted into krew-index
-kubectl krew install agentguard
+# krew, from the index of this project
+kubectl krew index add alexremn https://github.com/alexremn/krew-plugins.git
+kubectl krew install alexremn/agentguard
 
 # Go 1.27 or later; a binary built this way reports its version as "dev"
 go install github.com/alexremn/kubectl-agentguard/cmd/kubectl-agentguard@latest

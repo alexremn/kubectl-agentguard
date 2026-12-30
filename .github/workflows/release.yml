@@ -27,10 +27,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       # Before anything is built: a release comes from main, and without the
-      # tap token GoReleaser would fail after it has created the release.
-      - name: Check the tag and the Homebrew tap token
+      # token of the tap or of the krew index GoReleaser would fail after it has
+      # created the release.
+      - name: Check the tag and the tokens of the Homebrew tap and the krew index
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          KREW_TOKEN: ${{ secrets.KREW_INDEX_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
@@ -39,6 +41,8 @@ jobs:
             || { echo "::error::the tagged commit is not on main"; exit 1; }
           [[ -n "$TAP_TOKEN" ]] \
             || { echo "::error::the secret HOMEBREW_TAP_GITHUB_TOKEN is empty or not set"; exit 1; }
+          [[ -n "$KREW_TOKEN" ]] \
+            || { echo "::error::the secret KREW_INDEX_GITHUB_TOKEN is empty or not set"; exit 1; }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27'
@@ -55,9 +59,10 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Lets GoReleaser push the Homebrew cask to alexremn/homebrew-tap.
-          # (krew is handled separately by krew.yml on release publish.)
+          # Let GoReleaser push the Homebrew cask to alexremn/homebrew-tap and
+          # the krew manifest to alexremn/krew-plugins.
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          KREW_INDEX_GITHUB_TOKEN: ${{ secrets.KREW_INDEX_GITHUB_TOKEN }}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: ./dist/checksums.txt

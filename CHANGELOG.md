@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- krew installs the plugin from the index of this project, which every release updates: `kubectl krew index add alexremn https://github.com/alexremn/krew-plugins.git`, then `kubectl krew install alexremn/agentguard`. The plugin is not in krew-index.
+
 ## 0.26.0 - 2026-12-30
 
 ### Added
