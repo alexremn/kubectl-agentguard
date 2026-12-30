@@ -24,9 +24,8 @@ builds:
 archives:
   - id: archives
     formats: [tar.gz]
-    # Version-less names so the download URLs of .krew.yaml and
-    # action/entrypoint.sh are stable (the tag lives in the release path, not
-    # the filename). krew-release-bot fills the sha256.
+    # Version-less names so the download URLs of action/entrypoint.sh are
+    # stable (the tag lives in the release path, not the filename).
     name_template: '{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}'
     format_overrides:
       - goos: windows
@@ -62,8 +61,7 @@ signs:
 # Homebrew tap. GoReleaser generates Casks/kubectl-agentguard.rb in
 # alexremn/homebrew-tap on each tagged release -> `brew install
 # alexremn/tap/kubectl-agentguard`. (homebrew_casks, not the deprecated `brews`,
-# is the current path for pre-built CLI binaries.) krew is handled separately by
-# .krew.yaml + .github/workflows/krew.yml (krew-release-bot), NOT here.
+# is the current path for pre-built CLI binaries.)
 homebrew_casks:
   - name: kubectl-agentguard
     repository:
@@ -89,9 +87,40 @@ homebrew_casks:
       Installed as a kubectl plugin on your PATH:
         kubectl agentguard audit -f <file-or-directory> --all-subjects
 
+# krew. The plugin is not in krew-index, so GoReleaser writes
+# plugins/agentguard.yaml to alexremn/krew-plugins, an index of our own, on each
+# tagged release -> `kubectl krew index add alexremn
+# https://github.com/alexremn/krew-plugins.git`, then `kubectl krew install
+# alexremn/agentguard`.
+krews:
+  - name: agentguard
+    repository:
+      owner: alexremn
+      name: krew-plugins
+      token: '{{ .Env.KREW_INDEX_GITHUB_TOKEN }}'
+    homepage: https://github.com/alexremn/kubectl-agentguard
+    short_description: Audit RBAC and EKS IAM blast radius of AI agents
+    description: |
+      Audits ServiceAccounts, RBAC roles and bindings, and workloads for
+      permissions that would let a prompt-injected or buggy AI agent read secrets,
+      exec into pods, escalate its privileges or delete stateful resources.
+      Works on a live cluster or on local manifests, explains where a permission
+      comes from, shows who can reach it, cluster-admin or an AWS administrator
+      role over several steps, and proposes a narrower role. Read-only: it issues
+      only list requests and never applies anything.
+    caveats: |
+      By default, audit selects subjects whose name, namespace, labels or workloads
+      look like an AI agent or automation. Use --all-subjects for the others too.
+      A live audit needs permission to list RBAC objects and ServiceAccounts in the
+      whole cluster (ServiceAccounts in one namespace with -n). Permission to list
+      workloads is optional: without it there is a warning, and AG008 is incomplete.
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@users.noreply.github.com
+
 release:
-  # Draft first so you can review the notes; publishing the release then fires
-  # .github/workflows/krew.yml (krew-release-bot) to open the krew-index PR.
+  # Draft first so you can review the notes. The cask and the krew manifest are
+  # written already: their download links work once the draft is published.
   draft: true
   header: |
     Audit Kubernetes RBAC and EKS IAM for what a prompt-injected or buggy AI agent could do with its permissions.
@@ -109,8 +138,9 @@ release:
     ```sh
     # Homebrew
     brew install alexremn/tap/kubectl-agentguard
-    # krew, once the plugin is accepted into krew-index
-    kubectl krew install agentguard
+    # krew, from the index of this project
+    kubectl krew index add alexremn https://github.com/alexremn/krew-plugins.git
+    kubectl krew install alexremn/agentguard
     ```
     Or take a static binary from the assets below and put it on `PATH`. In GitHub Actions: `uses: alexremn/kubectl-agentguard@{{ .Tag }}`.
 
